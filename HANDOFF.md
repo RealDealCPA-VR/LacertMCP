@@ -1,5 +1,16 @@
 # Handoff State
 
+## Last Session Summary (2026-12-07, evening) — always-on server crashed on start; now stays up and records why
+
+- v0.2.9 (SDK name fix) was released, but the office PC could not test it: `LacertMCP.Server.exe --http` dies in `HttpListener.Start()` on every launch (also on v0.2.8; about 925 crashes, one per 20 seconds from the launcher loop). Office agent ruled out the URL reservation (right user), a port conflict and VBScript.
+- Cause in our code: `HttpServer.StartAsync`'s second `Start()` (localhost only) was not guarded, so any listen failure crashed the hidden process with nothing recorded but the exception type.
+- Changed: `HttpServer.TryListen()` never throws. When neither address set works the server stays up, retries every 30s (`MaintenancePassAsync`), and writes the Windows error code, message, addresses tried and the running user to `%APPDATA%\lacerte-mcp\startup-error.txt` (`Web/StartupFailure.cs`; on only when Program.cs sets `HttpServer.RecordStartupFailures`). Doctor's "Always-on server" row turns red and shows that text. Installer points at doctor when the server doesn't answer.
+- Updater: `lacerte-mcp update` rolled every update back when the new server didn't answer `/healthz`, so a PC whose server never answered could not be fixed by updating (the office PC is probably still on v0.2.8). It now asks first (`IServiceControl.IsAnsweringAsync`); if the server wasn't answering before either, the new version is kept and it exits 2. The office PC has the old updater, so v0.2.10 must go on with `install-http.ps1` from the zip (the resume prompt says so).
+- Tests 2367 passed, 11 skipped (two runs); build 0 warnings. Not committed. Needs a v0.2.10 release for the office PC.
+- **Not verified:** the real server exe against a blocked port (the in-session run was not permitted; covered in-process by `ListenFailureTests` with a real HttpListener). REGRESSION_CHECKLIST has the manual item.
+- **Still unknown:** WHY Windows refuses the address on the office PC. Candidates: port 8767 inside a Windows excluded port range (Hyper-V / WSL), an HTTP.sys IP listen list, a leftover registration from a second server process (one had no readable command line at 18:04). The resume prompt collects `netsh` output for each. A `http://+:8767/` fallback was NOT added: it would widen what the server listens on, so it waits for the error code.
+- **Next:** release v0.2.10; operator pastes `docs/plans/lacerte-pc-resume-prompt.md`. Read `startup-error.txt` from the second report first.
+
 ## Last Session Summary (2026-12-07, later) — first live run: SDK name fix, reflection invoker, sdk-inspect
 
 - The office PC ran the brief and stopped at Stage 1 (report: `lacerte-pc-phase-a-report.md`, untracked at the repo root; not committed, the repo is public). Nothing was written to Lacerte; ZZTEST1 was never created.

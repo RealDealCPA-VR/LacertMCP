@@ -154,6 +154,7 @@ Sim-mode behavior for all three tools is pinned by the test suite (`Tools/Client
 - [ ] `lacerte-mcp register` returns exit 0 on Grant (raw TPSDKStatus 1 → 201 AccessGranted — Todo R7-SRC2) and activates `LacerteSDK.Access.LacerteAccess` → `CreateTPRegister()` (R7-SRC1).
 - [ ] `lacerte-mcp sdk-inspect --factories` exits 0, and every method and property the bridge calls (`Register`, `ReadFromDBFData`, `WriteToDBFDatabase`, `UpdateTaxReturn`, `CanUseNewApis`, `CreateClient`, `SetDataPath`, `TaxType`, `ClientID`, `EmailID`, `FirstName`, `LastName`) appears in its output with the argument count the bridge passes.
 - [ ] On an `install-http.ps1` install, `lacerte-mcp doctor` shows "Always-on server" green after sign-in to Windows (the Startup launcher started the server).
+- [ ] With port 8767 held by another program, the installed server stays running (no crash entries in the Windows event log), `%APPDATA%\lacerte-mcp\startup-error.txt` names the Windows error code and the addresses tried, doctor's "Always-on server" row is red with that text, and the server starts answering within a minute of the port being freed.
 
 ### Round-8 live items
 - [ ] TY24 `lacerte_subclient_read` / `lacerte_state_subclient_read` rows carry `subClientId` (mapped from `C2_1` / `C4_1`), and a live write to a client with 2+ dependents reports `verified: true` (not "can't identify the row"). DATA4's `C4_1` is from the SDK PDF; confirm DATA2 uses `C2_1` too.

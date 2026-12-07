@@ -356,6 +356,28 @@ namespace LacertMCP.Tests.Cli
             Assert.Contains("FAILED", File.ReadAllText(Path.Combine(install, UpdateCommand.LogFileName)));
         }
 
+        // First live install (2026-12-07): the server never answered (its listener
+        // could not start), so every update was rolled back and no fix could land.
+        // A server that wasn't answering BEFORE the update is not a regression.
+        [Fact]
+        public async Task AlwaysOnServer_NotAnsweringBeforeOrAfter_KeepsTheNewVersion_Exit2()
+        {
+            var install = MakeInstall("0.1.0");
+            var svc = new FakeService(install) { Healthy = false, AnsweringBefore = false };
+            var (code, output, err) = await Run(new UpdateCommand.Options(), FakeSource.For("0.2.0", MakeReleaseZip("0.2.0")),
+                Path.Combine(install, "cli"), "0.1.0", service: svc);
+            Assert.Equal(2, code);
+            Assert.Contains("not answering", output);
+            Assert.Contains("is kept (not rolled back)", output);
+            Assert.Contains("lacerte-mcp doctor", output);
+            Assert.DoesNotContain("Rolling back", output);
+            Assert.Equal("server 0.2.0", File.ReadAllText(Path.Combine(install, "server", "LacertMCP.Server.exe")));
+            Assert.Equal("cli 0.2.0", File.ReadAllText(Path.Combine(install, "cli", "lacerte-mcp.exe")));
+            Assert.Equal(new[] { "stop:server 0.1.0", "start:server 0.2.0", "health" }, svc.Calls);
+            Assert.Contains("kept, not rolled back", File.ReadAllText(Path.Combine(install, UpdateCommand.LogFileName)));
+            Assert.False(File.Exists(Path.Combine(install, ReleaseInstaller.PendingFileName)));
+        }
+
         // H3: a new version that doesn't come up is rolled back (so the next run
         // doesn't call the broken install "up to date").
         [Fact]
@@ -790,6 +812,9 @@ namespace LacertMCP.Tests.Cli
 
             public List<string> Calls { get; } = new List<string>();
             public bool Healthy { get; set; } = true;
+
+            /// <summary>What the server answers BEFORE the update (not recorded in <see cref="Calls"/>).</summary>
+            public bool AnsweringBefore { get; set; } = true;
             public Action? OnStop { get; set; }
             public IReadOnlyList<int> Foreign { get; set; } = Array.Empty<int>();
 
@@ -827,6 +852,8 @@ namespace LacertMCP.Tests.Cli
                 Calls.Add("health");
                 return Task.FromResult(Healthy);
             }
+
+            public Task<bool> IsAnsweringAsync(ServiceInfo service, CancellationToken ct) => Task.FromResult(AnsweringBefore);
         }
 
         private sealed class FakeSource : IReleaseSource

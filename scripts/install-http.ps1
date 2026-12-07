@@ -328,7 +328,9 @@ for ($i = 0; $i -lt 30; $i++) {
     }
 }
 if (-not $ok) {
-    Write-Host "The server didn't answer on http://localhost:$Port/. Try running $serverExe --http in a console to see why." -ForegroundColor Red
+    Write-Host "The server didn't answer on http://localhost:$Port/. To see why, run this in a normal (not admin) PowerShell as the signed-in user:" -ForegroundColor Red
+    Write-Host "  & `"$cliExe`" doctor" -ForegroundColor Red
+    Write-Host "Its 'Always-on server' row shows the Windows error the server recorded." -ForegroundColor Red
     exit 1
 }
 $checks = ($body | ConvertFrom-Json).checks

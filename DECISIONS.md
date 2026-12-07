@@ -768,3 +768,11 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Rejected:** referencing the SDK assemblies at compile time. It would give compile-time checking, but the SDK is not on the build machine or in CI, and the release has to build without it.
 
 **Not verified:** everything past name resolution. Method names and signatures are still the documented ones until the `sdk-inspect` output comes back.
+
+## 2026-12-07 — A listener that can't start does not stop the always-on server
+
+**Context:** on the first live install `HttpListener.Start()` threw on every launch. The hidden server crashed, the launcher restarted it every 15 seconds (about 925 times), and the only trace was the exception type in the Windows event log.
+
+**Chosen:** the server stays running when it can't listen, retries every 30 seconds, and records the Windows error code, message, addresses tried and running user in `startup-error.txt` in its data folder; `lacerte-mcp doctor` shows it. Same idea as the existing tailnet-address retry: a server started before its address is available becomes reachable on its own.
+
+**Rejected for now:** falling back to `http://+:<port>/` (what the installer's URL reservation is written for). It would make the server listen on every address of the PC instead of loopback plus the tailnet address, which the firewall rule and Host check then have to carry alone. Decide once the real error code is known.

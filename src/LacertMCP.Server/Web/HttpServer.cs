@@ -76,6 +76,7 @@ namespace LacertMCP.Server.Web
         private Task _maintenance = Task.CompletedTask;
         private TailnetDevice? _self;
         private string? _bindError;
+        private string? _listenFailureSignature;
         private string? _lastRecordedBindError;
         private bool _tailscaleWasFailing;
         private readonly DateTime _startedAt = DateTime.UtcNow;
@@ -100,7 +101,21 @@ namespace LacertMCP.Server.Web
             _activity = activity;
             _sessions = sessions;
             _port = ResolvePort();
+            StartupFailureFile = RecordStartupFailures ? StartupFailure.DefaultPath : null;
         }
+
+        /// <summary>
+        /// Set by Program.cs for the real always-on server: a listener that can't
+        /// start is recorded in <see cref="StartupFailure.DefaultPath"/> for
+        /// <c>lacerte-mcp doctor</c>. Off by default so tests never touch that file.
+        /// </summary>
+        public static bool RecordStartupFailures { get; set; }
+
+        /// <summary>Where a listener that can't start is recorded; null = not recorded.</summary>
+        internal string? StartupFailureFile { get; set; }
+
+        /// <summary>True once the listener is up (false while it is still retrying).</summary>
+        internal bool IsListening => _listener != null && _listener.IsListening;
 
         /// <summary>
         /// Test seam: maps the socket's remote address before the caller is
@@ -132,26 +147,74 @@ namespace LacertMCP.Server.Web
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _listener = new HttpListener { IgnoreWriteExceptions = true };
-            _listener.Prefixes.Add($"http://localhost:{_port}/");
-            _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
-            try
-            {
-                _listener.Start();
-            }
-            catch (HttpListenerException ex)
-            {
-                // 127.0.0.1 needs a URL reservation for non-admin users; fall back to localhost only.
-                _listener = new HttpListener { IgnoreWriteExceptions = true };
-                _listener.Prefixes.Add($"http://localhost:{_port}/");
-                _listener.Start();
-                _bindError = "Only http://localhost works (" + ex.Message + "). Run the installer to add the URL reservation.";
-            }
-            await RefreshTailnetBindingAsync().ConfigureAwait(false);
             _activity.Record("info", "system", "Lacerte MCP started (" + _session.Mode.ToString().ToLowerInvariant() + " mode, build " + BuildInfo.Version + ")");
-            _log.LogInformation("[http] listening on {Urls}", string.Join(", ", _listener.Prefixes));
-            _loop = Task.Run(AcceptLoopAsync);
+            if (TryListen())
+            {
+                await RefreshTailnetBindingAsync().ConfigureAwait(false);
+                _log.LogInformation("[http] listening on {Urls}", string.Join(", ", _listener!.Prefixes));
+                _loop = Task.Run(AcceptLoopAsync);
+            }
+            // Not listening is not fatal: the maintenance loop tries again every 30s.
+            // (Throwing here crashed the process, and the launcher restarted it every
+            // 15 seconds with nothing recorded but the exception type.)
             _maintenance = Task.Run(MaintenanceLoopAsync);
+        }
+
+        /// <summary>
+        /// Starts the listener on localhost + 127.0.0.1, or on localhost alone when
+        /// 127.0.0.1 is refused (it needs a URL reservation for a non-admin user).
+        /// When neither works: records why (Windows error code, message, addresses
+        /// tried) in the log, the activity list and <see cref="StartupFailureFile"/>,
+        /// and returns false. Never throws.
+        /// </summary>
+        internal bool TryListen()
+        {
+            var ladder = new[]
+            {
+                new[] { $"http://localhost:{_port}/", $"http://127.0.0.1:{_port}/" },
+                new[] { $"http://localhost:{_port}/" },
+            };
+            var attempts = new List<StartupFailure.Attempt>();
+            foreach (var prefixes in ladder)
+            {
+                HttpListener? listener = null;
+                try
+                {
+                    listener = new HttpListener { IgnoreWriteExceptions = true };
+                    foreach (var p in prefixes) listener.Prefixes.Add(p);
+                    listener.Start();
+                }
+                catch (Exception ex)
+                {
+                    attempts.Add(new StartupFailure.Attempt(prefixes, (ex as HttpListenerException)?.ErrorCode, ex.GetType().Name, ex.Message));
+                    try { listener?.Close(); } catch { /* never started */ }
+                    continue;
+                }
+
+                _listener = listener;
+                _bindError = attempts.Count > 0
+                    ? "Only http://localhost works (" + attempts[0].Message + "). Run the installer to add the URL reservation."
+                    : null;
+                if (_listenFailureSignature != null)
+                {
+                    _activity.Record("success", "system", "Listening on port " + _port + " now.");
+                    _listenFailureSignature = null;
+                }
+                StartupFailure.Clear(StartupFailureFile);
+                return true;
+            }
+
+            // Logged and recorded once per distinct failure, not every 30 seconds.
+            var signature = StartupFailure.Signature(attempts);
+            if (_listenFailureSignature != signature)
+            {
+                _listenFailureSignature = signature;
+                var text = StartupFailure.Describe(_port, attempts, DateTime.UtcNow, BuildInfo.Version, StartupFailure.RunningAs());
+                _log.LogCritical("[http] {Failure}", text);
+                _activity.Record("error", "system", "Couldn't start listening on port " + _port + ". Nothing can connect until this is fixed.", null, text);
+                StartupFailure.Write(StartupFailureFile, text);
+            }
+            return false;
         }
 
         public async Task StopAsync(CancellationToken cancellationToken)
@@ -176,14 +239,26 @@ namespace LacertMCP.Server.Web
                 catch (OperationCanceledException) { return; }
                 try
                 {
-                    await RefreshTailnetBindingAsync().ConfigureAwait(false);
-                    await _sessions.ReapIdleAsync().ConfigureAwait(false);
+                    await MaintenancePassAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     _log.LogWarning(ex, "[http] maintenance pass failed");
                 }
             }
+        }
+
+        /// <summary>One maintenance pass: start listening if that hasn't worked yet, then the tailnet and idle-session upkeep.</summary>
+        internal async Task MaintenancePassAsync()
+        {
+            if (_listener == null)
+            {
+                if (!TryListen()) return;
+                _log.LogInformation("[http] listening on {Urls}", string.Join(", ", _listener!.Prefixes));
+                _loop = Task.Run(AcceptLoopAsync);
+            }
+            await RefreshTailnetBindingAsync().ConfigureAwait(false);
+            await _sessions.ReapIdleAsync().ConfigureAwait(false);
         }
 
         /// <summary>

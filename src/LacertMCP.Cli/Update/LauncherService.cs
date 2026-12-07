@@ -49,6 +49,13 @@ namespace LacertMCP.Cli.Update
 
         /// <summary>True once <c>/healthz</c> answers on localhost (any HTTP status — same rule as install-http.ps1).</summary>
         Task<bool> WaitHealthyAsync(ServiceInfo service, TimeSpan timeout, CancellationToken ct);
+
+        /// <summary>
+        /// Is the server answering <c>/healthz</c> right now (a few seconds at most)?
+        /// Asked BEFORE an update: a new version that doesn't answer is only a
+        /// regression, and only rolled back, when the old one did.
+        /// </summary>
+        Task<bool> IsAnsweringAsync(ServiceInfo service, CancellationToken ct);
     }
 
     /// <summary>One process as <see cref="LauncherService.Plan"/> sees it.</summary>
@@ -339,6 +346,9 @@ namespace LacertMCP.Cli.Update
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return string.IsNullOrEmpty(profile) || !Directory.Exists(profile) ? Path.GetTempPath() : profile;
         }
+
+        public Task<bool> IsAnsweringAsync(ServiceInfo service, CancellationToken ct)
+            => WaitHealthyAsync(service, TimeSpan.FromSeconds(4), ct);
 
         public async Task<bool> WaitHealthyAsync(ServiceInfo service, TimeSpan timeout, CancellationToken ct)
         {

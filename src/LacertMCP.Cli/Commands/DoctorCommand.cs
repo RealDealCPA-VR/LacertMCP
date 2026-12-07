@@ -879,7 +879,7 @@ namespace LacertMCP.Cli.Commands
         /// console's environment and says nothing about that server. Returns null when
         /// there is no <c>install.json</c> (a stdio / dev-checkout install).
         /// </summary>
-        public static ProbeResult? ProbeAlwaysOnServer(string installJsonPath, string launcherPath, Func<int, bool> answersHealthz)
+        public static ProbeResult? ProbeAlwaysOnServer(string installJsonPath, string launcherPath, Func<int, bool> answersHealthz, Func<string?>? readStartupFailure = null)
         {
             const string Name = "Always-on server";
             if (string.IsNullOrEmpty(installJsonPath) || !File.Exists(installJsonPath)) return null;
@@ -909,6 +909,19 @@ namespace LacertMCP.Cli.Commands
                 return new ProbeResult(Name, ProbeStatus.Pass, "answering at http://localhost:" + port + "/healthz; " + configured);
             }
 
+            // The server itself records why it couldn't listen (Windows error code,
+            // message, addresses tried): show that instead of guessing.
+            string? recorded = null;
+            try { recorded = readStartupFailure?.Invoke(); }
+            catch (Exception) { recorded = null; }
+            if (!string.IsNullOrWhiteSpace(recorded))
+            {
+                var oneLine = string.Join(" | ", recorded!.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+                return new ProbeResult(Name, ProbeStatus.Fail,
+                    "not answering at http://localhost:" + port + "/healthz; " + configured + ". The server recorded why: " + oneLine,
+                    "Windows is refusing the server's address; restarting it won't help. Follow the \"What this usually means\" part above, or send this row to the developer.");
+            }
+
             if (!File.Exists(launcherPath))
             {
                 return new ProbeResult(Name, ProbeStatus.Warn,
@@ -927,7 +940,8 @@ namespace LacertMCP.Cli.Commands
             {
                 var installJson = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "install.json"));
                 var launcher = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "LacertMCP.vbs");
-                return ProbeAlwaysOnServer(installJson, launcher, AnswersHealthz);
+                return ProbeAlwaysOnServer(installJson, launcher, AnswersHealthz,
+                    () => LacertMCP.Server.Web.StartupFailure.Read(LacertMCP.Server.Web.StartupFailure.DefaultPath));
             }
             catch (Exception)
             {

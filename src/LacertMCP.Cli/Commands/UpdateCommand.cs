@@ -118,6 +118,7 @@ namespace LacertMCP.Cli.Commands
             public void Stop(ServiceInfo service, string serverDir) { }
             public void Start(ServiceInfo service) { }
             public Task<bool> WaitHealthyAsync(ServiceInfo service, TimeSpan timeout, CancellationToken ct) => Task.FromResult(true);
+            public Task<bool> IsAnsweringAsync(ServiceInfo service, CancellationToken ct) => Task.FromResult(true);
         }
 
         public static Command Build()
@@ -331,6 +332,17 @@ namespace LacertMCP.Cli.Commands
                 // Everything is downloaded and checked before the server goes down. A
                 // launcher that can't be stopped aborts here — nothing changed, and no
                 // second launcher is started.
+                // Was the server answering before we touch it? If it wasn't, a new
+                // version that doesn't answer either is not a regression, and rolling
+                // it back would make a broken server impossible to fix by updating
+                // (first live install, 2026-12-07: the listener never started, so every
+                // update was undone).
+                var answeringBefore = service != null && await env.Service.IsAnsweringAsync(service, ct).ConfigureAwait(false);
+                if (service != null && !answeringBefore)
+                {
+                    stdout.WriteLine($"Note: the server is not answering on http://localhost:{service.Port}/healthz now, before the update.");
+                }
+
                 if (service != null && !TryStop(service, install, env, stdout, stderr, "refused")) return 1;
 
                 stdout.WriteLine($"{(cmp < 0 ? "Downgrading" : "Installing")} v{target}...");
@@ -371,6 +383,15 @@ namespace LacertMCP.Cli.Commands
                 if (service != null)
                 {
                     var healthy = await env.Service.WaitHealthyAsync(service, env.HealthTimeout, ct).ConfigureAwait(false);
+                    if (!healthy && !answeringBefore)
+                    {
+                        stdout.WriteLine($"The new server did not answer on http://localhost:{service.Port}/healthz within {env.HealthTimeout.TotalSeconds:0} s.");
+                        stdout.WriteLine($"It was not answering before the update either, so v{target} is kept (not rolled back).");
+                        stdout.WriteLine("Run `lacerte-mcp doctor`: its \"Always-on server\" row shows why the server can't listen.");
+                        TryClearPending(install.Root);
+                        AppendLog(install.Root, $"updated {installedText} -> v{target}; the server did not answer /healthz before or after (kept, not rolled back)");
+                        return 2;
+                    }
                     if (!healthy)
                     {
                         stdout.WriteLine($"The new server did not answer on http://localhost:{service.Port}/healthz within {env.HealthTimeout.TotalSeconds:0} s.");

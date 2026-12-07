@@ -135,6 +135,8 @@ namespace LacertMCP.Server
                 // Every tool call must carry its connection's SessionScope;
                 // one that doesn't fails closed (SessionScope.Required).
                 SessionScope.Required = true;
+                // A listener that can't start is written to startup-error.txt for `lacerte-mcp doctor`.
+                HttpServer.RecordStartupFailures = true;
                 // The listener (and the control page's Reconnect) must come up
                 // even while the Lacerte sign-in call is still waiting.
                 StartupRegistration.RunInBackground = true;
