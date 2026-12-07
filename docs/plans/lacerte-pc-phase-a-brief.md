@@ -1,0 +1,176 @@
+# Brief for the agent on the Lacerte PC: Phase A, prove the plumbing
+
+Paste this whole file to the agent on the PC that has Lacerte installed. It is self-contained.
+
+## What this is
+
+Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte tax returns. It is built and tested in simulation only. **Nothing has ever run against a real Lacerte install.** Your job is to run it against this PC's Lacerte for the first time, on a test client, and report exactly what happened. The developer session that receives your report has no access to this PC, so the report is its only evidence.
+
+- Repository (public): `https://github.com/RealDealCPA-VR/LacertMCP`
+- Release to install: `v0.2.8`, asset `LacertMCP-v0.2.8.zip`
+- Full checklists, if you need more detail on a step: `REGRESSION_CHECKLIST.md` in the release zip
+
+## Rules
+
+1. **Test clients only.** Every write goes to a client created for this test. Never write to, rename or delete a real taxpayer's return. Reading real clients is allowed only where a step says so.
+2. **No taxpayer data leaves this PC.** The report must contain no names, SSNs, EINs, addresses, amounts or client numbers of real clients. Report column names, row counts, status codes and error text. The repository is public: do not commit, push, or open an issue with anything from this PC.
+3. **Do not change code or work around a failure.** If a step fails, record the exact command, the full error and the exit code, then follow that stage's "if it fails" line. Do not edit the server, the schema files or Lacerte's data files by hand.
+4. **Stop for the operator** at every step marked OPERATOR. Those need a person at the keyboard: admin rights, Intuit sign-in, or looking at Lacerte's own screens. Do not try to do them yourself.
+5. **Do not run** `LacertMCP.FieldAccessDumper.exe --live` (it is a stub that always fails), and do not set or reset the approval PIN.
+6. Snapshot and backup files hold return data. Delete the ones you create (Stage 5 says where) when the stage is finished.
+
+## Stage 0: inventory (read-only)
+
+Record:
+
+- Windows version, and whether your shell is elevated.
+- Lacerte tax years installed and the data root (usually `C:\Lacerte`, or a file share). List the per-year folders, names only.
+- Whether the 64-bit Lacerte SDK is installed: does `C:\Program Files\Common Files\Lacerte Shared\LacerteSDK` exist, and is there a `LacerteDSII` entry under System DSN in the 64-bit `C:\Windows\System32\odbcad32.exe`?
+- Whether an earlier Lacerte MCP install exists at `%LOCALAPPDATA%\LacertMCP`, and its version (`cli\lacerte-mcp.exe status`).
+- Whether Tailscale is installed and connected.
+
+If the SDK is missing: OPERATOR installs the 64-bit Lacerte SDK MSI from Intuit's developer portal, then continue.
+
+## Stage 1: install
+
+- No earlier install: download `LacertMCP-v0.2.8.zip` from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\install-http.ps1
+  ```
+
+- Earlier install present: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update`
+
+Then run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" doctor` and record the full output and exit code. Expected at this point: everything green except "AppID GUID" and a warning on "FieldAccessMap shards".
+
+If it fails: record and stop. Nothing else works without a clean install.
+
+## Stage 2: sign in (OPERATOR)
+
+OPERATOR runs this in a normal, non-elevated PowerShell on the desktop and clicks through Intuit's consent and sign-in windows:
+
+```powershell
+& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" register
+```
+
+Record the printed status line and exit code (expected: `AccessGranted (201)`, exit 0). Re-run `doctor` and record it (expected: exit 0 or 2, no red probes).
+
+Then connect yourself to the server on this PC: `claude mcp add --transport http lacerte http://localhost:8767/mcp` (or your harness's equivalent). Call `lacerte_session_status` and record the result with any names removed. Open `http://localhost:8767/` and record what the health panel shows.
+
+## Stage 3: reads
+
+1. `lacerte_list_datapaths`. Record the folder names and which year and module each one is.
+2. Pick the most recent tax year that has clients, and the Individual module. `lacerte_set_context` to it. Use that year for the rest of this brief and state it in the report.
+3. OPERATOR picks one real client they know well. For that client run `lacerte_client_read`, `lacerte_subclient_read`, `lacerte_state_read`, `lacerte_status_read`, `lacerte_forms_read`, `lacerte_detail_read` and `lacerte_ef_status`. For each: did it succeed, how many rows, and which column names came back. OPERATOR compares three or four values against Lacerte's screen and says whether they match. Do not copy the values into the report.
+4. Specifically record:
+   - the name of the subclient id column in DATA2 and DATA4 rows (the code expects `C2_1` / `C4_1`);
+   - whether a client with no dependents returns an empty list or an error from `lacerte_subclient_read`;
+   - whether the state abbreviation is in `C3_G1`;
+   - the distinct Series values present in `lacerte_detail_read` and the row count per Series (numbers only);
+   - how long `lacerte_client_list` takes, and the total client count.
+5. Repeat items 1 to 3 briefly for one entity module the firm uses (S, P, C or F): which DATA1 column holds the entity name (the code assumes `C1_1`)?
+
+If a read fails: record it and carry on with the other reads. Stop before Stage 4 only if `lacerte_client_read` itself fails.
+
+## Stage 4: create a test client and write one field
+
+1. `lacerte_client_create` with client ID `ZZTEST1`, tax type Individual, first name `Test`, last name `McpClient`, a placeholder email. First with `dryRun: true`, then for real. Record both responses. Expected on the real one: success with `clientNumber: null` plus a hint; then `lacerte_client_find` resolves it.
+2. OPERATOR confirms the client appears in Lacerte's client list.
+3. `lacerte_field_access_map` for module I: record which fields are `ReadWrite`. Pick one (expected: one of `C1_G4`, `C1_G12`, `C1_G13`).
+4. With the client closed in Lacerte: `lacerte_field_write` to that field with a harmless value, `dryRun: true` first, then for real. Record both. Expected: `verified: true`. OPERATOR confirms the value in Lacerte.
+5. OPERATOR opens `ZZTEST1` in Lacerte and leaves it open. Repeat the write with a different value. Expected: a clean error (`DBFNotAccessable`), not success. OPERATOR closes the client; confirm the value did not change.
+
+If item 4 returns anything other than `verified: true`: record the full response and stop before Stage 5.
+
+## Stage 5: map one line, write one amount, undo it
+
+Live amount writes are refused unless the target is in the field dictionary, and the dictionary is empty. So one mapping is recorded first.
+
+1. Snapshot (`<dataPath>` is the Individual data folder from Stage 3; work in an empty scratch folder):
+
+   ```powershell
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff snapshot --data-path <dataPath> --year <yyyy> --module I --client ZZTEST1 --out before.json
+   ```
+
+2. OPERATOR opens `ZZTEST1` in Lacerte, goes to the W-2 input screen, enters employer name `MAPTEST` and wages `123457`, nothing else, and closes the client.
+3. Snapshot again with `--out after.json`, then:
+
+   ```powershell
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff compare --before before.json --after after.json
+   ```
+
+   Record the full compare output. This is test data, so include it verbatim: it is the most valuable thing in the report. Note every row and column that changed, including Prefix and Suffix.
+4. If exactly one detail row changed for the wages value, record it:
+
+   ```powershell
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.wages --concept "W-2 box 1 wages" --form W-2 --line 1 --expect 123457
+   ```
+
+   If `record` refuses because more than one thing changed (likely: the employer name is its own row), record its full output and stop this stage here. Do not use `--ignore` or `--replace` to force it.
+5. OPERATOR re-runs the installer from the unzipped release folder as Administrator with `-LiveDetailWrites`. Record the startup banner line containing `liveDetailWrites=`.
+6. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`: record the entry.
+7. `lacerte_detail_write` to `ZZTEST1` using the Series and Code from that entry, amount `2345.67`, description `MCP TEST`, with the Prefix/Suffix pattern you observed, an `idempotencyKey`, `dryRun: true` first, then for real. Record both responses in full. Expected: `verified: true` and a `snapshot` path.
+8. OPERATOR opens `ZZTEST1` in Lacerte: is there a second W-2 with wages 2,345.67? Does Lacerte recalculate without errors? Anything odd on the screen?
+9. Re-send the identical real call with the same `idempotencyKey`. Expected: a replay, no new row.
+10. Undo, with the client closed:
+
+    ```powershell
+    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore list
+    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore plan --journal <file>
+    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore apply --journal <file> --confirm
+    ```
+
+    Record all three outputs. OPERATOR confirms in Lacerte that the MCP-written W-2 is gone and the hand-entered one is still there.
+11. OPERATOR re-runs the installer with `-LiveDetailWrites:$false`. Delete `before.json`, `after.json` and your scratch folder.
+
+If item 7 fails or returns `9022 WriteNotVerified`: record the full response, have OPERATOR check whether a row landed in Lacerte anyway, and stop. Do not retry with a new idempotency key.
+
+## Stage 6: three investigations (read-only, on ZZTEST1)
+
+1. **Calculated results.** `lacerte_table_read(table: 6)` for `ZZTEST1` before and after OPERATOR opens and closes the return with the W-2 in it. Did any column change, and does any column look like a computed figure (AGI, tax, refund)? Column names and the test values only.
+2. **Exports.** OPERATOR checks Lacerte's menus: is there a way to print or export the forms, a client summary, or the diagnostics list to a file (PDF, text, Excel) without e-filing? Record the menu path and where the file lands.
+3. **Mapping shortcuts.** On a W-2 input screen in Lacerte, does the help, a status bar, or a right-click show a field or code number for the input under the cursor? Record what it shows for the wages field and compare it with the Series/Code from Stage 5.
+
+## Report format
+
+Write one Markdown file, `lacerte-pc-phase-a-report.md`, and give it to the operator to paste back. Use exactly this shape:
+
+```markdown
+# Phase A report
+PC: <Windows version> | Lacerte years installed: <...> | Tax year used: <yyyy>
+MCP version installed: <...> | Agent: <which agent ran this> | Date: <...>
+
+## Stage results
+| Stage | Step | Result (PASS / FAIL / SKIPPED / DIFFERENT) | Notes |
+
+## Verbatim output
+### doctor (after install)
+### doctor (after register)
+### register status line
+### map-diff compare
+### map-diff record
+### field dictionary entry
+### each write response (dry run and real), field and detail
+### detail-restore list / plan / apply
+### every error, with the command that caused it
+
+## Observations
+- DATA2 / DATA4 subclient id column:
+- State column:
+- Entity-name column per entity module:
+- Detail Series present and row counts:
+- Prefix / Suffix behaviour for a first and second W-2:
+- client_list timing and client count:
+- DATA6 before / after:
+- Export options found:
+- Field or code numbers visible in Lacerte's UI:
+
+## Left on this PC
+- Test client ZZTEST1 (state it was left in)
+- liveDetailWrites setting
+- Any files not cleaned up
+
+## Anything that did not match this brief
+```
+
+Use DIFFERENT when a step worked but not the way this brief said to expect. Those are as important as failures.

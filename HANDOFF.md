@@ -1,5 +1,20 @@
 # Handoff State
 
+## Last Session Summary (2026-12-07) — kickoff prompt for the Lacerte PC
+
+- New `docs/plans/lacerte-pc-kickoff-prompt.md`: the opening message for the agent on the work PC. It sets how to work with the operator (stop at OPERATOR steps, record failures instead of fixing them, write the report as it goes) and is followed by `lacerte-pc-phase-a-brief.md`.
+- Clarification it adds to the brief: `map-diff snapshot --client` takes the client number, so the agent uses whatever `lacerte_client_find` returns for ZZTEST1.
+- Neither file is committed or pushed yet. No code changed.
+- **Next:** unchanged. The operator runs the brief on the work PC and pastes back `lacerte-pc-phase-a-report.md`.
+
+## Last Session Summary (2026-12-04) — production gap review + brief for the Lacerte PC
+
+- State check: master matches origin and is tagged and released as v0.2.8 (the "not pushed, not tagged" notes below are out of date). Build 0 warnings; tests 2322 passed, 11 skipped. No code changed.
+- This dev PC has no Lacerte SDK (`doctor` red on SDK, COM ProgID, AppID). Lacerte is only on the operator's work PC, which has its own agents.
+- New `docs/plans/lacerte-pc-phase-a-brief.md`: a self-contained brief for the agent on that PC (install, register, reads, test client, one field write, one map-diff mapping, one detail write and restore, three investigations) with a fixed report format. Not committed yet.
+- Ordering fact the brief relies on: a live detail write is refused unless its Series/Code is in the field dictionary, so one `map-diff` mapping has to be recorded before the FP-2 write test.
+- **Next:** the operator runs the brief on the work PC and pastes back `lacerte-pc-phase-a-report.md`. Fix what it shows, then the Proposal + approval PIN live items, then the mapping program for the first return type (operator has no preference; 1120-S suggested as the smaller surface).
+
 ## Last Session Summary (2026-11-18, later still) — v0.2.6, v0.2.7, 1040 workflow
 
 - Released v0.2.6 (proposals + approval PIN) and v0.2.7 (SKILL.md brought up to date; docs only). SKILL.md is not in the release zip: re-upload it wherever it is installed.
