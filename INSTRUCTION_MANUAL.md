@@ -54,6 +54,7 @@ CLI BINARY     (operator utilities — register, login, status, doctor, tools)
 KEY CLI COMMANDS
   lacerte-mcp status                # show registration + mode (no wire I/O)
   lacerte-mcp doctor                # 13-probe install verification
+  lacerte-mcp sdk-inspect           # what the installed Lacerte SDK exposes (names, methods, enum values)
   lacerte-mcp tools --names-only    # list every MCP tool by reflection
   lacerte-mcp register              # mint AppID + Intuit consent ceremony
   lacerte-mcp login                 # refresh the 24-hour Intuit auth ticket
@@ -89,7 +90,7 @@ HEARTBEAT FILE
 
 ## 1. What is Lacerte MCP
 
-Lacerte MCP is a local Windows MCP server that exposes Intuit Lacerte tax software (tax years 2018 and later) as tools an LLM can call. It wraps the Lacerte SDK — the `LacerteSDK_Access` COM/.NET assembly and the `LacerteDSII` ODBC driver — and surfaces 42 typed tools over JSON-RPC/stdio.
+Lacerte MCP is a local Windows MCP server that exposes Intuit Lacerte tax software (tax years 2018 and later) as tools an LLM can call. It wraps the Lacerte SDK — the `LacerteSDK.Access` COM/.NET assembly and the `LacerteDSII` ODBC driver — and surfaces 42 typed tools over JSON-RPC/stdio.
 
 In plain English: when you connect Claude Desktop (or Cursor, Windsurf, or any other stdio-compatible MCP host) to this server, the model gains the ability to read clients, dependents, states, forms, e-file statuses, and detail rows out of your Lacerte install, and to write individual fields, append detail rows, and create new clients. Two modes are supported: `live` (real SDK against your real Lacerte install) and `simulation` (an in-memory store seeded with 8 sample clients, default off-Windows). Simulation mode is observationally identical to live for the happy path, so most exploration, testing, and demos can happen anywhere — no Lacerte install required.
 
@@ -869,7 +870,7 @@ Must be run from an **interactive PowerShell** (not a service or scheduled task)
 Exit codes (aligned with doctor's 0 green / 1 red / 2 partial convention; exit **3 is retired** for this verb — update any wrapping script written against the old `[partial]` exit-3 stub):
 - **0** — `AccessGranted (201)`: ceremony complete, 24h sign-in ticket live. Also exit 0 off-Windows, where the ceremony is impossible by definition — the command prints `[skipped]`, persists the AppID, and stays green for cross-platform dev smoke loops.
 - **1** — the ceremony ran but did not grant access (`ConsentDenied`, `NotSignedIn`, `RegVersionBlocked`, `LacerteTaxSetupRequired`, unknown status), or it threw a real error. Status name + remediation print on stderr.
-- **2** — **PARTIAL:** on Windows but the Lacerte SDK COM surface is unavailable (`BridgeUnavailable` — `TPRegistration` ProgID missing / COM activation failed). The AppID is persisted and intact; install the 64-bit SDK MSI, confirm `lacerte-mcp doctor` shows the "Lacerte COM ProgID" probe green, then re-run.
+- **2** — **PARTIAL:** on Windows but the Lacerte SDK COM surface is unavailable (`BridgeUnavailable` — the `LacerteSDK.Access.LacerteAccess` COM class is missing / COM activation failed). The AppID is persisted and intact; install the 64-bit SDK MSI, confirm `lacerte-mcp doctor` shows the "Lacerte COM ProgID" probe green, then re-run.
 
 ### `lacerte-mcp login [--app-name X] [--tax-year Y]`
 
@@ -978,6 +979,8 @@ Setup verification across OS / runtime, install, config, and identity probes. Ca
 | --- | --- | --- | --- |
 | `--json` | bool | `false` | Emit `{ exitCode, probes: [{ name, status, detail, remediation? }] }`. |
 
+On an `install-http.ps1` install doctor adds an **Always-on server** row: whether the server is answering at `http://localhost:<port>/healthz` and which mode `install.json` sets for it (with how to start it when it is not). The "Operating mode" row is the mode of the console you ran doctor in, not the server's.
+
 Exit-code contract:
 - **0** — every probe green, no warnings.
 - **1** — at least one probe failed (e.g. fresh checkout with no AppID; ODBC DSN missing).
@@ -985,6 +988,19 @@ Exit-code contract:
 - **3** is **not used by doctor** — it is reserved across the CLI for "not implemented here" verbs.
 
 Status badges adapt to the active terminal encoding: pretty Unicode glyphs (`✓ ⚠ ✗`) on UTF-8 terminals (Windows Terminal, PowerShell 7), `[OK] [WARN] [FAIL] [--]` on legacy code pages.
+
+### `lacerte-mcp sdk-inspect [--factories] [--out <file>]`
+
+Prints what the installed Lacerte SDK really exposes. The server calls the SDK by name, and those names came from Intuit's Developer Instructions; on the first real install (SDK 64-bit 1.0.505.0) the COM class turned out to be registered as `LacerteSDK.Access.LacerteAccess`, not the documented `LacerteSDK_Access.LacerteAccess`. This command is how the rest is checked.
+
+It prints: the COM names the server tries and which are registered, every registered ProgID starting with `LacerteSDK`, the registration behind the class, each `Lacerte*` assembly's public types with their methods, properties and enum values, and the runtime type of the created `LacerteAccess` object.
+
+| Flag | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `--factories` | bool | `false` | Also create the reader, writer, registration, client and client-list objects (no method is called on them) and report their runtime types. |
+| `--out <file>` | string | none | Also write the output to this file. |
+
+Type information only: it opens no data folder, reads no client and writes nothing, so the output can be sent to the developer as is. Exit 0 when the SDK was found and described, 1 otherwise.
 
 ### `lacerte-mcp proposal`
 
@@ -1612,7 +1628,7 @@ Boundary invariants live in `ARCHITECTURE.md` "Boundary Invariants". The two-mod
 
 - **MCP** — Model Context Protocol. Anthropic + Microsoft's open spec for connecting LLMs to tools / resources / prompts over a transport (stdio in our case). The C# SDK is `ModelContextProtocol` 1.4.0 on NuGet (bumped from 0.3.0-preview.4 on 2026-06-11, F9).
 - **Lacerte** — Intuit's professional tax-prep desktop application. Multi-module: Individual (1040), Corporate (1120), Partnership (1065), S-Corp (1120S), Fiduciary (1041), Exempt (990), Estate (706), Gift (709), Benefit (5500).
-- **Lacerte SDK** — Intuit's developer SDK for Lacerte. Two surfaces: `LacerteSDK_Access` (a mixed-mode .NET/COM assembly for writes + registration) and the `LacerteDSII` ODBC driver (for reads, FoxPro-style).
+- **Lacerte SDK** — Intuit's developer SDK for Lacerte. Two surfaces: `LacerteSDK.Access` (a mixed-mode .NET/COM assembly for writes + registration) and the `LacerteDSII` ODBC driver (for reads, FoxPro-style).
 - **TAPIStatus** — the Lacerte SDK return code enum for general SDK calls. Range 0..28. See Section 12.
 - **TPSDKStatus** — the Lacerte SDK return code enum for registration calls. Range 200..204. Folded into the same flat namespace as TAPIStatus, with the `VersionBlocked` collision resolved by namespacing as `RegVersionBlocked = 202`.
 - **DBF** — dBASE table file format. Lacerte stores its main tables (DATA1..DATA8) as DBF files under `{YY}Tax\{Module}Data\`.

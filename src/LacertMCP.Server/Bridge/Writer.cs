@@ -52,16 +52,19 @@ namespace LacertMCP.Server.Bridge
                 {
                     try
                     {
-                        dynamic w = writer;
                         // R7-SRC — documented signature (Developer Instructions,
                         // "Parameters for WriteToDBFDatabase"): AppID, DataPath,
                         // DBFName, int RowNum, String Fieldname, String Value,
                         // ref String newValue. The previous 6-argument call
                         // matched no overload and passed a non-string value.
-                        string newValue = string.Empty;
-                        int status = (int)w.WriteToDBFDatabase(
+                        var args = new object?[]
+                        {
                             appId, dataPath, dbf, rowNum, field,
-                            SdkAccess.ToSdkValueString(value), ref newValue);
+                            SdkAccess.ToSdkValueString(value), string.Empty,
+                        };
+                        int status = SdkInvoke.ToInt(
+                            SdkInvoke.CallRef(writer, "WriteToDBFDatabase", args, 6),
+                            "IDBFWriter.WriteToDBFDatabase");
                         return status;
                     }
                     catch (LacerteSDKError) { throw; }
@@ -112,14 +115,15 @@ namespace LacertMCP.Server.Bridge
                 {
                     try
                     {
-                        dynamic w = writer;
                         // R7-SRC — "Parameters for UpdateTaxReturn": Value is a
                         // String; SubClientID Integer (0 when not DATA2/DATA4);
                         // StateAbbrev String ("" when not DATA3/DATA4).
-                        int status = (int)w.UpdateTaxReturn(
-                            appId, dataPath, dbf, clientNumber, field,
-                            SdkAccess.ToSdkValueString(value),
-                            subClientId ?? 0, stateAbbrev ?? string.Empty);
+                        int status = SdkInvoke.ToInt(
+                            SdkInvoke.Call(writer, "UpdateTaxReturn",
+                                appId, dataPath, dbf, clientNumber, field,
+                                SdkAccess.ToSdkValueString(value),
+                                subClientId ?? 0, stateAbbrev ?? string.Empty),
+                            "IDBFWriter.UpdateTaxReturn");
                         return status;
                     }
                     catch (LacerteSDKError) { throw; }

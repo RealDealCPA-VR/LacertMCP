@@ -146,7 +146,7 @@ namespace LacertMCP.Server.Tools
 
         private const string WhatThisIs =
             "Local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. " +
-            "Wraps the Lacerte SDK (LacerteSDK_Access COM/.NET + LacerteDSII ODBC) over JSON-RPC/stdio. " +
+            "Wraps the Lacerte SDK (LacerteSDK.Access COM/.NET + LacerteDSII ODBC) over JSON-RPC/stdio. " +
             "Read/Write/Create against DBF tables 1-7 + detail files; read-only EF status (TY19+). " +
             "Runs in `live` (real SDK on Windows) or `simulation` (in-memory fixtures, default off-Windows).";
 

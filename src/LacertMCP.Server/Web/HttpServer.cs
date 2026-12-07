@@ -826,7 +826,7 @@ namespace LacertMCP.Server.Web
                 list.Add(OdbcDriverInstalled()
                     ? new HealthCheck("Lacerte ODBC driver", "ok", "LacerteDSIIDriver is installed.", null)
                     : new HealthCheck("Lacerte ODBC driver", "bad", "The 64-bit Lacerte ODBC driver (LacerteDSIIDriver) is not installed, so nothing can be read.", "Install the 64-bit Lacerte SDK MSI from Intuit."));
-                list.Add(Type.GetTypeFromProgID("LacerteSDK_Access.LacerteAccess") != null
+                list.Add(Bridge.SdkProgIds.IsRegistered()
                     ? new HealthCheck("Lacerte SDK", "ok", "The Lacerte SDK (COM) is registered.", null)
                     : new HealthCheck("Lacerte SDK", "bad", "The Lacerte SDK COM component isn't registered, so writes and sign-in can't work.", "Install the 64-bit Lacerte SDK MSI, then restart this server."));
             }

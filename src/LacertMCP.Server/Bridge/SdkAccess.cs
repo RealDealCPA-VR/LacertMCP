@@ -14,8 +14,9 @@ namespace LacertMCP.Server.Bridge
     ///
     /// <list type="bullet">
     ///   <item><description>The ONLY directly-creatable class is
-    ///     <c>LacerteSDK_Access.LacerteAccess</c> (VB: <c>New LacerteSDK_Access.LacerteAccess</c>;
-    ///     C#: <c>new LacerteAccess()</c>).</description></item>
+    ///     <c>LacerteAccess</c>. The SDK MSI registers it for COM as
+    ///     <c>LacerteSDK.Access.LacerteAccess</c>; the Developer Instructions write it
+    ///     <c>LacerteSDK_Access.LacerteAccess</c> (see <see cref="SdkProgIds"/>).</description></item>
     ///   <item><description>Every other object comes from an
     ///     <c>ILacerteAccess</c> factory method: <c>CreateTPRegister</c>
     ///     (ITPRegistration), <c>CreateDBFReader</c> (IDBFReader),
@@ -24,13 +25,15 @@ namespace LacertMCP.Server.Bridge
     /// </list>
     ///
     /// The bridge previously activated undocumented ProgIDs
-    /// (<c>LacerteSDK_Access.TPRegistration</c> / <c>.DBFReader</c> /
+    /// (<c>TPRegistration</c> / <c>.DBFReader</c> /
     /// <c>.DBFWriter</c>), which the SDK does not register — every live
     /// register / read / write would have failed with "ProgID not registered".
     /// </summary>
     internal static class SdkAccess
     {
-        internal const string LacerteAccessProgId = "LacerteSDK_Access.LacerteAccess";
+        // The name the SDK MSI registers (dotted). The documented underscore
+        // spelling is tried as a fallback; see SdkProgIds.
+        internal const string LacerteAccessProgId = SdkProgIds.LacerteAccess;
 
         /// <summary>
         /// A LacerteAccess RCW plus one object obtained from it. Dispose
@@ -54,7 +57,7 @@ namespace LacertMCP.Server.Bridge
             }
         }
 
-        /// <summary>Creates <c>LacerteSDK_Access.LacerteAccess</c>.</summary>
+        /// <summary>Creates the SDK's <c>LacerteAccess</c> under whichever COM name is registered.</summary>
         internal static object CreateLacerteAccess(string op)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
@@ -69,14 +72,14 @@ namespace LacertMCP.Server.Bridge
             }
             try
             {
-                var t = Type.GetTypeFromProgID(LacerteAccessProgId);
+                var t = SdkProgIds.ResolveLacerteAccess(out var progId);
                 if (t == null)
                 {
                     throw new LacerteSDKError(SyntheticStatusCodes.BridgeUnavailable,
                         new Dictionary<string, object?>
                         {
                             ["op"] = op,
-                            ["reason"] = LacerteAccessProgId + " ProgID not registered. Install the Lacerte SDK and run `lacerte-mcp doctor`.",
+                            ["reason"] = "The Lacerte SDK COM class (" + SdkProgIds.CandidatesText + ") is not registered. Install the 64-bit Lacerte SDK and run `lacerte-mcp doctor`.",
                         });
                 }
                 var instance = Activator.CreateInstance(t);
@@ -86,7 +89,7 @@ namespace LacertMCP.Server.Bridge
                         new Dictionary<string, object?>
                         {
                             ["op"] = op,
-                            ["reason"] = "Activator.CreateInstance returned null for " + LacerteAccessProgId + ".",
+                            ["reason"] = "Activator.CreateInstance returned null for " + progId + ".",
                         });
                 }
                 return instance;
@@ -108,12 +111,9 @@ namespace LacertMCP.Server.Bridge
             var access = CreateLacerteAccess(op);
             try
             {
-                dynamic a = access;
                 object? target = factoryMethod switch
                 {
-                    "CreateTPRegister" => (object?)a.CreateTPRegister(),
-                    "CreateDBFReader" => (object?)a.CreateDBFReader(),
-                    "CreateDBFWriter" => (object?)a.CreateDBFWriter(),
+                    "CreateTPRegister" or "CreateDBFReader" or "CreateDBFWriter" => SdkInvoke.Call(access, factoryMethod),
                     _ => throw new ArgumentOutOfRangeException(nameof(factoryMethod), factoryMethod, "Unknown ILacerteAccess factory."),
                 };
                 if (target == null)
@@ -197,6 +197,24 @@ namespace LacertMCP.Server.Bridge
         /// StatusCodes.AccessGranted (201) meant a successful live
         /// registration was never recognised.
         /// </summary>
+        internal static int MapTpsdkStatus(object? raw)
+        {
+            // A managed SDK object returns the TPSDKStatus enum itself: go by
+            // the member's name, which doesn't depend on its numeric value.
+            if (raw is Enum e)
+            {
+                switch (e.ToString())
+                {
+                    case "ConsentDenied": return StatusCodes.ConsentDenied;
+                    case "AccessGranted": return StatusCodes.ConsentDenied + 1;
+                    case "VersionBlocked": return StatusCodes.ConsentDenied + 2;
+                    case "NotSignedIn": return StatusCodes.ConsentDenied + 3;
+                    case "LacerteTaxSetupRequired": return StatusCodes.ConsentDenied + 4;
+                }
+            }
+            return MapTpsdkStatus(SdkInvoke.ToInt(raw, "ITPRegistration.Register"));
+        }
+
         internal static int MapTpsdkStatus(int raw)
         {
             if (raw >= 0 && raw <= 4) return StatusCodes.ConsentDenied + raw;

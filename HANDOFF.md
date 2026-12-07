@@ -1,5 +1,17 @@
 # Handoff State
 
+## Last Session Summary (2026-12-07, later) — first live run: SDK name fix, reflection invoker, sdk-inspect
+
+- The office PC ran the brief and stopped at Stage 1 (report: `lacerte-pc-phase-a-report.md`, untracked at the repo root; not committed, the repo is public). Nothing was written to Lacerte; ZZTEST1 was never created.
+- Cause: Lacerte SDK 64-bit 1.0.505.0 registers its COM class as `LacerteSDK.Access.LacerteAccess`. The code looked up the documented `LacerteSDK_Access.LacerteAccess`, which is not registered, so every live path failed.
+- Fixed: `Bridge/SdkProgIds.cs` (registered name first, documented spelling as fallback) used by the bridge, the health panel and doctor. `Bridge/SdkInvoke.cs` replaces `dynamic` in Registration, Reader, Writer, CanUseNewApisProbe and LacerteAccessClient, so calls work whether the SDK hands back COM objects or managed objects of non-public classes (DECISIONS 2026-12-07).
+- New `lacerte-mcp sdk-inspect [--factories] [--out f]`: the SDK's registered names, assemblies, public types, methods, properties and enum values. Type information only.
+- Doctor: ProgID remediation now depends on whether the SDK folder exists; new "Always-on server" row for `install-http.ps1` installs (answering on `/healthz`? mode from `install.json`); "Operating mode" says it is the console's mode.
+- Tests 2357 passed, 11 skipped (two runs); build 0 errors. Not pushed, not tagged: the office PC needs a v0.2.9 release to pick this up with `lacerte-mcp update`.
+- **Not verified (no SDK on this PC):** the SDK's method names, argument types and enum values; whether its objects are COM or managed; that `register` reaches the Intuit sign-in. `SdkInvoke` is tested only against fakes shaped like the SDK.
+- **Open, cause unknown:** after install on the office PC nothing listened on 8767 and no LacertMCP process ran (Windows 11 build 26300; the `LacertMCP.vbs` Startup launcher is the suspect). The new doctor row reports it and says how to start it; the installer is unchanged.
+- **Next:** release v0.2.9 (operator's go-ahead), then the operator pastes `docs/plans/lacerte-pc-resume-prompt.md` to the office agent. Its second report should include the `sdk-inspect` output; check every bridge call name against it before anything else.
+
 ## Last Session Summary (2026-12-07) — kickoff prompt for the Lacerte PC
 
 - New `docs/plans/lacerte-pc-kickoff-prompt.md`: the opening message for the agent on the work PC. It sets how to work with the operator (stop at OPERATOR steps, record failures instead of fixing them, write the report as it goes) and is followed by `lacerte-pc-phase-a-brief.md`.

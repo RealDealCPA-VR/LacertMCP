@@ -9,7 +9,7 @@ namespace LacertMCP.Server.Bridge
 {
     /// <summary>
     /// Default <see cref="ILacerteBridge"/> implementation. Wraps the COM type
-    /// <c>LacerteSDK_Access.LacerteAccess</c> instantiated via
+    /// <c>LacerteSDK.Access.LacerteAccess</c> instantiated via
     /// <c>Type.GetTypeFromProgID(...)</c> + <c>Activator.CreateInstance(...)</c>
     /// so this code compiles on machines without the Lacerte SDK installed
     /// (late binding via <c>dynamic</c>).
@@ -56,7 +56,7 @@ namespace LacertMCP.Server.Bridge
 
             try
             {
-                var t = Type.GetTypeFromProgID("LacerteSDK_Access.LacerteAccess");
+                var t = SdkProgIds.ResolveLacerteAccess(out _);
                 if (t == null)
                 {
                     _comInstance = null;
@@ -249,19 +249,10 @@ namespace LacertMCP.Server.Bridge
         /// </summary>
         internal static void SetTaxType(object client, int ordinal)
         {
-            var prop = Marshal.IsComObject(client) ? null : client.GetType().GetProperty("TaxType");
-            if (prop != null && prop.PropertyType.IsEnum)
-            {
-                prop.SetValue(client, Enum.ToObject(prop.PropertyType, ordinal));
-                return;
-            }
-            if (prop != null)
-            {
-                prop.SetValue(client, Convert.ChangeType(ordinal, prop.PropertyType, System.Globalization.CultureInfo.InvariantCulture));
-                return;
-            }
-            dynamic d = client;
-            d.TaxType = ordinal;
+            // SdkInvoke converts the ordinal to the property's enum type and
+            // finds the property on the IClient interface when the SDK's
+            // client class itself isn't public.
+            SdkInvoke.Set(client, "TaxType", ordinal);
         }
 
         public BridgeCreateClientResult CreateClient(
@@ -300,18 +291,22 @@ namespace LacertMCP.Server.Bridge
                 new { clientId, taxType, firstName, lastName, emailId },
                 () =>
             {
-                dynamic access = _comInstance!;
+                var access = _comInstance!;
                 object? clientObj = null;
                 object? clientListObj = null;
                 try
                 {
-                    dynamic client = access.CreateClient();
-                    clientObj = (object?)client;
-                    dynamic clientList = access.CreateClientList();
-                    clientListObj = (object?)clientList;
+                    var client = SdkInvoke.Call(access, "CreateClient")
+                        ?? throw new InvalidOperationException("ILacerteAccess.CreateClient() returned null.");
+                    clientObj = client;
+                    var clientList = SdkInvoke.Call(access, "CreateClientList")
+                        ?? throw new InvalidOperationException("ILacerteAccess.CreateClientList() returned null.");
+                    clientListObj = clientList;
 
-                    int pathStatus = (int)clientList.SetDataPath(
-                        appId, dataPath, year.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    int pathStatus = SdkInvoke.ToInt(
+                        SdkInvoke.Call(clientList, "SetDataPath",
+                            appId, dataPath, year.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                        "IClientList.SetDataPath");
                     if (pathStatus != StatusCodes.Success)
                     {
                         return new BridgeCreateClientResult(pathStatus, null);
@@ -323,12 +318,14 @@ namespace LacertMCP.Server.Bridge
                     // Fiduciary, Exempt, Estate, Gift, Benefit) is the order of
                     // Schema.Modules.All, so the ordinal is that index + 1.
                     SetTaxType(clientObj!, Schema.Modules.TaxModuleOrdinal(module, taxType));
-                    client.ClientID = clientId;
-                    client.EmailID = emailId ?? string.Empty;
-                    client.FirstName = firstName ?? string.Empty;
-                    client.LastName = lastName ?? string.Empty;
+                    SdkInvoke.Set(client, "ClientID", clientId);
+                    SdkInvoke.Set(client, "EmailID", emailId ?? string.Empty);
+                    SdkInvoke.Set(client, "FirstName", firstName ?? string.Empty);
+                    SdkInvoke.Set(client, "LastName", lastName ?? string.Empty);
 
-                    int status = (int)clientList.CreateClient(client);
+                    int status = SdkInvoke.ToInt(
+                        SdkInvoke.Call(clientList, "CreateClient", client),
+                        "IClientList.CreateClient");
                     return new BridgeCreateClientResult(status, null);
                 }
                 catch (LacerteSDKError)
@@ -370,7 +367,7 @@ namespace LacertMCP.Server.Bridge
                     new Dictionary<string, object?>
                     {
                         ["reason"] = IsWindows()
-                            ? "LacerteSDK_Access.LacerteAccess ProgID not registered. Install the Lacerte SDK and run `lacerte-mcp doctor` to verify."
+                            ? "LacerteSDK.Access.LacerteAccess ProgID not registered. Install the Lacerte SDK and run `lacerte-mcp doctor` to verify."
                             : "Live mode requires Windows + the Lacerte SDK. Currently running off-Windows; set LACERTE_SIMULATION=1.",
                         ["platform"] = Environment.OSVersion.Platform.ToString(),
                     });

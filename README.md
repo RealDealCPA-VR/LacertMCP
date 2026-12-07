@@ -1,6 +1,6 @@
 # Lacerte MCP
 
-A local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. Wraps the Lacerte SDK (`LacerteSDK_Access` COM/.NET + `LacerteDSII` ODBC) over JSON-RPC/stdio.
+A local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. Wraps the Lacerte SDK (`LacerteSDK.Access` COM/.NET + `LacerteDSII` ODBC) over JSON-RPC/stdio.
 
 **Status:** v0.2.6 — simulation fully tested; **live mode is wired end-to-end but not yet verified on a real Lacerte install** (see HANDOFF.md). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified).
 
@@ -419,6 +419,7 @@ TL;DR:
 | `lacerte-mcp tools` | List every MCP tool the server registers (reflection — no stdio boot). Supports `--filter <regex>` / `--name <exact>` / `--names-only` / `--json`. |
 | `lacerte-mcp field-access {set,list,discover}` | Manage the per-field access map. `discover` exits 3 with a pointer to the standalone `LacertMCP.FieldAccessDumper.exe`. |
 | `lacerte-mcp doctor` | Pre-flight probes for the install; exit 0/1/2 contract (3 reserved for "not implemented here", see `field-access discover`). |
+| `lacerte-mcp sdk-inspect [--factories] [--out <file>]` | Print what the installed Lacerte SDK really exposes: the COM names it registered, its assemblies, and every public type with its methods, properties and enum values. Type information only (no client data is read, nothing is written). The server calls the SDK by name, so this is the check of those names against a real install; send the output to the developer when `doctor` or `register` fails on the SDK. |
 | `lacerte-mcp detail-restore {list,plan,apply}` | Undo the MCP's own live detail-row writes for a client from its write journal (`<backup>.journal.jsonl` next to the pre-write backup): `plan` shows which journaled rows are still present; `apply --confirm` removes exactly one copy per journaled row and verifies. Rows entered in Lacerte are never touched. ODBC DELETE on the Lacerte driver is unverified: try it on a TEST client first (REGRESSION_CHECKLIST "FP-2 restore live items"). |
 | `lacerte-mcp map-diff {snapshot,compare,record}` | Build the field dictionary on the Lacerte PC: snapshot a test client, enter ONE known value in Lacerte, snapshot again, `compare` shows what changed, `record` saves the mapping (only when exactly one cell or detail row changed). See `src/LacertMCP.Server/Schema/FieldDictionary/README.md`. |
 | `lacerte-mcp proposal {list,show,approve,reject,return,resolve}` | Review proposals on the Lacerte PC: `show <id>` prints every line with its source, preview, manual items and questions; `approve <id> [--reject L3] [--version N] --confirm` shows the target return, asks you to type the client number and the approval PIN, then approves every line except the rejected ones; `reject` / `return` need `--note`; `resolve <id> --line L --in-return\|--missing --confirm` (PIN too) settles an Uncertain detail line after checking Lacerte. Without `--confirm` nothing changes. PIN prompts work only when typed in a console. |
@@ -497,6 +498,8 @@ Operator surface for the per-field access map (`Schema/FieldAccessMap/base/<modu
 
 Setup verification across OS/runtime, install, config, and identity probes (canonical list in `src/LacertMCP.Cli/Commands/DoctorCommand.cs` XML doc — currently 13 probes spanning Build version, Windows version, x64 process, App.config runtime shim, .NET 4.8, ODBC DSN `LacerteDSII`, Lacerte SDK install, Lacerte COM ProgID, Operating mode (sim/live with conflict warnings), `LACERTE_DATA_PATH` (env + dir-exists), `LACERTE_DATA_ROOT` (env + dir-exists), FieldAccessMap base shards, persisted AppID). Exit-code contract:
 
+On an `install-http.ps1` install doctor adds an **Always-on server** row: whether the server is answering at `http://localhost:<port>/healthz` and which mode `install.json` sets for it. The "Operating mode" row is this console's own mode (from this console's environment), not the server's.
+
 - `0` — every probe green, no warnings.
 - `1` — at least one probe failed (e.g. fresh checkout with no AppID; ODBC DSN missing).
 - `2` — **PARTIAL**: at least one probe warned (advisory — its remediation line is printed) or was skipped (no fails). Skips are the typical off-Windows result since the Windows-only probes can't run; warn-only runs land here too (R6-29 — a warn-only box no longer claims "all probes green" with exit 0).
@@ -523,7 +526,7 @@ The setup involves an interactive Intuit consent dialog, a 24-hour ticket expiry
 ### `lacerte-mcp register` exits 2 with `PARTIAL` on stderr
 
 - **Symptom:** The command prints the AppID, then `PARTIAL: AppID is persisted, but the consent ceremony could not run — the Lacerte SDK COM surface is unavailable on this machine.` on stderr, and exits 2.
-- **Diagnosis:** The `TPRegistration` ProgID doesn't resolve / COM activation failed — the 64-bit Lacerte SDK MSI isn't installed (or the 32-bit one is). The AppID half succeeded and is persisted.
+- **Diagnosis:** The SDK's COM class (`LacerteSDK.Access.LacerteAccess`) doesn't resolve / COM activation failed — the 64-bit Lacerte SDK MSI isn't installed (or the 32-bit one is), or this SDK build registers the class under another name (`lacerte-mcp sdk-inspect` lists the registered names). The AppID half succeeded and is persisted.
 - **Fix:** Install the 64-bit Lacerte SDK MSI, confirm `lacerte-mcp doctor` shows the "Lacerte COM ProgID" probe green, then re-run `lacerte-mcp register`. (Older docs/scripts referenced an exit-3 `[partial]` Phase-9 stub — that contract is retired; the ceremony is now wired via `Bridge/Registration.cs`.)
 
 ### `lacerte-mcp register` opened no dialog (or hangs)

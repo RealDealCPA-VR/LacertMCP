@@ -13,7 +13,7 @@ The goal is not raw speed. The goal is code that stays coherent, verifiable, mai
 ## Project snapshot
 
 * **What it is** — MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call.
-* **Wire path** — JSON-RPC/stdio for the MCP, COM/.NET (`LacerteSDK_Access`) for registration / create-client / TY21+ writes, ODBC (`LacerteDSII` DSN) for SQL reads + detail files.
+* **Wire path** — JSON-RPC/stdio for the MCP, COM/.NET (`LacerteSDK.Access`) for registration / create-client / TY21+ writes, ODBC (`LacerteDSII` DSN) for SQL reads + detail files.
 * **Two modes** — `live` (Windows-only, real SDK) and `simulation` (in-memory DBF fixtures, default off-Windows).
 * **Transport** — stdio MCP server bound in `src/LacertMCP.Server/Program.cs` via `McpServer` + `WithStdioServerTransport()` + `WithToolsFromAssembly()`.
 * **Single operator** — Personal tool. Bar is "works flawlessly," not "ships to customers."

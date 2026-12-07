@@ -67,8 +67,7 @@ namespace LacertMCP.Server.Bridge
             using var handle = SdkAccess.Acquire("Registration.Register", "CreateTPRegister");
             try
             {
-                dynamic reg = handle.Target;
-                int raw = (int)reg.Register(
+                var raw = SdkInvoke.Call(handle.Target, "Register",
                     appName, appId, taxYear.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 return SdkAccess.MapTpsdkStatus(raw);
             }

@@ -754,3 +754,17 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Rejected:** a cryptographic seal over the approval keyed by the PIN. The commit would need the PIN again to verify it, and a same-user agent that can edit the proposal file can also edit the PIN file, so it would add complexity without closing that gap.
 
 **Remaining risk (accepted, documented):** an agent running as the operator's Windows user can still delete or replace `approval-pin.json` or drive a pseudo-terminal. The "PIN last changed" time on the Proposals tab and `approval-pin status` make that visible. Fully separating agents needs a different Windows account for them.
+
+## 2026-12-07 — First live run: the SDK's real COM name, and reflection instead of `dynamic` for SDK calls
+
+**Context:** the first run against a real install (Lacerte SDK 64-bit 1.0.505.0) stopped at `doctor`. The MSI registers the class as `LacerteSDK.Access.LacerteAccess` (CLSID {50E77414-BD76-4F14-AC12-2DB7BE5971D2}); the code used `LacerteSDK_Access.LacerteAccess` from the Developer Instructions, which is not registered. No `TPRegistration` / `DBFReader` / `DBFWriter` ProgIDs exist, which confirms the factory-method route (R7-SRC). The SDK is a set of .NET assemblies in the GAC registered for COM.
+
+**Chosen:**
+- One place for the name (`Bridge/SdkProgIds.cs`): the registered name first, the documented spelling as a fallback for an SDK build that registers it that way. Bridge, health panel and doctor all use it.
+- SDK calls go through `Bridge/SdkInvoke.cs` (reflection), not C# `dynamic`. Because the SDK is managed code, the CLR can hand a .NET caller the managed objects themselves, and the objects its factory methods return may be non-public classes behind public interfaces. `dynamic` refuses to call members of an inaccessible type; reflection against the object's interfaces does not, and it still works through IDispatch when the object is a true COM object. A call that matches nothing throws with the list of members the object does offer, so one failed live call reports the real names.
+- `TPSDKStatus` from a managed object is mapped by member name, not number.
+- `lacerte-mcp sdk-inspect` prints the SDK's types, methods and enum values so the remaining assumptions (method names, argument types, status values) are checked in one pass on the Lacerte PC.
+
+**Rejected:** referencing the SDK assemblies at compile time. It would give compile-time checking, but the SDK is not on the build machine or in CI, and the release has to build without it.
+
+**Not verified:** everything past name resolution. Method names and signatures are still the documented ones until the `sdk-inspect` output comes back.

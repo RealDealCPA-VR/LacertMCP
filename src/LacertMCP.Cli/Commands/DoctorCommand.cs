@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml;
 using LacertMCP.Cli.Storage;
+using LacertMCP.Server.Bridge;
 using LacertMCP.Server.Diagnostics;
 using LacertMCP.Server.Schema;
 
@@ -347,10 +348,10 @@ namespace LacertMCP.Cli.Commands
                     "Rebuild with <PlatformTarget>x64</PlatformTarget> and use the 64-bit Lacerte SDK MSI."));
             }
 
-            // 2b. P15-032: App.config runtime shim. The mixed-mode LacerteSDK_Access
+            // 2b. P15-032: App.config runtime shim. The mixed-mode LacerteSDK.Access
             //     CLR requires the legacy v2 runtime activation policy + supportedRuntime
             //     declaration in the HOST exe's config. Without it,
-            //     `new LacerteSDK_Access.LacerteAccess()` throws on construction and
+            //     `new LacerteSDK.Access.LacerteAccess()` throws on construction and
             //     the operator sees a raw COM HRESULT via BridgeUnavailable — NOT
             //     "App.config missing." Both LacertMCP.Server.exe.config (the MCP
             //     server) and lacerte-mcp.exe.config (register/login activate
@@ -414,6 +415,14 @@ namespace LacertMCP.Cli.Commands
             //     given the current env vars and OS. Warn on conflict (both env
             //     flags set; or LACERTE_LIVE=1 off-Windows).
             results.Add(ProbeOperatingMode(onWindows));
+
+            // 5d. An install-http.ps1 install: is its always-on server answering, and
+            //     which mode is IT configured for (the probe above is this console's).
+            if (onWindows)
+            {
+                var alwaysOn = ProbeAlwaysOnServer();
+                if (alwaysOn != null) results.Add(alwaysOn);
+            }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
             //    P15-031: when set, also probe the directory exists on disk.
@@ -486,7 +495,7 @@ namespace LacertMCP.Cli.Commands
         /// <summary>
         /// Path to the CLI's OWN exe config (<c>lacerte-mcp.exe.config</c>) — the config
         /// the runtime applies to this process, which is what matters when
-        /// <c>register</c>/<c>login</c> activate <c>LacerteSDK_Access.LacerteAccess</c> (→ <c>CreateTPRegister()</c>)
+        /// <c>register</c>/<c>login</c> activate <c>LacerteSDK.Access.LacerteAccess</c> (→ <c>CreateTPRegister()</c>)
         /// in-process. Resolved from the CLI assembly's location (equal to
         /// <c>AppDomain.CurrentDomain.SetupInformation.ConfigurationFile</c> when running
         /// as lacerte-mcp.exe, and still pointing at the CLI's config under a test host).
@@ -551,7 +560,7 @@ namespace LacertMCP.Cli.Commands
         /// <para>
         /// Remediation always points at the canonical 14-line file shape in
         /// <c>src/LacertMCP.Server/App.config</c> (ARCHITECTURE.md "Build &amp;
-        /// Runtime"). The mixed-mode LacerteSDK_Access CLR will throw on
+        /// Runtime"). The mixed-mode LacerteSDK.Access CLR will throw on
         /// construction without the shim — and the existing
         /// <c>LacerteAccessClient</c> catch path reduces that to a raw COM
         /// HRESULT, so doctor is the only surface that names the actual cause.
@@ -824,36 +833,123 @@ namespace LacertMCP.Cli.Commands
         /// where ProbeLacerteSdkInstall passes but tools die at the first COM call.
         /// </summary>
         private static ProbeResult ProbeLacerteComProgId()
+            => ProbeLacerteComProgId(Type.GetTypeFromProgID, ProbeLacerteSdkInstall().Status == ProbeStatus.Pass);
+
+        /// <summary>
+        /// The only directly-creatable SDK class is LacerteAccess; ITPRegistration /
+        /// IDBFReader / IDBFWriter come from its factory methods (Bridge/SdkAccess.cs).
+        /// The 64-bit SDK MSI registers it as <c>LacerteSDK.Access.LacerteAccess</c>;
+        /// the documented <c>LacerteSDK_Access.LacerteAccess</c> spelling is tried as
+        /// a fallback (first live run, 2026-12-07). The remediation depends on
+        /// whether the SDK folder is there at all.
+        /// </summary>
+        public static ProbeResult ProbeLacerteComProgId(Func<string, Type?> lookup, bool sdkFolderPresent)
         {
             try
             {
-                // R7-SRC — per the SDK Developer Instructions the ONLY
-                // directly-creatable class is LacerteSDK_Access.LacerteAccess;
-                // ITPRegistration / IDBFReader / IDBFWriter come from its
-                // CreateTPRegister / CreateDBFReader / CreateDBFWriter
-                // factories (Bridge/SdkAccess.cs). The previous probe also
-                // required an undocumented "LacerteSDK_Access.TPRegistration"
-                // ProgID, which made doctor fail on a correctly-installed box.
-                var t = Type.GetTypeFromProgID("LacerteSDK_Access.LacerteAccess");
+                var t = SdkProgIds.ResolveLacerteAccess(lookup, out var progId);
                 if (t != null)
                 {
                     return new ProbeResult("Lacerte COM ProgID",
                         ProbeStatus.Pass,
-                        "LacerteSDK_Access.LacerteAccess ProgID resolves");
+                        progId + " ProgID resolves");
                 }
 
                 return new ProbeResult("Lacerte COM ProgID",
                     ProbeStatus.Fail,
-                    "missing: LacerteSDK_Access.LacerteAccess",
-                    "SDK files present but its COM class is not registered; re-run the 64-bit Lacerte SDK MSI as Administrator " +
-                    "(the SDK is a .NET assembly — registration is done by the installer, not regsvr32).");
+                    "missing: " + SdkProgIds.CandidatesText,
+                    sdkFolderPresent
+                        ? "The SDK folder is present but its COM class is not registered under either name. Run `lacerte-mcp sdk-inspect` and send the output to the developer. " +
+                          "Re-running the 64-bit Lacerte SDK MSI as Administrator repairs a broken registration (the SDK is a .NET assembly: the installer registers it, not regsvr32)."
+                        : "The Lacerte SDK is not installed. Install the 64-bit Lacerte SDK MSI from Intuit's developer portal.");
             }
             catch (Exception ex)
             {
                 return new ProbeResult("Lacerte COM ProgID",
                     ProbeStatus.Fail,
                     "probe threw: " + ex.Message,
-                    "Investigate COM registration of LacerteSDK_Access ProgIDs.");
+                    "Run `lacerte-mcp sdk-inspect` and send the output to the developer.");
+            }
+        }
+
+        /// <summary>
+        /// For an <c>install-http.ps1</c> install (an <c>install.json</c> next to the
+        /// <c>cli</c> folder): is the always-on server answering, and which mode is it
+        /// configured for? This console's own mode (the probe above) comes from this
+        /// console's environment and says nothing about that server. Returns null when
+        /// there is no <c>install.json</c> (a stdio / dev-checkout install).
+        /// </summary>
+        public static ProbeResult? ProbeAlwaysOnServer(string installJsonPath, string launcherPath, Func<int, bool> answersHealthz)
+        {
+            const string Name = "Always-on server";
+            if (string.IsNullOrEmpty(installJsonPath) || !File.Exists(installJsonPath)) return null;
+
+            int port = 8767;
+            bool simulation = false;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(installJsonPath));
+                var rootEl = doc.RootElement;
+                if (rootEl.TryGetProperty("port", out var p) && p.ValueKind == JsonValueKind.Number) port = p.GetInt32();
+                if (rootEl.TryGetProperty("simulation", out var s) && (s.ValueKind == JsonValueKind.True || s.ValueKind == JsonValueKind.False)) simulation = s.GetBoolean();
+            }
+            catch (Exception ex)
+            {
+                return new ProbeResult(Name, ProbeStatus.Warn,
+                    "install.json could not be read: " + ex.Message,
+                    "Re-run install-http.ps1 as Administrator.");
+            }
+
+            var configured = "configured for " + (simulation ? "Simulation" : "Live") + " on port " + port + " (install.json)";
+            bool up;
+            try { up = answersHealthz(port); }
+            catch (Exception) { up = false; }
+            if (up)
+            {
+                return new ProbeResult(Name, ProbeStatus.Pass, "answering at http://localhost:" + port + "/healthz; " + configured);
+            }
+
+            if (!File.Exists(launcherPath))
+            {
+                return new ProbeResult(Name, ProbeStatus.Warn,
+                    "not answering at http://localhost:" + port + "/healthz, and the Startup launcher is missing (" + launcherPath + "); " + configured,
+                    "Re-run install-http.ps1 as Administrator to put the launcher back and start the server.");
+            }
+            return new ProbeResult(Name, ProbeStatus.Warn,
+                "not answering at http://localhost:" + port + "/healthz; " + configured,
+                "Start it from a normal (not admin) PowerShell: wscript.exe \"" + launcherPath + "\" (or sign out of Windows and back in). " +
+                "If Windows says VBScript or Windows Script Host is not available, tell the developer.");
+        }
+
+        private static ProbeResult? ProbeAlwaysOnServer()
+        {
+            try
+            {
+                var installJson = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "install.json"));
+                var launcher = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "LacertMCP.vbs");
+                return ProbeAlwaysOnServer(installJson, launcher, AnswersHealthz);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static bool AnswersHealthz(int port)
+        {
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://localhost:" + port + "/healthz");
+                req.Method = "GET";
+                req.Timeout = 3000;
+                req.ReadWriteTimeout = 3000;
+                req.Proxy = null;
+                using var res = (System.Net.HttpWebResponse)req.GetResponse();
+                return (int)res.StatusCode == 200;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
@@ -889,7 +985,7 @@ namespace LacertMCP.Cli.Commands
                 "Live" => "resolved: Live (LACERTE_LIVE=1 on Windows)",
                 _ when !onWindows => $"resolved: Simulation (off-Windows default; platform={Environment.OSVersion.Platform})",
                 _ when sim => "resolved: Simulation (LACERTE_SIMULATION=1)",
-                _ => "resolved: Simulation (default; set LACERTE_LIVE=1 on Windows to enable Live)",
+                _ => "resolved: Simulation for this console (default; set LACERTE_LIVE=1 on Windows to enable Live). An always-on server takes its mode from install.json, not from this console.",
             };
             return new ProbeResult("Operating mode", ProbeStatus.Pass, detail);
         }

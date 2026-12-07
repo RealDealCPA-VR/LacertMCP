@@ -151,7 +151,9 @@ Sim-mode behavior for all three tools is pinned by the test suite (`Tools/Client
 - [ ] `lacerte_state_read` on a TY24 client returns rows and the state is in `C3_G1` (Todo R7-L1 — resolved from source; this is the live sanity check).
 - [ ] Live `lacerte_detail_write` with `LACERTE_LIVE_DETAIL_WRITES` unset returns 9202 SimulationOnly whose reason says the path is built but off until verified, and how to enable it (FP-2; the SDK writes detail files via ODBC only — Todo R7-L2/R7-SRC8).
 - [ ] `lacerte_client_create` live returns Success with `clientNumber: null` + `clientNumberHint` (the SDK returns no number — Todo R7-L3), and `lacerte_client_find` then resolves it by ClientID.
-- [ ] `lacerte-mcp register` returns exit 0 on Grant (raw TPSDKStatus 1 → 201 AccessGranted — Todo R7-SRC2) and activates `LacerteSDK_Access.LacerteAccess` → `CreateTPRegister()` (R7-SRC1).
+- [ ] `lacerte-mcp register` returns exit 0 on Grant (raw TPSDKStatus 1 → 201 AccessGranted — Todo R7-SRC2) and activates `LacerteSDK.Access.LacerteAccess` → `CreateTPRegister()` (R7-SRC1).
+- [ ] `lacerte-mcp sdk-inspect --factories` exits 0, and every method and property the bridge calls (`Register`, `ReadFromDBFData`, `WriteToDBFDatabase`, `UpdateTaxReturn`, `CanUseNewApis`, `CreateClient`, `SetDataPath`, `TaxType`, `ClientID`, `EmailID`, `FirstName`, `LastName`) appears in its output with the argument count the bridge passes.
+- [ ] On an `install-http.ps1` install, `lacerte-mcp doctor` shows "Always-on server" green after sign-in to Windows (the Startup launcher started the server).
 
 ### Round-8 live items
 - [ ] TY24 `lacerte_subclient_read` / `lacerte_state_subclient_read` rows carry `subClientId` (mapped from `C2_1` / `C4_1`), and a live write to a client with 2+ dependents reports `verified: true` (not "can't identify the row"). DATA4's `C4_1` is from the SDK PDF; confirm DATA2 uses `C2_1` too.

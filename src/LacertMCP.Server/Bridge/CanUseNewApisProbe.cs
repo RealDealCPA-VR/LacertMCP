@@ -39,14 +39,14 @@ namespace LacertMCP.Server.Bridge
             object? access;
             try
             {
-                var t = Type.GetTypeFromProgID("LacerteSDK_Access.LacerteAccess");
+                var t = SdkProgIds.ResolveLacerteAccess(out _);
                 if (t == null)
                 {
                     throw new LacerteSDKError(SyntheticStatusCodes.BridgeUnavailable,
                         new Dictionary<string, object?>
                         {
                             ["op"] = "CanUseNewApis",
-                            ["reason"] = "LacerteSDK_Access.LacerteAccess ProgID not registered.",
+                            ["reason"] = "The Lacerte SDK COM class (" + SdkProgIds.CandidatesText + ") is not registered.",
                         });
                 }
                 access = Activator.CreateInstance(t);
@@ -56,7 +56,7 @@ namespace LacertMCP.Server.Bridge
                         new Dictionary<string, object?>
                         {
                             ["op"] = "CanUseNewApis",
-                            ["reason"] = "Activator.CreateInstance returned null for LacerteSDK_Access.LacerteAccess.",
+                            ["reason"] = "Activator.CreateInstance returned null for the Lacerte SDK COM class.",
                         });
                 }
             }
@@ -73,13 +73,14 @@ namespace LacertMCP.Server.Bridge
 
             try
             {
-                dynamic a = access;
                 // Live verification deferred to Windows + Lacerte box.
                 // Note: the spec calls CanUseNewApis(year, moduleChar). Pass
                 // appId as a context tag for the wire log; the COM call shape
                 // itself takes only (year, module).
                 _ = appId;
-                bool result = (bool)a.CanUseNewApis(year, module);
+                bool result = SdkInvoke.ToBool(
+                    SdkInvoke.Call(access, "CanUseNewApis", year, module.ToString()),
+                    "ILacerteAccess.CanUseNewApis");
                 return result;
             }
             catch (Exception ex)

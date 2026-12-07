@@ -65,8 +65,11 @@ namespace LacertMCP.Server.Bridge
                 string xml = string.Empty;
                 try
                 {
-                    dynamic r = handle.Target;
-                    status = (int)r.ReadFromDBFData(appId, dataPath, dbf, ref xml);
+                    var args = new object?[] { appId, dataPath, dbf, xml };
+                    status = SdkInvoke.ToInt(
+                        SdkInvoke.CallRef(handle.Target, "ReadFromDBFData", args, 3),
+                        "IDBFReader.ReadFromDBFData");
+                    xml = args[3] as string ?? string.Empty;
                 }
                 catch (LacerteSDKError) { throw; }
                 catch (Exception ex)
