@@ -154,6 +154,8 @@ Sim-mode behavior for all three tools is pinned by the test suite (`Tools/Client
 - [ ] `lacerte-mcp register` returns exit 0 on Grant (raw TPSDKStatus 1 → 201 AccessGranted — Todo R7-SRC2) and activates `LacerteSDK.Access.LacerteAccess` → `CreateTPRegister()` (R7-SRC1).
 - [ ] `lacerte-mcp sdk-inspect --factories` exits 0, and every method and property the bridge calls (`Register`, `ReadFromDBFData`, `WriteToDBFDatabase`, `UpdateTaxReturn`, `CanUseNewApis`, `CreateClient`, `SetDataPath`, `TaxType`, `ClientID`, `EmailID`, `FirstName`, `LastName`) appears in its output with the argument count the bridge passes.
 - [ ] On an `install-http.ps1` install, `lacerte-mcp doctor` shows "Always-on server" green after sign-in to Windows (the Startup launcher started the server).
+- [ ] On an `install-http.ps1` install (URL reservation `http://+:8767/` for the signed-in user), the server answers `http://localhost:8767/healthz` and the control page opens from another tailnet device at `http://<Tailscale IP>:8767/`; from a device on the same LAN but not on the tailnet, `http://<LAN IP>:8767/` does not answer (firewall) or answers 403.
+- [ ] `lacerte-mcp update` from v0.2.8 to the current release completes without rolling back (`update.log`: `updated`).
 - [ ] With port 8767 held by another program, the installed server stays running (no crash entries in the Windows event log), `%APPDATA%\lacerte-mcp\startup-error.txt` names the Windows error code and the addresses tried, doctor's "Always-on server" row is red with that text, and the server starts answering within a minute of the port being freed.
 
 ### Round-8 live items

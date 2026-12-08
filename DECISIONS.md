@@ -776,3 +776,13 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Chosen:** the server stays running when it can't listen, retries every 30 seconds, and records the Windows error code, message, addresses tried and running user in `startup-error.txt` in its data folder; `lacerte-mcp doctor` shows it. Same idea as the existing tailnet-address retry: a server started before its address is available becomes reachable on its own.
 
 **Rejected for now:** falling back to `http://+:<port>/` (what the installer's URL reservation is written for). It would make the server listen on every address of the PC instead of loopback plus the tailnet address, which the firewall rule and Host check then have to carry alone. Decide once the real error code is known.
+
+## 2026-12-08 — The always-on server listens on the reserved address `http://+:port/`
+
+**Context:** on the first live install the server could not listen at all: `HttpListenerException` code 5 on `localhost:8767` and `127.0.0.1:8767`. The office agent tested plain `HttpListener` as the same non-elevated user: `http://+:8767/` works, `localhost:8767` is denied, `localhost:8799` (a port with no reservation) works. Windows grants a non-admin user only the exact address a URL reservation names; the installer reserves `http://+:8767/`, so its own reservation blocked the server's `localhost` prefixes. The code's comment ("localhost needs no reservation") is true only while no reservation covers the port.
+
+**Chosen:** try `http://+:port/` first; fall back to `localhost` (+ `127.0.0.1`) only when that is refused (a dev or stdio-adjacent run with no reservation). On the wildcard, no per-tailnet-IP prefix is added. Because the wildcard hears every network interface, each request is checked for the address it arrived on: loopback or one of this PC's tailnet addresses, otherwise 403. That check runs in every mode. The Host allowlist, the caller identification by remote address (loopback or tailnet, verified with Tailscale whois) and the forwarding-header refusal are unchanged; the installer's firewall rule (inbound from 100.64.0.0/10 only) stays as a second layer. This supersedes "Rejected for now" in the 2026-12-07 entry.
+
+**Rejected:** reserving `http://localhost:port/` and `http://127.0.0.1:port/` in the installer as well. The tailnet IP would also need its own reservation, it can change, and adding one needs Administrator each time.
+
+**Not built:** an updater that hands the install step to the new release's CLI. It cannot help a PC already on an old updater, and the stuck PC is expected to update normally now that the server answers. Recovery path if not: the release zip's `install-http.ps1` (README).

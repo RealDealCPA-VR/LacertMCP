@@ -1,5 +1,16 @@
 # Handoff State
 
+## Last Session Summary (2026-12-08) — listener cause found and fixed: listen on the reserved address
+
+- Office PC Run 3 (report + `fix-brief-for-coding-agent.md`, both untracked at the repo root; the repo is public): v0.2.10's `startup-error.txt` showed `HttpListenerException code 5` on `localhost:8767` and `127.0.0.1:8767`. The office agent's plain-HttpListener check as the same user: `http://+:8767/` OK, `localhost:8767` code 5, `localhost:8799` (no reservation) OK. So once the installer reserves `http://+:8767/`, Windows refuses localhost on that port even to the reservation's own user. The server has never listened on an installed PC.
+- Fixed: `HttpServer.TryListen` tries `http://+:port/` first, then localhost + 127.0.0.1, then localhost. On the wildcard no tailnet-IP prefix is added. What is served did not widen: every request is checked for the address it ARRIVED on (`LocalEndpointAllowed`: loopback or this PC's tailnet address, else 403), plus the existing Host allowlist, remote-address identification and proxy-header refusal (DECISIONS 2026-12-08).
+- Crash loops: `FatalStartup.RunGuardedAsync` in Program.cs records an error that stops the HTTP host in `startup-error.txt` and holds 10 minutes before a clean exit; the installer's launcher backs off to 10 minutes after 5 exits inside a minute.
+- Code 5 hint rewritten to the real cause. README has the recovery path for a PC whose updates roll back (zip + `install-http.ps1` as Administrator; settings and AppID kept). Brief tells the operator to turn nightly auto-update off during Phase A.
+- Updater bootstrap (re-exec the new CLI) NOT built: the office PC's v0.2.8 updater can't be changed, and with the listener fixed its `/healthz` check should pass. v0.2.10 already keeps a new version when the server wasn't answering beforehand.
+- Tests 2384 passed, 11 skipped (two runs); build 0 warnings.
+- **Not verified here:** this PC is not elevated and has no reservation, so the wildcard branch runs only on CI (elevated) and on the office PC. Nothing past the listener (doctor, SDK lookup, sdk-inspect, register) has ever run there on a build newer than v0.2.8.
+- **Next:** release v0.2.11; operator pastes `docs/plans/lacerte-pc-resume-prompt.md`; read Run 4, starting with the `sdk-inspect` output against the bridge's call names.
+
 ## Last Session Summary (2026-12-07, evening) — always-on server crashed on start; now stays up and records why
 
 - v0.2.9 (SDK name fix) was released, but the office PC could not test it: `LacertMCP.Server.exe --http` dies in `HttpListener.Start()` on every launch (also on v0.2.8; about 925 crashes, one per 20 seconds from the launcher loop). Office agent ruled out the URL reservation (right user), a port conflict and VBScript.

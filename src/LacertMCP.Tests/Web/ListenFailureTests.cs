@@ -42,10 +42,10 @@ namespace LacertMCP.Tests.Web
             return port;
         }
 
-        private HttpServer NewServer(LacerteSessionManager mgr, int port, string failureFile)
+        private HttpServer NewServer(LacerteSessionManager mgr, int port, string? failureFile, string tailnetIps = "")
         {
             var activity = new ActivityLog(persist: false);
-            var ts = new Tailscale { Run = _ => Task.FromResult(@"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""pc"",""TailscaleIPs"":[],""UserID"":1}}") };
+            var ts = new Tailscale { Run = _ => Task.FromResult(@"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""pc"",""TailscaleIPs"":[" + tailnetIps + @"],""UserID"":1}}") };
             var server = new HttpServer(mgr, new ServiceCollection().BuildServiceProvider(), Options.Create(new McpServerOptions()),
                 NullLoggerFactory.Instance, ts, new DeviceAccess(Path.Combine(_dir, "access.json")), activity, new McpHttpSessions(activity));
             server.Port = port;
@@ -66,6 +66,9 @@ namespace LacertMCP.Tests.Web
             blocker.Start();
 
             var server = NewServer(mgr, port, failureFile);
+            // An elevated run (CI) could take http://+:port/ despite the blocker; this
+            // test is about every address being refused.
+            server.UseWildcard = false;
             try
             {
                 await server.StartAsync(default);          // must not throw
@@ -155,6 +158,13 @@ namespace LacertMCP.Tests.Web
             Assert.Contains(@"Running as: PC\someone (not elevated)", text);
             Assert.Contains(meaning, text);
             Assert.Contains(command, text);
+            if (code == 5)
+            {
+                // The real cause on the first live install: the reservation existed and
+                // matched the user, but named http://+:port/, not localhost.
+                Assert.Contains("only the exact address a URL reservation names", text);
+                Assert.DoesNotContain("is missing or belongs to another user", text);
+            }
             // The same hint is not printed once per attempt.
             Assert.Equal(text.IndexOf("What this usually means", StringComparison.Ordinal), text.LastIndexOf("What this usually means", StringComparison.Ordinal));
         }
@@ -194,6 +204,189 @@ namespace LacertMCP.Tests.Web
             var r = DoctorCommand.ProbeAlwaysOnServer(installJson, Path.Combine(_dir, "LacertMCP.vbs"), _ => true, () => "old failure");
             Assert.Equal(DoctorCommand.ProbeStatus.Pass, r!.Status);
             Assert.DoesNotContain("old failure", r.Detail);
+        }
+
+        // ---------------------------------------------------------------
+        // Listening on the reserved address (http://+:port/)
+        // ---------------------------------------------------------------
+
+        private static bool Elevated()
+        {
+            using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+
+        private static async Task<(HttpStatusCode Status, string Body)> GetAsync(int port, string path, string? host = null)
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://localhost:" + port + path);
+            req.Timeout = 10000;
+            req.Proxy = null;
+            if (host != null) req.Host = host;
+            HttpWebResponse res;
+            try { res = (HttpWebResponse)await req.GetResponseAsync(); }
+            catch (WebException ex) when (ex.Response is HttpWebResponse r) { res = r; }
+            using (res)
+            using (var reader = new StreamReader(res.GetResponseStream()!))
+            {
+                return (res.StatusCode, await reader.ReadToEndAsync());
+            }
+        }
+
+        [Theory]
+        [InlineData("127.0.0.1", true)]
+        [InlineData("::1", true)]
+        [InlineData("::ffff:127.0.0.1", true)]
+        [InlineData("100.88.12.7", true)]            // this PC's tailnet address
+        [InlineData("::ffff:100.88.12.7", true)]
+        [InlineData("100.99.1.1", false)]            // a tailnet address, but not this PC's
+        [InlineData("192.168.1.20", false)]          // LAN interface
+        [InlineData("10.0.0.5", false)]
+        [InlineData("203.0.113.9", false)]           // public interface
+        [InlineData("fe80::1", false)]
+        public void LocalEndpointAllowed_OnlyLoopbackAndThisPcsTailnetAddress(string local, bool expected)
+        {
+            Assert.Equal(expected, HttpServer.LocalEndpointAllowed(IPAddress.Parse(local), new[] { "100.88.12.7" }));
+        }
+
+        [Fact]
+        public void LocalEndpointAllowed_UnknownAddress_IsRefused()
+        {
+            Assert.False(HttpServer.LocalEndpointAllowed(null, new[] { "100.88.12.7" }));
+        }
+
+        // First live install (2026-12-08): the installer reserves http://+:8767/, and
+        // with that in place Windows refuses localhost:8767 to the same user. The
+        // server must take the reserved address when it can, and what it serves must
+        // not widen: loopback and this PC's tailnet address only.
+        [Fact]
+        public async Task ListensOnTheReservedAddressWhenWindowsAllowsIt_AndStillServesOnlyLoopbackAndTailnet()
+        {
+            var port = FreePort();
+            using var mgr = new LacerteSessionManager(new Dictionary<string, string?> { ["LACERTE_SIMULATION"] = "1" });
+            var server = NewServer(mgr, port, null, tailnetIps: @"""100.88.12.7""");
+            try
+            {
+                await server.StartAsync(default);
+                Assert.True(server.IsListening);
+                // Elevated (CI): Windows grants http://+:port/ without a reservation, so it must be used.
+                // Not elevated and no reservation: refused, and the server falls back to localhost.
+                Assert.Equal(Elevated(), server.IsWildcard);
+
+                // This computer, on loopback: served.
+                var ok = await GetAsync(port, "/healthz");
+                Assert.Contains(ok.Status, new[] { HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable });
+
+                // The same request arriving on a LAN interface: refused, whatever the Host header says.
+                server.LocalAddressForTests = _ => IPAddress.Parse("192.168.1.20");
+                var lan = await GetAsync(port, "/healthz");
+                Assert.Equal(HttpStatusCode.Forbidden, lan.Status);
+                Assert.Contains("only answers on this computer and on its Tailscale address", lan.Body);
+                var lanSpoofedHost = await GetAsync(port, "/");
+                Assert.Equal(HttpStatusCode.Forbidden, lanSpoofedHost.Status);
+                server.LocalAddressForTests = null;
+
+                // A caller from the LAN (not loopback, not tailnet): refused.
+                server.RemoteAddressForTests = _ => IPAddress.Parse("192.168.1.50");
+                var outsider = await GetAsync(port, "/");
+                Assert.Equal(HttpStatusCode.Forbidden, outsider.Status);
+                Assert.Contains("tailnet", outsider.Body);
+                server.RemoteAddressForTests = null;
+
+                if (server.IsWildcard)
+                {
+                    // On the reserved address the tailnet IP needs no prefix of its own:
+                    // a request to it (Host + arrival address) is served.
+                    server.LocalAddressForTests = _ => IPAddress.Parse("100.88.12.7");
+                    var tailnet = await GetAsync(port, "/healthz", host: "100.88.12.7:" + port);
+                    Assert.Contains(tailnet.Status, new[] { HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable });
+                    server.LocalAddressForTests = null;
+
+                    // A Host that is neither localhost nor this PC's tailnet address: still 421.
+                    var wrongHost = await GetAsync(port, "/healthz", host: "evil.example:" + port);
+                    Assert.Equal((HttpStatusCode)421, wrongHost.Status);
+                }
+            }
+            finally
+            {
+                await server.StopAsync(default);
+                server.Dispose();
+            }
+        }
+
+        [Fact]
+        public async Task WildcardOff_ListensOnLocalhost()
+        {
+            var port = FreePort();
+            using var mgr = new LacerteSessionManager(new Dictionary<string, string?> { ["LACERTE_SIMULATION"] = "1" });
+            var server = NewServer(mgr, port, null);
+            server.UseWildcard = false;
+            try
+            {
+                await server.StartAsync(default);
+                Assert.True(server.IsListening);
+                Assert.False(server.IsWildcard);
+                var ok = await GetAsync(port, "/healthz");
+                Assert.Contains(ok.Status, new[] { HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable });
+            }
+            finally
+            {
+                await server.StopAsync(default);
+                server.Dispose();
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // A fatal error must not become a crash every 20 seconds
+        // ---------------------------------------------------------------
+
+        [Fact]
+        public async Task FatalError_IsRecorded_AndTheProcessExitsCleanly()
+        {
+            var file = Path.Combine(_dir, StartupFailure.FileName);
+            var err = new StringWriter();
+            var code = await FatalStartup.RunGuardedAsync(
+                () => throw new InvalidOperationException("could not build the host"), file, TimeSpan.Zero, err);
+
+            Assert.Equal(FatalStartup.ExitCode, code);
+            var recorded = StartupFailure.Read(file);
+            Assert.NotNull(recorded);
+            Assert.Contains("stopped on an error", recorded);
+            Assert.Contains("System.InvalidOperationException: could not build the host", recorded);
+            Assert.Contains("could not build the host", err.ToString());
+        }
+
+        [Fact]
+        public async Task FatalError_WaitsBeforeExiting_SoTheLauncherCannotRestartItEvery15Seconds()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            await FatalStartup.RunGuardedAsync(() => throw new InvalidOperationException("x"), null, TimeSpan.FromMilliseconds(400), TextWriter.Null);
+            Assert.True(sw.ElapsedMilliseconds >= 350, "held " + sw.ElapsedMilliseconds + " ms");
+            Assert.True(FatalStartup.HoldBeforeExit >= TimeSpan.FromMinutes(5));
+        }
+
+        [Fact]
+        public async Task NormalStop_IsNotAFailure()
+        {
+            var file = Path.Combine(_dir, StartupFailure.FileName);
+            Assert.Equal(0, await FatalStartup.RunGuardedAsync(() => Task.CompletedTask, file, TimeSpan.FromMinutes(10), TextWriter.Null));
+            Assert.Equal(0, await FatalStartup.RunGuardedAsync(() => throw new OperationCanceledException(), file, TimeSpan.FromMinutes(10), TextWriter.Null));
+            Assert.False(File.Exists(file));
+        }
+
+        [Fact]
+        public void InstallerLauncher_BacksOffAfterRepeatedFastExits()
+        {
+            var dir = AppContext.BaseDirectory;
+            string? script = null;
+            for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
+            {
+                var candidate = Path.Combine(d.FullName, "scripts", "install-http.ps1");
+                if (File.Exists(candidate)) { script = File.ReadAllText(candidate); break; }
+            }
+            Assert.NotNull(script);
+            Assert.Contains("fastExits >= 5", script);
+            Assert.Contains("WScript.Sleep 600000", script);
+            Assert.Contains("http://+:$Port/", script);   // the reservation the server's first listen attempt relies on
         }
     }
 }

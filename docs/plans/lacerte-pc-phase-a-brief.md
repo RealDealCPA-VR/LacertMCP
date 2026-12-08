@@ -7,7 +7,7 @@ Paste this whole file to the agent on the PC that has Lacerte installed. It is s
 Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte tax returns. It is built and tested in simulation only. **Nothing has ever run against a real Lacerte install.** Your job is to run it against this PC's Lacerte for the first time, on a test client, and report exactly what happened. The developer session that receives your report has no access to this PC, so the report is its only evidence.
 
 - Repository (public): `https://github.com/RealDealCPA-VR/LacertMCP`
-- Release to install: the latest (`v0.2.10` or later), asset `LacertMCP-v<x>.zip`
+- Release to install: the latest (`v0.2.11` or later), asset `LacertMCP-v<x>.zip`
 - Full checklists, if you need more detail on a step: `REGRESSION_CHECKLIST.md` in the release zip
 
 ## Rules
@@ -33,13 +33,14 @@ If the SDK is missing: OPERATOR installs the 64-bit Lacerte SDK MSI from Intuit'
 
 ## Stage 1: install
 
-- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.10 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
+- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.11 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\install-http.ps1
   ```
 
-- Earlier install present: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update`
+- Earlier install present: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update`. If it rolls back ("did not answer ... /healthz"), record the output and `%APPDATA%\lacerte-mcp\startup-error.txt`, then install over the top with the zip route above.
+- Either way, turn nightly auto-update off for the length of this test so the version cannot change under you: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off` (the tailnet hub one-liner turns it on by default).
 
 Then run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" doctor` and record the full output and exit code. Expected at this point: everything green except "AppID GUID" and a warning on "FieldAccessMap shards". That includes "Lacerte COM ProgID" (it should name `LacerteSDK.Access.LacerteAccess`) and "Always-on server" (answering on port 8767, configured for Live). If "Always-on server" is red, it shows the Windows error the server recorded: record the row and `%APPDATA%\lacerte-mcp\startup-error.txt` in full. If "Always-on server" is a warning, do what its remediation line says once, record exactly what happened (including any Windows message about VBScript or Windows Script Host), and run doctor again.
 

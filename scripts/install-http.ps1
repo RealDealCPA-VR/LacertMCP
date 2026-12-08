@@ -287,9 +287,23 @@ $vbs = @"
 Set sh = CreateObject("WScript.Shell")
 Set env = sh.Environment("PROCESS")
 $($envLines -join "`r`n")
+' Restart the server when it exits. If it keeps exiting within a minute of
+' starting (5 times in a row), wait 10 minutes between tries instead of 15
+' seconds, so a server that can't start doesn't restart 4 times a minute.
+fastExits = 0
 Do
+  startedAt = Now
   sh.Run """$serverExe"" --http", 0, True
-  WScript.Sleep 15000
+  If DateDiff("s", startedAt, Now) < 60 Then
+    fastExits = fastExits + 1
+  Else
+    fastExits = 0
+  End If
+  If fastExits >= 5 Then
+    WScript.Sleep 600000
+  Else
+    WScript.Sleep 15000
+  End If
 Loop
 "@
 # UTF-16 LE with BOM: Windows Script Host reads it, and a non-ASCII profile path

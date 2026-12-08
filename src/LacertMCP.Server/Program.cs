@@ -171,6 +171,22 @@ namespace LacertMCP.Server
             // second CancelKeyPress handler would be redundant and race the
             // default. The `using` line + the ProcessExit safety net below
             // are the two pieces actually missing today.
+            // HTTP mode runs hidden under a launcher that restarts it 15 s after it
+            // exits. An error that stops the host must not turn into a crash every
+            // 20 seconds (first live install: about 1,000 crash reports in a day):
+            // record it, then hold before exiting.
+            if (httpMode)
+            {
+                Environment.ExitCode = await FatalStartup.RunGuardedAsync(
+                    () => RunHostAsync(builder),
+                    StartupFailure.DefaultPath, FatalStartup.HoldBeforeExit, Console.Error).ConfigureAwait(false);
+                return;
+            }
+            await RunHostAsync(builder).ConfigureAwait(false);
+        }
+
+        private static async Task RunHostAsync(HostApplicationBuilder builder)
+        {
             using var host = builder.Build();
 
             // Belt-and-suspenders — if the host returns from RunAsync without

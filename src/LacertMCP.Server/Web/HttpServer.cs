@@ -77,6 +77,7 @@ namespace LacertMCP.Server.Web
         private TailnetDevice? _self;
         private string? _bindError;
         private string? _listenFailureSignature;
+        private bool _wildcard;
         private string? _lastRecordedBindError;
         private bool _tailscaleWasFailing;
         private readonly DateTime _startedAt = DateTime.UtcNow;
@@ -116,6 +117,15 @@ namespace LacertMCP.Server.Web
 
         /// <summary>True once the listener is up (false while it is still retrying).</summary>
         internal bool IsListening => _listener != null && _listener.IsListening;
+
+        /// <summary>True when listening on the reserved wildcard address <c>http://+:port/</c>.</summary>
+        internal bool IsWildcard => _wildcard;
+
+        /// <summary>Test seam: false skips the <c>http://+:port/</c> attempt (an elevated test run would otherwise always get it).</summary>
+        internal bool UseWildcard { get; set; } = true;
+
+        /// <summary>Test seam: maps the address a request ARRIVED on (see <see cref="LocalEndpointAllowed"/>). Never set outside tests.</summary>
+        internal Func<IPAddress, IPAddress>? LocalAddressForTests { get; set; }
 
         /// <summary>
         /// Test seam: maps the socket's remote address before the caller is
@@ -161,19 +171,29 @@ namespace LacertMCP.Server.Web
         }
 
         /// <summary>
-        /// Starts the listener on localhost + 127.0.0.1, or on localhost alone when
-        /// 127.0.0.1 is refused (it needs a URL reservation for a non-admin user).
-        /// When neither works: records why (Windows error code, message, addresses
+        /// Starts the listener. Order:
+        /// <list type="number">
+        ///   <item><description><c>http://+:port/</c>, the exact address the installer's URL
+        ///     reservation names. Windows grants a non-admin user only the address a
+        ///     reservation names: with <c>http://+:port/</c> reserved, <c>localhost:port</c>
+        ///     and <c>127.0.0.1:port</c> are REFUSED (code 5) even for the reservation's
+        ///     own user (first live install, 2026-12-08). On this address the listener
+        ///     hears every network interface, so <see cref="LocalEndpointAllowed"/>
+        ///     confines it per request to loopback and this PC's tailnet address.</description></item>
+        ///   <item><description><c>localhost</c> + <c>127.0.0.1</c>, then <c>localhost</c> alone:
+        ///     a run without the installer (no reservation), where plain localhost
+        ///     needs none.</description></item>
+        /// </list>
+        /// When nothing works: records why (Windows error code, message, addresses
         /// tried) in the log, the activity list and <see cref="StartupFailureFile"/>,
         /// and returns false. Never throws.
         /// </summary>
         internal bool TryListen()
         {
-            var ladder = new[]
-            {
-                new[] { $"http://localhost:{_port}/", $"http://127.0.0.1:{_port}/" },
-                new[] { $"http://localhost:{_port}/" },
-            };
+            var ladder = new List<string[]>();
+            if (UseWildcard) ladder.Add(new[] { $"http://+:{_port}/" });
+            ladder.Add(new[] { $"http://localhost:{_port}/", $"http://127.0.0.1:{_port}/" });
+            ladder.Add(new[] { $"http://localhost:{_port}/" });
             var attempts = new List<StartupFailure.Attempt>();
             foreach (var prefixes in ladder)
             {
@@ -192,8 +212,10 @@ namespace LacertMCP.Server.Web
                 }
 
                 _listener = listener;
-                _bindError = attempts.Count > 0
-                    ? "Only http://localhost works (" + attempts[0].Message + "). Run the installer to add the URL reservation."
+                _wildcard = prefixes[0].StartsWith("http://+:", StringComparison.Ordinal);
+                // Only the last rung (localhost alone) means something is missing.
+                _bindError = prefixes.Length == 1 && !_wildcard
+                    ? "Only http://localhost works (" + attempts[attempts.Count - 1].Message + "). Run the installer to add the URL reservation."
                     : null;
                 if (_listenFailureSignature != null)
                 {
@@ -289,7 +311,10 @@ namespace LacertMCP.Server.Web
                 }
                 try
                 {
-                    _listener.Prefixes.Add($"http://{ip}:{_port}/");
+                    // On http://+:port/ the tailnet address is already covered (and a
+                    // second, host-specific prefix would need its own reservation):
+                    // only start accepting it (Host check + LocalEndpointAllowed).
+                    if (!_wildcard) _listener.Prefixes.Add($"http://{ip}:{_port}/");
                     lock (_boundTailnetIps) _boundTailnetIps.Add(ip);
                     _bindError = null;
                     _lastRecordedBindError = null;
@@ -298,7 +323,8 @@ namespace LacertMCP.Server.Web
                 catch (Exception ex)
                 {
                     _bindError = "Couldn't listen on the tailnet address " + ip + ": " + ex.Message
-                        + ". Run the installer (it adds the URL reservation `netsh http add urlacl url=http://+:" + _port + "/ user=<you>`).";
+                        + ". This server is listening on localhost only, because Windows has no URL reservation for http://+:" + _port
+                        + "/ for this user. Run the installer (it adds `netsh http add urlacl url=http://+:" + _port + "/ user=<you>`), then restart the server.";
                     // Retried every 30s: record it once per distinct failure, like the Tailscale-failure path.
                     if (_lastRecordedBindError != _bindError)
                     {
@@ -342,6 +368,19 @@ namespace LacertMCP.Server.Web
             try
             {
                 SetSecurityHeaders(res);
+                // Which of this PC's addresses did the request arrive on? Checked in
+                // every mode, and what keeps the wildcard listener (http://+:port/) to
+                // loopback and the tailnet address: a LAN or public interface is refused
+                // here whatever the Host header says.
+                var local = req.LocalEndPoint?.Address;
+                if (local != null && LocalAddressForTests != null) local = LocalAddressForTests(local);
+                if (!LocalEndpointAllowed(local, BoundIps()))
+                {
+                    _activity.RecordThrottled("wrong-interface:" + local, RepeatEventWindow, "warn", "security",
+                        "Refused a request that arrived on a network address this server doesn't serve", local?.ToString());
+                    await SendJson(res, 403, new { error = "This server only answers on this computer and on its Tailscale address." }).ConfigureAwait(false);
+                    return;
+                }
                 if (!HostAllowed(req))
                 {
                     await SendJson(res, 421, new { error = "Unrecognized Host header. Use this PC's Tailscale IP address, not a name." }).ConfigureAwait(false);
@@ -432,6 +471,22 @@ namespace LacertMCP.Server.Web
 
         internal static bool IsProxied(System.Collections.Specialized.NameValueCollection headers)
             => ProxyHeaders.Any(h => headers[h] != null);
+
+        /// <summary>
+        /// May a request that arrived on <paramref name="local"/> (one of this PC's
+        /// own addresses) be served? Only loopback and this PC's known tailnet
+        /// addresses. The caller can choose the Host header, not the address the
+        /// connection landed on, so this holds even when the listener is bound to
+        /// every interface.
+        /// </summary>
+        internal static bool LocalEndpointAllowed(IPAddress? local, IEnumerable<string> tailnetIps)
+        {
+            if (local == null) return false;
+            if (local.IsIPv4MappedToIPv6) local = local.MapToIPv4();
+            if (IPAddress.IsLoopback(local)) return true;
+            var text = local.ToString();
+            return tailnetIps.Any(ip => string.Equals(ip, text, StringComparison.OrdinalIgnoreCase));
+        }
 
         private bool HostAllowed(HttpListenerRequest req)
         {

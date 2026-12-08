@@ -82,8 +82,10 @@ namespace LacertMCP.Server.Web
             switch (errorCode)
             {
                 case 5:
-                    return "code 5 (access denied): Windows would not let this user listen on that address. The URL reservation http://+:" + p
-                        + "/ is missing or belongs to another user (`netsh http show urlacl url=http://+:" + p + "/`). Run install-http.ps1 again as Administrator.";
+                    return "code 5 (access denied): Windows would not let this user listen on that address. Windows grants only the exact address a URL reservation names: "
+                        + "with http://+:" + p + "/ reserved, http://localhost:" + p + "/ and http://127.0.0.1:" + p + "/ are refused even for the same user, so those two lines are expected on an installed PC. "
+                        + "If http://+:" + p + "/ is refused as well, no reservation for it belongs to this user. `netsh http show urlacl` lists every reservation: look for port " + p
+                        + " and compare its user with \"Running as\" above. Running install-http.ps1 again as Administrator re-creates it for the signed-in user.";
                 case 183:
                     return "code 183 (conflicts with an existing registration): another program, or another copy of the Lacerte MCP server, already has this address "
                         + "(`netsh http show servicestate view=requestq` lists who).";

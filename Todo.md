@@ -1620,10 +1620,11 @@ Starting point (2026-11-18 morning): reads every return type and creates clients
 ### AI preparation with human review (roadmap 2026-11-18: docs/plans/ai-preparation-roadmap.md)
 - [ ] Phase A: live verification on the Lacerte PC (checklists) + investigate reading calculated results (DATA6, Lacerte exports, ask Intuit).
 - [x] First live run finding (2026-12-07): SDK COM class is `LacerteSDK.Access.LacerteAccess`; lookup fixed (`SdkProgIds`), bridge calls moved from `dynamic` to `SdkInvoke`, `lacerte-mcp sdk-inspect`, doctor "Always-on server" row. Sim-only verification.
-- [ ] Release v0.2.10, then resume Phase A on the Lacerte PC from Stage 1 (`docs/plans/lacerte-pc-resume-prompt.md`). Check every bridge call name and argument count against the `sdk-inspect --factories` output in the second report.
+- [ ] Release v0.2.11, then resume Phase A on the Lacerte PC from Stage 1 (`docs/plans/lacerte-pc-resume-prompt.md`). Check every bridge call name and argument count against the `sdk-inspect --factories` output in the second report.
 - [x] `lacerte-mcp update` keeps the new version (exit 2) when the server wasn't answering before the update either, instead of rolling back (2026-12-07).
 - [x] Always-on server no longer crashes when it can't listen: stays up, retries every 30s, records the Windows error in `startup-error.txt`, doctor shows it (2026-12-07). Sim-verified in-process only.
-- [ ] Find out why Windows refuses the server's address on the Lacerte PC (`HttpListenerException` in `Start()`; launcher and URL reservation ruled out). Needs the error code from `startup-error.txt` on v0.2.10; then fix (other default port, or bind differently).
+- [x] Why Windows refused the server's address on the Lacerte PC: with `http://+:8767/` reserved, `localhost:8767` is denied (code 5). Server now listens on the reserved address and checks the arrival address per request (2026-12-08). Wildcard branch verified on CI only.
+- [x] No crash loops: fatal host error recorded + 10-minute hold; launcher backs off after 5 fast exits (2026-12-08).
 - [x] Decide: approval model -> proposal-then-approve (DECISIONS 2026-11-18).
 - [ ] Decide: first return type, who maps fields, §7216 / data-handling review.
 - [x] Phase B (part): proposals — store, 10 `lacerte_proposal_*` tools, commit through the guarded write paths, `lacerte-mcp proposal` CLI, control-page Proposals tab (review, approve, reject, return, resolve, commit), `LACERTE_REQUIRE_APPROVAL` / installer `-RequireApproval`, prompt rewritten to prepare into a proposal.

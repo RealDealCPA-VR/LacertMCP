@@ -1,64 +1,52 @@
-# Resume prompt for the agent on the Lacerte PC (after the 2026-12-07 runs)
+# Resume prompt for the agent on the Lacerte PC (after Run 3, 2026-12-08)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed.
 
 ---
 
-Thanks: the crash report was exactly what was needed. Answers to your questions first, then the steps. I'm the operator and I'm at the keyboard.
+Your Run 3 report and fix brief found the cause, and the plain-HttpListener cross-check is what settled it. v0.2.11 is built from them. I'm the operator and I'm at the keyboard.
 
-**Stop the launcher: yes.** Stop the `wscript.exe` that is running `LacertMCP.vbs` and any `LacertMCP.Server.exe` it started. Leave `LacertMCP.vbs` in the Startup folder. Check it is quiet (no new crash entries for a minute) before going on.
+**What changed in v0.2.11.**
 
-**Option 1 or 2: option 2, already built (v0.2.10).** You don't need to run the server in a console.
+- The server now listens on `http://+:8767/`, the exact address the installer's URL reservation names. It only tries `localhost` when that is refused (a run without the installer). It still answers only on this computer and on this PC's Tailscale address: a request that arrives on any other network address gets a 403.
+- A server error that stops the process is recorded in `%APPDATA%\lacerte-mcp\startup-error.txt` and the process waits 10 minutes before exiting, so it can no longer crash every 20 seconds. The installer's launcher also backs off after 5 quick exits.
+- The code 5 hint now says what you found: with `http://+:8767/` reserved, `localhost:8767` is refused even for the same user.
+- Not verified on real hardware: everything after the listener. `doctor`, the SDK lookup (`LacerteSDK.Access.LacerteAccess`), `sdk-inspect` and `register` have never run on a build newer than v0.2.8 on this PC.
 
-**What changed in v0.2.10.**
-
-- `lacerte-mcp update` no longer undoes an update when the server wasn't answering before it either. That only helps once v0.2.10 is installed.
-- The server no longer crashes when it can't open its address. It stays running, tries again every 30 seconds, and writes the reason to `%APPDATA%\lacerte-mcp\startup-error.txt`: the Windows error code, the message, the addresses it tried, and which user it is running as.
-- `doctor` shows that text in its "Always-on server" row, with what the code usually means.
-- Not fixed yet: whatever is refusing the address on this PC. That is what this run finds out. The developer could not reproduce it.
-- From v0.2.9, unchanged: the SDK is looked up as `LacerteSDK.Access.LacerteAccess`, and `lacerte-mcp sdk-inspect` exists.
-
-**The rules have not changed.** The brief is here (Stage 1 was edited): <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. In short: write only to the test client `ZZTEST1`; no real client's name, SSN, EIN, address, amount or client number in the report; don't commit, push or open an issue; don't change code or work around a failure; stop at every OPERATOR step; never set, reset, ask for or type the approval PIN.
+**The rules have not changed.** The brief (Stage 1 was edited): <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. In short: write only to the test client `ZZTEST1`; no real client's name, SSN, EIN, address, amount or client number in the report; don't commit, push or open an issue; don't change code or work around a failure; stop at every OPERATOR step; never set, reset, ask for or type the approval PIN.
 
 **Steps.**
 
-1. With the launcher stopped, record the output of these three read-only commands (the second may need an admin window; skip it if so):
+1. Update with the installed (v0.2.8) CLI. Its rollback rule is unchanged, but the new server should now answer `/healthz`, so it should not roll back:
 
    ```powershell
-   netsh int ipv4 show excludedportrange protocol=tcp
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   ```powershell
-   netsh http show servicestate view=requestq
-   ```
+   Record the whole output, the exit code and the new `update.log` line. Expected: "Server is back up", exit 0. If it says there is nothing newer than v0.2.10, stop and tell me: the release isn't out yet.
 
-   ```powershell
-   netsh http show iplisten
-   ```
-
-2. Install v0.2.10 with the installer, not with `update`. The updater in v0.2.9 and earlier undoes every update while the server isn't answering, which is why this PC may still be on v0.2.8 (check with `lacerte-mcp status` and record it). Download `LacertMCP-v0.2.10.zip` from <https://github.com/RealDealCPA-VR/LacertMCP/releases/tag/v0.2.10> and unzip it to a new folder. If that release isn't there, stop and tell me.
-
-   OPERATOR runs this in the unzipped folder, PowerShell as Administrator, with no other options (it keeps the data root, port and live mode already set, and it must not get `-RequireApproval` or `-LiveDetailWrites`):
+2. Only if step 1 rolled back again: record `%APPDATA%\lacerte-mcp\startup-error.txt` in full first (the new server wrote it during its 45 seconds). Then use the recovery route, which does not go through the old updater. Download `LacertMCP-v0.2.11.zip` from <https://github.com/RealDealCPA-VR/LacertMCP/releases/tag/v0.2.11>, unzip it to a new folder, and OPERATOR runs this in that folder, PowerShell as Administrator, with no other options (it keeps the data root, port and live mode, and the AppID is not touched):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install-http.ps1
    ```
 
-   The installer starts the server itself. On this PC it will probably end in red with "The server didn't answer". That is expected; record its output and go on.
+   Record its output. If the server still doesn't answer after that, record `startup-error.txt` again, run step 6, finish the report and stop.
 
-3. Confirm the version is v0.2.10 or later, and that one `LacertMCP.Server.exe` is running and staying up (same process id after 60 seconds, no new crash entries in the event log):
+3. Turn nightly auto-update off for the rest of this test, so the version can't change under you (I'll turn it back on afterwards):
 
    ```powershell
-   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" status
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off
    ```
 
-4. Run `doctor` and record the full output and exit code. Also record the whole of `%APPDATA%\lacerte-mcp\startup-error.txt` if it exists.
+4. Check the server. Record each result:
 
-5. What the "Always-on server" row decides:
+   - `status` shows v0.2.11 or later.
+   - `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz` answers (200 or 503 both mean it is listening; record the JSON with any names removed).
+   - One `LacertMCP.Server.exe` is running, with the same process id after 60 seconds, and there are no new crash entries in the event log.
+   - `netsh http show urlacl url=http://+:8767/` is unchanged.
 
-   - **Green:** carry on with step 6.
-   - **Red with code 32** (port in use or set aside by Windows) **or code 5** (access denied): OPERATOR re-runs the installer once, the same way as in step 2. For code 32 add `-Port 8768` (pick a port outside every range step 1 listed), and use that port wherever the brief says 8767. Run `doctor` again and record it.
-   - **Red with any other code, or still red after that:** run step 6 (it doesn't need the server), finish the report and stop.
+5. Run `doctor` and record the full output and exit code. Expected: everything green except "AppID GUID" (red) and "FieldAccessMap shards" (warning). "Lacerte COM ProgID" names `LacerteSDK.Access.LacerteAccess`. "Always-on server" is green and says Live. If "Always-on server" is red, record the row and `startup-error.txt` in full, run step 6, finish the report and stop.
 
 6. Run this and put the whole output in the report:
 
@@ -66,8 +54,8 @@ Thanks: the crash report was exactly what was needed. Answers to your questions 
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" sdk-inspect --factories --out "$env:TEMP\sdk-inspect.txt"
    ```
 
-7. If the server is answering, continue with the brief from Stage 2 (sign in), in order.
+7. If steps 4 and 5 passed, continue with the brief from Stage 2 (sign in), in order.
 
 **What to watch for.** If `register` or any later step fails with a message that an SDK object "has no method …" or "the arguments don't fit any overload", followed by a list of what the object offers, record the whole message. That list is exactly what the developer needs. Do not try other names or other arguments; follow that stage's "if it fails" line.
 
-**Report.** Write a new file, `lacerte-pc-phase-a-report-2.md`, in the same format as the first, and keep the first as it is. Include what you already found about the crash loop (the count, the stack, what you ruled out, the two server processes at 18:04).
+**Report.** Add a "Run 4" section at the top of `lacerte-pc-phase-a-report.md`, in the same shape as Run 3, and keep Runs 1 to 3 as they are.
