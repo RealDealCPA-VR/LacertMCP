@@ -295,15 +295,22 @@ namespace LacertMCP.Tests.Web
                 if (server.IsWildcard)
                 {
                     // On the reserved address the tailnet IP needs no prefix of its own:
-                    // a request to it (Host + arrival address) is served.
+                    // a request that arrives on it is served. (Only the arrival address can
+                    // be simulated here. Windows itself answers 400 when a Host header names
+                    // an IP address the connection did not arrive on, so a request with
+                    // Host: <tailnet IP> can't be sent over loopback.)
                     server.LocalAddressForTests = _ => IPAddress.Parse("100.88.12.7");
-                    var tailnet = await GetAsync(port, "/healthz", host: "100.88.12.7:" + port);
+                    var tailnet = await GetAsync(port, "/healthz");
                     Assert.Contains(tailnet.Status, new[] { HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable });
+                    // ...but not one that arrives on a tailnet address that isn't this PC's.
+                    server.LocalAddressForTests = _ => IPAddress.Parse("100.99.1.1");
+                    Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(port, "/healthz")).Status);
                     server.LocalAddressForTests = null;
 
-                    // A Host that is neither localhost nor this PC's tailnet address: still 421.
+                    // A Host that is neither localhost nor this PC's tailnet address is
+                    // refused: by this server (421), or by Windows before it gets here (400).
                     var wrongHost = await GetAsync(port, "/healthz", host: "evil.example:" + port);
-                    Assert.Equal((HttpStatusCode)421, wrongHost.Status);
+                    Assert.Contains(wrongHost.Status, new[] { (HttpStatusCode)421, HttpStatusCode.BadRequest });
                 }
             }
             finally

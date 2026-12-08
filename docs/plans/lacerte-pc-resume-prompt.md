@@ -43,6 +43,7 @@ Your Run 3 report and fix brief found the cause, and the plain-HttpListener cros
 
    - `status` shows v0.2.11 or later.
    - `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz` answers (200 or 503 both mean it is listening; record the JSON with any names removed).
+   - `Invoke-WebRequest -UseBasicParsing http://<this PC's Tailscale IP>:8767/healthz` returns **403 with a JSON error from the server** ("healthz is only answered on this computer"). That is the expected result: it proves the Tailscale address reaches the server. Record the status and body. A 400, a timeout or a connection error is a failure; record it.
    - One `LacertMCP.Server.exe` is running, with the same process id after 60 seconds, and there are no new crash entries in the event log.
    - `netsh http show urlacl url=http://+:8767/` is unchanged.
 
