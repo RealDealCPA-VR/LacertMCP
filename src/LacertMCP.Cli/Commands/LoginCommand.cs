@@ -1,5 +1,6 @@
 using System;
 using System.CommandLine;
+using System.Linq;
 using LacertMCP.Cli.Storage;
 using LacertMCP.Server.Bridge;
 using LacertMCP.Server.Errors;
@@ -40,17 +41,54 @@ namespace LacertMCP.Cli.Commands
                 "Tax year to sign in for. Default: the same year the server uses (LACERTE_DEFAULT_TAX_YEAR, " +
                 "else the newest Lacerte year installed under the data root); `lacerte-mcp default-year` shows it.");
 
+            var noReconnectOpt = new Option<bool>("--no-server-reconnect", () => false,
+                "Don't tell the always-on server on this PC to reconnect after a successful sign-in.");
+
             cmd.AddOption(appNameOpt);
             cmd.AddOption(taxYearOpt);
+            cmd.AddOption(noReconnectOpt);
 
             cmd.SetHandler((context) =>
             {
                 var appName = context.ParseResult.GetValueForOption(appNameOpt)!;
                 var taxYear = context.ParseResult.GetValueForOption(taxYearOpt);
-                context.ExitCode = Run(appName, CliTaxYear.Resolve(taxYear), Registration.Register);
+                var code = Run(appName, CliTaxYear.Resolve(taxYear), Registration.Register);
+                if (code == 0 && !context.ParseResult.GetValueForOption(noReconnectOpt)
+                    && Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    TellServer(Update.ServerHealth.Port(CliTaxYear.InstallJsonPath()), Update.ServerHealth.Get, port => Update.ServerHealth.Reconnect(port), Console.Out);
+                }
+                context.ExitCode = code;
             });
 
             return cmd;
+        }
+
+        /// <summary>
+        /// After a successful sign-in: if the always-on server is running on this PC
+        /// and is not signed in, tell it to sign in now. Its own attempt gives up
+        /// after a minute when there is no live Intuit ticket, and until this was
+        /// added it stayed signed out until someone pressed Reconnect. Says nothing
+        /// when no server answers (a stdio install has none).
+        /// </summary>
+        public static void TellServer(int port, Func<int, int, Update.HealthzAnswer> health,
+            Func<int, (bool Answered, bool Ok, string? Message)> reconnect, System.IO.TextWriter stdout)
+        {
+            Update.HealthzAnswer before;
+            try { before = health(port, 5000); }
+            catch (Exception) { return; }
+            if (!before.Answered) return;
+            var signIn = before.Checks.FirstOrDefault(c => c.Name == "Lacerte sign-in");
+            if (signIn != null && signIn.Status == "ok") return;
+
+            stdout.WriteLine("Telling the Lacerte MCP server on this PC to connect...");
+            (bool Answered, bool Ok, string? Message) r;
+            try { r = reconnect(port); }
+            catch (Exception) { return; }
+            if (!r.Answered) return;
+            stdout.WriteLine(r.Ok
+                ? "  The server is connected to Lacerte."
+                : "  The server did not connect: " + (r.Message ?? "no reason given") + " Open http://localhost:" + port + "/ and press Reconnect.");
         }
 
         /// <summary>

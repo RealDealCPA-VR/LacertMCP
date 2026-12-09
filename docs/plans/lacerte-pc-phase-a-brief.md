@@ -81,8 +81,8 @@ If a read fails: record it and carry on with the other reads. Stop before Stage 
 
 ## Stage 4: create a test client and write one field
 
-1. `lacerte_client_create` with client ID `ZZTEST1`, tax type Individual, first name `Test`, last name `McpClient`, a placeholder email. First with `dryRun: true`, then for real. Record both responses. Expected on the real one: success with `clientNumber: null` plus a hint; then `lacerte_client_find` resolves it.
-2. OPERATOR confirms the client appears in Lacerte's client list.
+1. `lacerte_client_create` with client ID `ZZTEST1`, tax type Individual, first name `Test`, last name `McpClient`, a placeholder email. First with `dryRun: true`, then for real. Record both responses. Expected on the real one (v0.2.13 and later): `statusName: "Success"` with `verified`, `verification` and either a `note` (`verified: true`) or a `warning`. A `warning` that starts "Created as an incomplete record" means the SDK left a record Lacerte may not show: do not write to that client. (2026-12-09: `ZZTEST1` was created that way on TY2025 and is still there. Use the client ID the resume prompt gives, and never reuse `ZZTEST1`.)
+2. OPERATOR confirms the client appears in Lacerte's client list. If it does not, OPERATOR creates the test client in Lacerte by hand (the resume prompt gives the number) and that client is used for the rest of the brief. Never write Lacerte's data files directly to repair a record.
 3. `lacerte_field_access_map` for module I: record which fields are `ReadWrite`. Pick one (expected: one of `C1_G4`, `C1_G12`, `C1_G13`).
 4. With the client closed in Lacerte: `lacerte_field_write` to that field with a harmless value, `dryRun: true` first, then for real. Record both. Expected: `verified: true`. OPERATOR confirms the value in Lacerte.
 5. OPERATOR opens `ZZTEST1` in Lacerte and leaves it open. Repeat the write with a different value. Expected: a clean error (`DBFNotAccessable`), not success. OPERATOR closes the client; confirm the value did not change.

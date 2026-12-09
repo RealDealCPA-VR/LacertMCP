@@ -203,3 +203,19 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] Target identity per module: create a proposal for a test client in each module you use (I and at least one of C / S / P / F). `lacerte_proposal_get` shows `targetReturn.clientName` equal to the name in Lacerte (Individual: first + last from C1_1 + C1_2; entity modules: C1_1). If an entity module shows a blank or wrong name, record which DATA1 column holds the name.
 - [ ] Approve on the control page with a wrong PIN (refused, attempts left shown, activity log "security" entry without the PIN), then the right PIN; the approval record says "approval PIN verified" and names the client.
 - [ ] Commit writes the approved lines and reads them back. Then rename the TEST client in Lacerte, create + approve another proposal from before the rename (or edit the name after approval) and commit: refused with both names shown, nothing written.
+
+### Round-3 live items (first real-data run, TY2025; none verified on the Lacerte PC yet)
+
+- [ ] After `lacerte-mcp update` and a restart of Windows, `lacerte-mcp doctor` shows no red row. "Lacerte data access" is green and names the component it loaded.
+- [ ] With a live Intuit sign-in, `/healthz` answers 200 after logon with no manual step.
+- [ ] With no live Intuit sign-in, within about 60 seconds `/healthz` (503), the control page and `activity.jsonl` all say "No live Intuit sign-in: run `lacerte-mcp login`"; the server opens the sign-in on the desktop by itself; after the Intuit window is finished the server is signed in without pressing Reconnect.
+- [ ] `lacerte-mcp setup` on a signed-out PC ends with `Ready` and exit 0.
+- [ ] Doctor against a server that answers 503 says "running, not ready: <check>", not "not answering".
+- [ ] The wire log (with `LACERTE_DEBUG_WIRE=1`) is written under `%LOCALAPPDATA%\LacertMCP\logs`, not `C:\WINDOWS\system32\logs`.
+- [ ] `lacerte_client_find("<last name>")` finds Individual clients; `firstName` / `lastName` / `email` are filled from `C1_2` / `C1_4` / `C1_57`.
+- [ ] `lacerte_subclient_read` returns a client's dependents (TY2025, from `<ClientNumber>-Detail-SubClientInfo`).
+- [ ] State reads for a client return its rows; for a client with no state table the answer is a `DBNotSupported` error that lists `tablesTried`, never 0 rows.
+- [ ] The same three reads on TY2024 (per-client or shared tables: record which).
+- [ ] `lacerte_client_create` with client ID `ZZTEST2`: record `verified`, `verification` and `warning`, then whether Lacerte 2025 lists and opens the client. A skeleton record must come back with `verified: false` and the "incomplete record" warning.
+- [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
+- [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.

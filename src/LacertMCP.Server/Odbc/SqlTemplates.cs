@@ -127,11 +127,16 @@ namespace LacertMCP.Server.Odbc
             return $"select * from [DATA2-Subclient Info] where C2_0 = '{client}'";
         }
 
-        /// <summary>TY21+ DATA2 (per-client table prefix).</summary>
+        /// <summary>
+        /// TY21+ DATA2 (per-client table). The driver lists it as
+        /// <c>[ClientNumber-Detail-SubClientInfo]</c> (TY2025 install, 2026-12);
+        /// the earlier <c>[{client}-SubClientInfo]</c> does not exist there and is
+        /// kept only as a fallback candidate in <see cref="LiveTables"/>.
+        /// </summary>
         public static string Data2NewForm(string client)
         {
             ValidateClient(client);
-            return $"select * from [{client}-SubClientInfo]";
+            return $"select * from [{client}-Detail-SubClientInfo]";
         }
 
         // -------------------------------------------------------------------
@@ -240,7 +245,7 @@ namespace LacertMCP.Server.Odbc
                 case 3: return "select * from [DATA3-State Client Info]";
                 case 4: return "select * from [DATA4-State Subclient Info]";
                 case 5: return "select * from [DATA5-Status Info]";
-                case 6: return "select * from [DATA6-Display Info]";
+                case 6: return "select * from [DATA6-Tax Info]";
                 case 7: return "select * from [DATA7-Form Info]";
                 default:
                     throw new LacerteSDKError(StatusCodes.DBNotSupported,
@@ -259,7 +264,7 @@ namespace LacertMCP.Server.Odbc
         public static string Data6(string client)
         {
             ValidateClient(client);
-            return $"select * from [DATA6-Display Info] where C6_0 = '{client}'";
+            return $"select * from [DATA6-Tax Info] where C6_0 = '{client}'";
         }
 
         /// <summary>DATA7 form info (forms present in return) for one client.</summary>

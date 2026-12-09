@@ -181,6 +181,8 @@ Environment-variable driven, resolved once in `Program.cs`. The full list lives 
 | `LACERTE_HEARTBEAT_SECONDS` | Heartbeat write cadence (sec) to `%TEMP%/lacerte-mcp-heartbeat.json`; `0` disables. Default `30`. |
 | `LACERTE_SIM_EXPIRED` | `1` → simulate an expired 24h session (testing only). |
 | `LACERTE_DATA_ROOT` | Root scanned by `lacerte_list_datapaths` when discovering `{YY}Tax\{Module}Data` folders (default `C:\Lacerte`). |
+| `LACERTE_SIGNIN_TIMEOUT_SECONDS` | Seconds one sign-in call is waited for (default 60). `StartupRegistration` then gives up on it; the COM call cannot be cancelled, so it is left to finish by itself and at most 3 unanswered calls are kept. |
+| `LACERTE_AUTO_SIGNIN` | `0` stops the always-on server starting `lacerte-mcp login` itself (no live sign-in, or under 4 hours left). |
 | `LACERTE_MCP_FORCE_FILE_STORE` | `1` → forces the file-based AppID store at `%APPDATA%\lacerte-mcp\config.json`; auto-on off-Windows. |
 | `LACERTE_PARITY_RECORDING` | Testing only — path to recorded parity JSON consumed by the `BothModesData` test harness. |
 
@@ -207,3 +209,9 @@ These are deferred subsystems. When introduced, require an architecture update:
 * Persistent caching of live responses.
 * Streaming iterator-based pagination for very large queries.
 * Multi-Lacerte-install support (one process serving multiple SDK installs).
+
+## Live table names and client columns (2026-12-09, from the first real-data run)
+
+* **Tables 2 to 4 are per client from TY21.** Real TY2025 data has no `DATA2-…`, `DATA3-…`, `DATA4-…` tables: a client's dependents and state rows are in `<ClientNumber>-Detail-SubClientInfo`, `<ClientNumber>-Detail-ClientStateInfo` and `<ClientNumber>-Detail-SubClientStateInfo`. `Odbc/LiveTables` lists the candidate names per table; `LacerteSessionManager.LiveQueryTable` picks the one that exists (from the driver's table list when it gives one) and remembers the scheme per connection. **A table that does not exist is an error (`DBNotSupported` with `tablesTried`), never an empty result.** Pre-TY21 years keep the shared tables. Not verified for TY2021 to TY2024.
+* **Client name columns differ by module.** `Schema/ClientColumns` is the only place that knows them: Individual has first name `C1_2`, last name `C1_4`, "First Last" `C1_22`, "Last, First" `C1_37`, email `C1_57` (`C1_1` is a numeric code); entity modules keep the entity name in `C1_1`. The simulator seeds the same layout. The entity email column (`C1_3`) is an assumption.
+* **A created client is checked, not trusted.** `LacerteSessionManager.CheckCreatedClient` reads the roster, the status row and the table list after a create; the tools report `verified` / `warning`. The MCP never writes Lacerte's data files directly.

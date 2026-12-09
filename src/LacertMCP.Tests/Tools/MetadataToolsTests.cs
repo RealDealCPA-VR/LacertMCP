@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json;
 using System.Threading.Tasks;
 using LacertMCP.Server.Errors;
@@ -12,6 +13,23 @@ namespace LacertMCP.Tests.Tools
     public class MetadataToolsTests
     {
         private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
+
+        [Fact]
+        public async Task FieldAccessMap_MissingArguments_AreNamed()
+        {
+            // First real-data run: a call without its arguments got a generic
+            // "error invoking the tool" and the caller could not tell what to add.
+            var tool = new MetadataTools();
+            var root = ToolTestHelpers.Parse(await tool.LacerteFieldAccessMap(module: "I"));
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal(9017, root.GetProperty("statusCode").GetInt32());
+            var json = root.GetRawText();
+            Assert.Contains("Missing required arguments: table, taxYear", json);
+            Assert.DoesNotContain("module,", json.Substring(json.IndexOf("Missing required", StringComparison.Ordinal), 45));
+
+            var none = ToolTestHelpers.Parse(await tool.LacerteFieldAccessMap()).GetRawText();
+            Assert.Contains("Missing required arguments: module, table, taxYear", none);
+        }
 
         [Fact]
         public async Task FieldAccessMap_Individual_Table1_TY24_IncludesC1_0_AsReadOnly()

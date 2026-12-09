@@ -147,6 +147,14 @@ namespace LacertMCP.Server.Odbc
         /// </summary>
         public static SqlStateMapping MapSqlState(string sqlState, string message)
         {
+            // Before any SQLSTATE: the driver reports "Lacerte's data component
+            // could not load" under whatever state the failing statement had
+            // (42S02 on the first real-data run, which read as "no such table").
+            if (Bridge.DataAccessProbe.IsLoadFailure(message))
+            {
+                return new SqlStateMapping(SyntheticStatusCodes.DataDriverNotLoaded, "DataDriverNotLoaded", message);
+            }
+
             // Order matters — IM002 must be checked before the broad "starts with I" pattern.
             if (string.IsNullOrEmpty(sqlState))
             {

@@ -649,7 +649,7 @@ namespace LacertMCP.Tests.Web
             Assert.Equal(200, (await Post("/api/proposals/" + id + "/approve", new { expectedVersion = Version(id), clientNumber = Client, pin = ProposalTestSupport.TestPin })).Status);
             var detailBefore = (await _mgr!.ReadDetail(Client)).Count;
             var row = _mgr.SimulationStoreForTest!.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!.Clients[Client];
-            row.Fields["C1_2"] = "Browning";
+            row.Fields["C1_4"] = "Browning";
 
             var r = await Post("/api/proposals/" + id + "/commit", new { expectedVersion = Version(id) });
             Assert.Equal(409, r.Status);

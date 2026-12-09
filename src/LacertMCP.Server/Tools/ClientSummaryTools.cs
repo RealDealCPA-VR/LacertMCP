@@ -199,10 +199,15 @@ namespace LacertMCP.Server.Tools
             IReadOnlyDictionary<string, object?> row, SessionContext ctx)
         {
             row.TryGetValue("clientId", out var clientId);
-            row.TryGetValue("C1_1", out var c1_1);
-            row.TryGetValue("C1_2", out var c1_2);
-            row.TryGetValue("C1_3", out var c1_3);
-            row.TryGetValue("C1_4", out var c1_4); // filing status for Individual
+            // Columns per module: Schema/ClientColumns. For an entity the name is
+            // reported under firstName, as before; lastName is then null.
+            var cols = ClientColumns.For(ctx.Module);
+            string? Val(string text) => text.Length > 0 ? text : null;
+            object? c1_1 = Val(cols.IsIndividual ? cols.First(row) : ClientColumns.Text(row, cols.EntityName));
+            object? c1_2 = cols.IsIndividual ? Val(cols.Last(row)) : null;
+            object? c1_3 = Val(cols.EmailOf(row));
+            // Filing status: simulation only until the real column is identified.
+            row.TryGetValue(ClientColumns.SimFilingStatusKey, out var c1_4);
 
             var moduleInfo = Modules.GetByChar(ctx.Module);
             var moduleName = moduleInfo?.Name ?? ctx.Module.ToString();

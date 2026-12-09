@@ -47,7 +47,7 @@ namespace LacertMCP.Server.Tools
         }
 
         [McpServerTool]
-        [Description("Create a new client in the active datapath/taxYear/module. ClientId must be <= 8 alphanumeric chars. TaxType must match the module (e.g. 'Individual' or '1040' for module I). FirstName, LastName and EmailId are required per spec §4 and REQUIREMENTS §Create. Returns the freshly-minted ClientNumber on success.")]
+        [Description("Create a new client in the active datapath/taxYear/module. ClientId must be <= 8 alphanumeric chars. TaxType must match the module (e.g. 'Individual' or '1040' for module I). FirstName, LastName and EmailId are required per spec §4 and REQUIREMENTS §Create. A real create is then checked: the result carries verified (true only when the client is in the client list and has a status row and detail tables), verification, and a warning when the record is incomplete or could not be confirmed. A warning means: do not write to the client, and ask the operator to look for it in Lacerte. Never re-run a create that returned success (DuplicateClient).")]
         public Task<string> LacerteClientCreate(
             // P16-054/P16-080 — canonical wire casing is camelCase with the
             // 2-letter Id suffix mixed-case (clientId / emailId / subClientId).
@@ -257,32 +257,64 @@ namespace LacertMCP.Server.Tools
                 }
 
                 var info = StatusCodes.GetStatusInfo(result.Status);
-                // R7-28b — a committed live create whose assigned number could
-                // not be read back (LacerteAccessClient best-effort read) is
-                // still a real client. Say so, and how to resolve it, instead
-                // of a bare clientNumber:null an LLM could mistake for a
-                // dry-run. Do NOT retry the create — it would DuplicateClient.
-                if (!dryRun && result.ClientNumber == null)
+                if (dryRun)
                 {
+                    // P16-054/P16-080 — wire envelope key is `clientId` (was `clientID`).
                     return (object)new
                     {
                         statusCode = result.Status,
                         statusName = info.Name,
-                        clientNumber = (string?)null,
+                        clientNumber = result.ClientNumber,
                         clientId,
                         dryRun,
-                        clientNumberHint = $"The client WAS created, but the SDK did not return its ClientNumber. Resolve it with lacerte_client_find(name) or lacerte_client_list, matching clientId '{clientId}'. Do not re-run the create (it would fail with DuplicateClient).",
                     };
                 }
-                // P16-054/P16-080 — wire envelope key is `clientId` (was
-                // `clientID`).
+
+                // A real create is never reported as a bare success: the SDK's
+                // Success only says the call went through. On the first real-data
+                // run (TY2025) the client it created was in DATA1 but Lacerte did
+                // not list or open it. So look at what was created and say what
+                // could and could not be confirmed. Do NOT retry the create — it
+                // would fail with DuplicateClient.
+                var check = await _session.CheckCreatedClient(clientId, result.ClientNumber, cancellationToken).ConfigureAwait(false);
+                var clientNumber = check.ClientNumber ?? result.ClientNumber;
+                string? warning = null;
+                string? note = null;
+                if (!check.Complete && check.NotChecked.Count == 0)
+                {
+                    warning = "Created as an incomplete record; it may not be visible in Lacerte: " + check.Missing()
+                        + ". Do not write to this client. Ask the operator to look for it in Lacerte; if it is not listed there, it is a leftover skeleton record the SDK cannot remove (see the README, \"A created client does not appear in Lacerte\"). Do not re-run the create (DuplicateClient).";
+                }
+                else if (!check.Complete)
+                {
+                    warning = "Created, but not confirmed: " + string.Join("; ", check.NotChecked) + " could not be checked"
+                        + (check.Missing().Length > 0 ? "; " + check.Missing() : string.Empty)
+                        + ". Ask the operator to confirm the client is listed in Lacerte before writing to it. Do not re-run the create (DuplicateClient).";
+                }
+                else
+                {
+                    note = "The client is in the client list and has a status row and detail tables. That is what could be checked from here; ask the operator to confirm it opens in Lacerte before the first write.";
+                }
                 return (object)new
                 {
                     statusCode = result.Status,
                     statusName = info.Name,
-                    clientNumber = result.ClientNumber,
+                    clientNumber,
                     clientId,
                     dryRun,
+                    verified = check.Complete,
+                    verification = new
+                    {
+                        inRoster = check.InRoster,
+                        hasStatusRow = check.HasStatusRow,
+                        hasDetailTables = check.HasDetailTables,
+                        notChecked = check.NotChecked,
+                    },
+                    warning,
+                    note,
+                    clientNumberHint = clientNumber == null
+                        ? $"The client's number could not be read back. Resolve it with lacerte_client_find or lacerte_client_list, matching clientId '{clientId}'."
+                        : null,
                 };
             });
         }

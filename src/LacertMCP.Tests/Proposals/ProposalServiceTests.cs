@@ -38,7 +38,7 @@ namespace LacertMCP.Tests.Proposals
 
         /// <summary>The live harness's DATA1 row for SMIT (padded CHAR columns like the driver).</summary>
         private static void SeedLiveClient(FakeDetailDb db, string first = "John", string last = "Smith")
-            => db.ClientRows["SMIT"] = new Dictionary<string, object> { ["C1_0"] = "SMIT", ["C1_1"] = first, ["C1_2"] = last, ["C1_15"] = "OLD" };
+            => db.ClientRows["SMIT"] = new Dictionary<string, object> { ["C1_0"] = "SMIT", ["C1_2"] = first, ["C1_4"] = last, ["C1_15"] = "OLD" };
 
         public void Dispose() => TryDelete(_dir);
 

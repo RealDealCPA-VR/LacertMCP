@@ -1,5 +1,20 @@
 # Handoff State
 
+## Last Session Summary (2026-12-09, later) — round 3: fixes from the first real-data run (not committed)
+
+- v0.2.12 was released and ran against real TY2025 data on the Lacerte PC (the brief calls the sign-in findings "Run 5"; that run's report section has not been brought back here). The operator pasted "Fix brief (round 3)" with five items; all five are built. **Nothing is committed**: master is still 1b09d11 (v0.2.12).
+- **1. Created clients.** The SDK's create returned Success, the client was in DATA1, and Lacerte 2025 neither listed nor opened it (its return record was almost empty). `LacerteSessionManager.CheckCreatedClient` (new partial `LacerteSessionManager.CreateCheck.cs`) reads the roster, the status row and the driver's table list after a create. `lacerte_client_create` returns `verified`, `verification`, `warning` / `note`; the bulk tool adds `verified` / `warning` per row plus `unverifiedCount`. The simulator's create counts as complete. The MCP never writes Lacerte's data files. Question for Intuit: `docs/plans/intuit-question-create-client.md` (not sent).
+- **2. Table names.** `Odbc/LiveTables`: TY21+ tables 2 to 4 come from `<ClientNumber>-Detail-SubClientInfo` / `-ClientStateInfo` / `-SubClientStateInfo`; table 6 from `DATA6-Tax Info` (then `DATA6-Display Info`). `LiveQueryTable` picks the scheme from the driver's table list and remembers it; a missing table is `DBNotSupported` with `tablesTried`, never 0 rows.
+- **3. Names.** `Schema/ClientColumns`: Individual first `C1_2`, last `C1_4`, full `C1_22`, sort `C1_37`, email `C1_57`; entity name `C1_1`. The simulator's Individual seed uses the same columns (filing status is now the `FilingStatus` key), so 18 tests moved to the new layout.
+- **4. Sign-in.** `StartupRegistration`: one attempt is waited for 60 s (`LACERTE_SIGNIN_TIMEOUT_SECONDS`), then "No live Intuit sign-in: run `lacerte-mcp login`" (health row, control page, activity log). `fresh: true` (Reconnect, post-login) starts a new attempt; at most 3 unanswered calls. `HttpServer.KeepSignedIn` starts `lacerte-mcp login` itself (`LACERTE_AUTO_SIGNIN`, real server only). `login` tells the server to reconnect. New `lacerte-mcp setup`.
+- **5. Setup and doctor.** `DataDriverNotLoaded (9204)` for the driver's `8007007e` failure; `Bridge/DataAccessProbe` + a "Lacerte data access" row in `/healthz` and doctor ("Restart Windows after installing the Lacerte SDK"). Doctor shows "running, not ready: <check>" for a 503. `Startup/WorkingDirectory` moves the server out of `System32`. `LauncherPatch` adds the tax year and a working directory to an older launcher (`update` and `setup`); the installer writes `sh.CurrentDirectory`. `lacerte_field_access_map` names missing arguments.
+- Tests: 2505 passed, 11 skipped (two runs, about 46 s); build 0 errors.
+- **Not verified (no Lacerte here): everything live above.** See DECISIONS 2026-12-09 "Round 3", "Unverified". The riskiest guesses: the driver's table list in-process; a second `Register` while one hangs; the ClientDataAccess component's name form (the probe looks for `.2025` and `.25`; if neither exists there is simply no row); the entity email column.
+- The v0.2.12 updater on the PC cannot run the new launcher patch (it is the old CLI). That is fine: the server fixes its own working directory and finds the tax year by itself; `lacerte-mcp setup` (new CLI) patches the launcher.
+- Not changed: field writes to tables 2 to 4 still send `DATA{n}{module}{YY}.DBF` to the SDK.
+- Two untracked files at the repo root stay out of every commit (the repo is public): `lacerte-pc-phase-a-report.md`, `fix-brief-for-coding-agent.md`.
+- **Next:** commit and release v0.2.13 on the operator's go-ahead; operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (test client `ZZTEST2`); read the next run's report against REGRESSION_CHECKLIST "Round-3 live items"; operator sends the Intuit question.
+
 ## Last Session Summary (2026-12-09) — one sign-in tax year for server and CLI
 
 - Operator's three asks: the server's default year should match the CLI's (better: both use the newest installed Lacerte year); the installer should write `LACERTE_DEFAULT_TAX_YEAR`; the "Install Lacerte TY18+" message should say which year it tried.
@@ -9,7 +24,7 @@
 - Installer: `-DefaultTaxYear <yyyy>` (0 = back to automatic); writes `env("LACERTE_DEFAULT_TAX_YEAR")` into the launcher and `defaultTaxYear` / `defaultTaxYearPinned` into `install.json`. Not written in simulation unless given. A PC updated with `lacerte-mcp update` (launcher untouched) still agrees, because server and CLI detect the same year.
 - Tests 2429 passed, 11 skipped (two runs); build 0 errors. `default-year` and the doctor row were run with the built CLI against a sample folder tree.
 - **Not verified:** `install-http.ps1` itself was not run (needs Administrator; parse-checked, and its text is pinned by a test). Nothing ran against a real Lacerte: whether the SDK answers `LacerteTaxSetupRequired` for a year that isn't installed is an assumption. REGRESSION_CHECKLIST has the live items.
-- **Next:** commit and release v0.2.12 on the operator's go-ahead; on the office PC `lacerte-mcp update`, then `default-year`, `doctor`, `register`.
+- Released as v0.2.12 (1b09d11).
 
 ## Last Session Summary (2026-12-08) — listener cause found and fixed: listen on the reserved address
 

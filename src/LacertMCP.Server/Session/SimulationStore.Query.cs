@@ -59,14 +59,14 @@ namespace LacertMCP.Server.Session
             @"^\s*select\s+\*\s+from\s+\[DATA5-Status Info\]\s+where\s+C5_0\s*=\s*'(?<client>[^']+)'\s*;?\s*$", _rxOpts);
 
         private static readonly Regex _rxData6 = new Regex(
-            @"^\s*select\s+\*\s+from\s+\[DATA6-Display Info\]\s+where\s+C6_0\s*=\s*'(?<client>[^']+)'\s*;?\s*$", _rxOpts);
+            @"^\s*select\s+\*\s+from\s+\[DATA6-(?:Tax|Display) Info\]\s+where\s+C6_0\s*=\s*'(?<client>[^']+)'\s*;?\s*$", _rxOpts);
 
         private static readonly Regex _rxData7 = new Regex(
             @"^\s*select\s+\*\s+from\s+\[DATA7-Form Info\]\s+where\s+C7_0\s*=\s*'(?<client>[^']+)'\s*;?\s*$", _rxOpts);
 
         // TY21+ per-client templates
         private static readonly Regex _rxData2New = new Regex(
-            @"^\s*select\s+\*\s+from\s+\[(?<client>[^\]\-]+)-SubClientInfo\]\s*;?\s*$", _rxOpts);
+            @"^\s*select\s+\*\s+from\s+\[(?<client>[^\]\-]+)-(?:Detail-)?SubClientInfo\]\s*;?\s*$", _rxOpts);
 
         private static readonly Regex _rxData3New = new Regex(
             @"^\s*select\s+\*\s+from\s+\[(?<client>[^\]\-]+)-Detail-ClientStateInfo\](?:\s+where\s+C3_G1\s*=\s*'(?<state>[^']+)')?\s*;?\s*$", _rxOpts);

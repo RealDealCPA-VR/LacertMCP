@@ -185,6 +185,8 @@ env:
 | `LACERTE_IDEMPOTENCY_PERSIST_PATH` | optional | `%APPDATA%/lacerte-mcp/idempotency-cache.json` | Override the persisted idempotency-cache path. |
 | `LACERTE_SIM_EXPIRED` | testing only | unset | `1` simulates an expired 24h auth session. |
 | `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | Root scanned by `lacerte_list_datapaths` when discovering `{YY}Tax\{Module}Data` folders. |
+| `LACERTE_SIGNIN_TIMEOUT_SECONDS` | optional | `60` | How long the server waits for one Lacerte sign-in call (10..600). With no live Intuit sign-in the call never answered on the hidden always-on server; after this long it gives up and says to run `lacerte-mcp login`. |
+| `LACERTE_AUTO_SIGNIN` | optional | on | Always-on server only. With no live Intuit sign-in, or under 4 hours left of the 24, the server starts `lacerte-mcp login` on the desktop itself (the Intuit window appears there) and reconnects when it finishes. `0` turns that off. |
 | `LACERTE_LIVE_DETAIL_WRITES` | optional | unset (off) | `1` enables live detail-row writes (income, deduction, K-1 amounts) through the Lacerte ODBC driver, run in a separate worker process with a per-client snapshot before the first write and a read-back after each. Off until verified on the Lacerte PC (REGRESSION_CHECKLIST "FP-2 live items"); while off, live detail writes return 9202. |
 | `LACERTE_REQUIRE_APPROVAL` | optional | unset (off) | `1` refuses the direct write tools (`lacerte_field_write`, `lacerte_update_return`, `lacerte_detail_write` and their bulk forms; dry runs still work) with 9023: data reaches a return only through a proposal a person approved, committed with `lacerte_proposal_commit`. Set by `install-http.ps1 -RequireApproval`. |
 | `LACERTE_DETAIL_SNAPSHOT_DIR` | optional | `%APPDATA%\lacerte-mcp\detail-snapshots` | Absolute folder for the pre-write detail-row snapshots (they contain taxpayer data and are not cleaned up automatically). |
@@ -207,6 +209,7 @@ env:
    & src/LacertMCP.Cli/bin/x64/Debug/lacerte-mcp.exe register --app-name "Operator Lacerte MCP" --tax-year 2024
    ```
    This mints (or reuses) the AppID GUID, persists it to Windows Credential Manager, then runs the **real Intuit consent ceremony** via `ITPRegistration.Register()` (`Bridge/Registration.cs`, wired in R6-05) — watch the desktop for the consent + Intuit sign-in dialogs. Exit **0** = `AccessGranted` (ceremony complete); exit **1** = the ceremony ran but did not grant access (ConsentDenied, NotSignedIn, etc.) or threw; exit **2** = PARTIAL — the Lacerte SDK COM surface is unavailable on this Windows box (AppID is persisted; install the 64-bit SDK MSI, confirm `lacerte-mcp doctor` shows the COM ProgID probe green, then re-run). The end-to-end ceremony against a real Intuit dialog remains Windows + Lacerte-box verification (see `REGRESSION_CHECKLIST.md` "Manual Live-Mode Verification"). **Simulation mode (the default off-Windows and on-Windows when `LACERTE_LIVE` is unset) needs none of this.**
+   **Restart Windows after installing the SDK.** Its installer adds the SDK folder to PATH, and programs that were already running don't see it until a restart. Until then every read fails (`DataDriverNotLoaded (9204)`); `lacerte-mcp doctor` shows a red "Lacerte data access" row.
 5. **Within 24 hours, set `LACERTE_LIVE=1` in your MCP client config** and the server will silently re-attach to the cached session. After 24h, run `lacerte-mcp login` to refresh (same exit-code contract as `register`).
 
 The `App.config` next to `LacertMCP.Server.exe` carries `useLegacyV2RuntimeActivationPolicy="true"` + `supportedRuntime v4.0 / .NETFramework v4.6` — load-bearing for the Lacerte mixed-mode CLR shim. Don't delete it.
@@ -258,7 +261,7 @@ The server registers **53 MCP tools**, grouped below by the same categories `lac
 | `lacerte_client_read` | `clientNumber` | Read one client by ClientNumber from DATA1. Returns `{ found, client, hint? }` — never a null envelope. |
 | `lacerte_client_find` | `name`, `limit?` | Resolve a plain-English name to ClientNumber(s); `didYouMean` Levenshtein fallback on 0 matches. |
 | `lacerte_client_query` | `fieldName`, `op`, `value?`, `table?`, `limit?`, `offset?` | Server-side filtered search over one DATA1..DATA7 table ("all clients missing an email"). Ops: `eq`/`ne`/`contains`/`startsWith`/`empty`/`notEmpty`. Only matching rows are returned; pagination applies to the filtered set. |
-| `lacerte_client_create` | `clientId`, `taxType`, `firstName`, `lastName`, `emailId`, `dryRun?`, `idempotencyKey?` | Create a new client (`clientId` ≤ 8 alphanumeric chars). |
+| `lacerte_client_create` | `clientId`, `taxType`, `firstName`, `lastName`, `emailId`, `dryRun?`, `idempotencyKey?` | Create a new client (`clientId` ≤ 8 alphanumeric chars). A real create is then checked: `verified`, `verification` and, when the record is incomplete or could not be confirmed, a `warning` (see Troubleshooting, "A created client does not appear in Lacerte"). |
 | `lacerte_client_create_bulk` | `entries[]`, `dryRun?`, `continueOnError?`, `idempotencyKey?` | Bulk-create N clients in one call (CSV-roster bootstrap). Capped at 100 entries by default (`LACERTE_BULK_CREATE_MAX`); per-row idempotency key is positional `{prefix}-{index}-{clientId}`. |
 | `lacerte_client_summary` | `clientNumber`, `includeDetail?` | One-call client snapshot (identity + counts + states + flags + EF status) replacing 5-7 round-trips. |
 | `lacerte_export_client` | `clientNumber` | Portable resource-style envelope keyed by `lacerte://client/{clientNumber}` with a context echo. |
@@ -415,6 +418,7 @@ TL;DR:
 | --- | --- |
 | `lacerte-mcp register` | One-time AppID mint + Intuit consent + sign-in dialogs. |
 | `lacerte-mcp login` | Re-call `Register()` to refresh the 24h auth ticket. |
+| `lacerte-mcp setup` | One command from "installed" to "ready": sign in for the right tax year, start the always-on server, tell it to connect, wait for `/healthz` 200, print `Ready`. |
 | `lacerte-mcp status` | Human-readable summary (pass `--json` for machine-parseable) — no wire I/O. |
 | `lacerte-mcp unregister` | Wipe the persisted AppID (typed `--confirm` required). |
 | `lacerte-mcp tools` | List every MCP tool the server registers (reflection — no stdio boot). Supports `--filter <regex>` / `--name <exact>` / `--names-only` / `--json`. |
@@ -451,6 +455,22 @@ Re-call `Register()` to refresh the 24h Intuit auth ticket. Use this when `lacer
 - `--tax-year` (default: as for `register`)
 
 **Exit codes:** same contract as `register` — `0` AccessGranted (or off-Windows no-op), `1` failed refresh (including "no AppID minted yet — run `lacerte-mcp register` first"), `2` PARTIAL (SDK COM surface unavailable). A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
+
+After a successful sign-in `login` tells the always-on server on this PC to connect (the same as the control page's Reconnect), unless `--no-server-reconnect` is given. The always-on server also starts `login` itself when it has no live sign-in or under 4 hours are left (`LACERTE_AUTO_SIGNIN`).
+
+### `lacerte-mcp setup [--app-name X] [--tax-year Y]`
+
+One command for the Lacerte PC, in a normal (not Administrator) PowerShell as the Windows user who uses Lacerte:
+
+```powershell
+& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" setup
+```
+
+1. Signs in to Lacerte for the server's tax year: `register` the first time, `login` after that. The Intuit window appears on this desktop when one is needed.
+2. Starts the always-on server if it is not answering.
+3. Tells the server to connect and waits until `http://localhost:<port>/healthz` answers 200, then prints `Ready`.
+
+It also adds the sign-in tax year and a working directory to a Startup launcher written by an older installer. **Exit codes:** `0` ready (or signed in, with no always-on server installed), `1` sign-in failed or the server is not ready (the failing health check and its fix are printed), `2` the Lacerte SDK is unavailable.
 
 ### `lacerte-mcp status [--show-app-id] [--json]`
 
@@ -502,6 +522,8 @@ Setup verification across OS/runtime, install, config, and identity probes (cano
 
 On an `install-http.ps1` install doctor adds an **Always-on server** row: whether the server is answering at `http://localhost:<port>/healthz` and which mode `install.json` sets for it. The "Operating mode" row is this console's own mode (from this console's environment), not the server's. If the server is running but Windows refuses its address, the row is red and shows what the server recorded in `%APPDATA%\lacerte-mcp\startup-error.txt` (Windows error code, message, addresses tried); the server keeps running and retries every 30 seconds instead of exiting.
 
+A server that answers `/healthz` with 503 is **running, not ready**: the row says which of the server's own checks fails and prints that check's fix (for example "Lacerte sign-in: No live Intuit sign-in" → run `lacerte-mcp login`). A **Lacerte data access** row tries to load Lacerte's client-data component (`ClientDataAccess.ClientDataAccess.<year>`); red means "Restart Windows after installing the Lacerte SDK". The server runs the same check on itself and reports it in `/healthz`.
+
 - `0` — every probe green, no warnings.
 - `1` — at least one probe failed (e.g. fresh checkout with no AppID; ODBC DSN missing).
 - `2` — **PARTIAL**: at least one probe warned (advisory — its remediation line is printed) or was skipped (no fails). Skips are the typical off-Windows result since the Windows-only probes can't run; warn-only runs land here too (R6-29 — a warn-only box no longer claims "all probes green" with exit 0).
@@ -524,6 +546,26 @@ Brings the install it runs from up to date with GitHub. No admin needed.
 ## Troubleshooting
 
 The setup involves an interactive Intuit consent dialog, a 24-hour ticket expiry, a 32-bit-vs-64-bit MSI trap, a mixed-mode CLR shim, and ODBC DSN configuration. The most common symptoms and their fixes:
+
+### The control page says "No live Intuit sign-in"
+
+**Symptom:** `/healthz` answers 503 and the "Lacerte sign-in" check says "No live Intuit sign-in"; tools return `NotSignedIn`.
+**Cause:** the Intuit sign-in lasts 24 hours. The always-on server is hidden and cannot show the Intuit window, so with no live sign-in its own sign-in call never answers; it gives up after 60 seconds.
+**Fix:** run `lacerte-mcp setup` (or `lacerte-mcp login`) on the Lacerte PC and finish the Intuit window; the server then connects by itself. The control page's "Sign in to Lacerte" does the same. The server also opens the sign-in by itself (at most every 30 minutes) unless `LACERTE_AUTO_SIGNIN=0`.
+
+### Every read fails right after the Lacerte SDK was installed
+
+**Symptom:** reads fail with `DataDriverNotLoaded (9204)`; doctor's "Lacerte data access" row is red. The driver's own text is `[CLIDSI] (90) … COM class factory … 8007007e`.
+**Cause:** the SDK installer adds its folder to PATH; programs already running (this server included) keep the old PATH, so Lacerte's data component cannot load its DLLs.
+**Fix:** restart Windows. Nothing else helps, and retrying gives the same answer.
+
+### A created client does not appear in Lacerte
+
+**Symptom:** `lacerte_client_create` returned `statusName: "Success"` with `verified: false` and a `warning`, and Lacerte does not list the client or open it by number.
+**Cause (first real-data run, TY2025):** the SDK's `IClientList.CreateClient` added the client to the client list, but the client's return record was left almost empty (no preparer, status, due date or state, and no status history), so Lacerte does not show it. Whether the SDK is meant to produce a usable client in TY2025 is an open question for Intuit: `docs/plans/intuit-question-create-client.md`.
+**What the tool checks:** the client is in the client list (DATA1), has a status row (DATA5), and its per-client detail tables exist. `verified: true` means all three; it still does not prove Lacerte lists the client, so the `note` asks the operator to look before the first write.
+**Do not** write to a client that carries a warning, and do not re-run the create (it fails with `DuplicateClient`).
+**Cleanup:** the SDK has no delete call, so the MCP cannot remove the record. Leave a skeleton record alone and use a new client ID for the next test (the office PC has `ZZTEST1`; use `ZZTEST2`). If it must go, ask Intuit support how to remove it, or restore the data folder from a backup taken before the create. **Never edit Lacerte's data files directly** (for TY2025 Individual that is `PTDATAI25.db`): the MCP never does, and a hand edit can corrupt every return in the file.
 
 ### `lacerte-mcp register` exits 2 with `PARTIAL` on stderr
 

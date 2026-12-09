@@ -1,4 +1,5 @@
 using System;
+using LacertMCP.Server.Schema;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -23,7 +24,7 @@ namespace LacertMCP.Server.Tools
         public ClientsTools(LacerteSessionManager session) => _session = session;
 
         [McpServerTool]
-        [Description("List clients in the active (datapath, year, module) context. Optional case-insensitive SUBSTRING filter on the conventional name fields: Individual modules match against BOTH first name (C1_1) and last name (C1_2) so 'John Smith' resolves whether the operator typed the first or the last name; non-Individual modules match against the entity name (C1_1). Supports limit/offset pagination — limit semantics: omit (null) for the default page size (100); pass a positive int up to Pagination.MaxLimit (1000) for a custom page; pass 0 for a count-only response (rows=[], total=N); negative values are rejected. NOTE: for name-to-ClientNumber resolution prefer `lacerte_client_find` (returns a pre-shaped disambiguation envelope with didYouMean fallback).")]
+        [Description("List clients in the active (datapath, year, module) context. Optional case-insensitive SUBSTRING filter on the conventional name fields: Individual modules match against first name (C1_2), last name (C1_4) and the combined forms (C1_22, C1_37) so 'John Smith' resolves whether the operator typed the first or the last name; non-Individual modules match against the entity name (C1_1). Supports limit/offset pagination — limit semantics: omit (null) for the default page size (100); pass a positive int up to Pagination.MaxLimit (1000) for a custom page; pass 0 for a count-only response (rows=[], total=N); negative values are rejected. NOTE: for name-to-ClientNumber resolution prefer `lacerte_client_find` (returns a pre-shaped disambiguation envelope with didYouMean fallback).")]
         public Task<string> LacerteClientList(
             [Description("Optional case-insensitive substring matched against first OR last name (Individual modules) or the entity name (other modules). 'bro' matches 'Brown' and 'Bronstein'; 'mit' matches 'Smith'. Empty / null = no filter.")] string? nameFilter = null,
             [Description("Maximum rows to return. Omit (null) for the default page size (100). Pass a positive int up to Pagination.MaxLimit (1000) for a custom page. Pass 0 to get a count-only response (rows=[], total=N). Negative values are rejected.")] int? limit = null,
@@ -83,7 +84,7 @@ namespace LacertMCP.Server.Tools
 
                 if (!string.IsNullOrEmpty(nameFilter))
                 {
-                    rows = FilterByName(rows, nameFilter!).ToList();
+                    rows = FilterByName(rows, nameFilter!, _session.Context?.Module ?? ' ').ToList();
                 }
 
                 if (limit.HasValue && limit.Value == 0)
@@ -190,7 +191,7 @@ namespace LacertMCP.Server.Tools
         // ---------------------------------------------------------------
 
         [McpServerTool]
-        [Description("Resolve a plain-English client name to ClientNumber(s) in the active (datapath, year, module). Call BEFORE lacerte_client_read / lacerte_field_write when the operator gave you a name instead of a ClientNumber. Matches case-insensitive SUBSTRING on BOTH first name (C1_1) AND last name (C1_2) for Individual modules — 'john' hits 'John Smith', 'smith' hits the same row — or on the entity name (C1_1) for non-Individual modules. Returns { matches: [{clientNumber, clientId, firstName, lastName, email}], total, didYouMean? }. When total==1 the LLM proceeds straight to the next call; when total>1 it surfaces the disambiguators to the operator (\"did you mean John Smith or John Smyth?\"); when total==0 the `didYouMean` field carries up to 3 Levenshtein-closest names so the LLM can recover from a typo without bouncing back to the user.")]
+        [Description("Resolve a plain-English client name to ClientNumber(s) in the active (datapath, year, module). Call BEFORE lacerte_client_read / lacerte_field_write when the operator gave you a name instead of a ClientNumber. Matches case-insensitive SUBSTRING on first name (C1_2), last name (C1_4) and the combined name (C1_22 \"First Last\", C1_37 \"Last, First\") for Individual modules — 'john' hits 'John Smith', 'smith' hits the same row — or on the entity name (C1_1) for non-Individual modules. Returns { matches: [{clientNumber, clientId, firstName, lastName, email}], total, didYouMean? }. When total==1 the LLM proceeds straight to the next call; when total>1 it surfaces the disambiguators to the operator (\"did you mean John Smith or John Smyth?\"); when total==0 the `didYouMean` field carries up to 3 Levenshtein-closest names so the LLM can recover from a typo without bouncing back to the user.")]
         public Task<string> LacerteClientFind(
             [Description("Plain-English client name — first, last, or both (\"John Smith\" / \"Smith, John\": every word must appear in the first or last name) for Individual modules; full or partial entity name for non-Individual. Case-insensitive substring match.")] string name,
             [Description("Maximum matches to return. Omit (null) for the default 20 (enough for an LLM picker without overwhelming the context). Pass a positive int up to 100; values <= 0 are rejected. NOTE: the total field always reflects the unfiltered match count even when truncated, so the LLM can detect overflow.")] int? limit = null,
@@ -225,7 +226,8 @@ namespace LacertMCP.Server.Tools
                 // first-name-vs-last-name pivot we need here.
                 var all = await _session.ListClients(null, int.MaxValue, cancellationToken).ConfigureAwait(false);
 
-                var matched = FilterByName(all, name).ToList();
+                var module = _session.Context?.Module ?? ' ';
+                var matched = FilterByName(all, name, module).ToList();
                 var truncated = matched.Count > effectiveLimit
                     ? matched.Take(effectiveLimit).ToList()
                     : matched;
@@ -233,7 +235,7 @@ namespace LacertMCP.Server.Tools
                 string? didYouMean = null;
                 if (matched.Count == 0 && all.Count > 0)
                 {
-                    didYouMean = BuildDidYouMeanHint(all, name);
+                    didYouMean = BuildDidYouMeanHint(all, name, module);
                 }
 
                 // Shape each match as a tight disambiguator envelope. The
@@ -242,7 +244,7 @@ namespace LacertMCP.Server.Tools
                 // semantic field names, not ODBC column ordinals. The
                 // pass-through row stays available via lacerte_client_read
                 // for callers who need the full DBF shape.
-                var matchObjs = truncated.Select(r => ShapeMatchEnvelope(r)).ToList();
+                var matchObjs = truncated.Select(r => ShapeMatchEnvelope(r, ClientColumns.For(module))).ToList();
 
                 return new
                 {
@@ -283,7 +285,7 @@ namespace LacertMCP.Server.Tools
         /// spinning up the WrapToolHandler envelope.</para>
         /// </summary>
         public static IEnumerable<IReadOnlyDictionary<string, object?>> FilterByName(
-            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string substring)
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string substring, char module)
         {
             if (rows == null) yield break;
             if (string.IsNullOrEmpty(substring))
@@ -291,40 +293,36 @@ namespace LacertMCP.Server.Tools
                 foreach (var r in rows) yield return r;
                 yield break;
             }
+            var cols = ClientColumns.For(module);
             foreach (var row in rows)
             {
-                if (RowMatches(row, substring)) yield return row;
+                if (RowMatches(row, substring, cols)) yield return row;
             }
         }
 
-        private static bool RowMatches(IReadOnlyDictionary<string, object?> row, string substring)
+        private static bool RowMatches(IReadOnlyDictionary<string, object?> row, string substring, ClientColumns cols)
         {
-            // Both columns are checked when present; either hit accepts the
-            // row. Missing columns (entity modules don't carry C1_2) are
-            // silently skipped so the helper works across module shapes.
-            if (TryGetStringField(row, "C1_1", out var first) &&
-                first.IndexOf(substring, StringComparison.OrdinalIgnoreCase) >= 0)
+            // Individual: first name, last name, "First Last" and "Last, First";
+            // entity modules: the entity name. Columns come from Schema/ClientColumns
+            // (the real layout: an Individual's C1_1 is a numeric code, not a name).
+            var names = cols.SearchNames(row);
+            foreach (var n in names)
             {
-                return true;
+                if (n.IndexOf(substring, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             }
-            if (TryGetStringField(row, "C1_2", out var last) &&
-                last.IndexOf(substring, StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-            // R7-16 — multi-word input ("John Smith", "Smith, John"). First and
-            // last names live in separate columns, so the whole string never
-            // matched either column and the canonical SKILL.md recipe
-            // lacerte_client_find(name: "John Smith") always returned 0. Match
-            // when EVERY whitespace/comma-separated token is a substring of
-            // the first or last name column (or of the entity name).
+            // R7-16 — multi-word input ("John Smith", "Smith, John"): match when
+            // EVERY whitespace/comma-separated token is a substring of one of the
+            // name forms.
             var tokens = substring.Split(NameTokenSeparators, StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length > 1)
+            if (tokens.Length > 1 && names.Count > 0)
             {
                 foreach (var token in tokens)
                 {
-                    bool hit = (first.Length > 0 && first.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
-                            || (last.Length > 0 && last.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0);
+                    bool hit = false;
+                    foreach (var n in names)
+                    {
+                        if (n.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) { hit = true; break; }
+                    }
                     if (!hit) return false;
                 }
                 return true;
@@ -334,37 +332,23 @@ namespace LacertMCP.Server.Tools
 
         private static readonly char[] NameTokenSeparators = { ' ', '\t', ',' };
 
-        private static bool TryGetStringField(
-            IReadOnlyDictionary<string, object?> row, string key, out string value)
-        {
-            if (row.TryGetValue(key, out var raw) && raw is string s && !string.IsNullOrEmpty(s))
-            {
-                value = s;
-                return true;
-            }
-            value = string.Empty;
-            return false;
-        }
-
-        private static object ShapeMatchEnvelope(IReadOnlyDictionary<string, object?> row)
+        private static object ShapeMatchEnvelope(IReadOnlyDictionary<string, object?> row, ClientColumns cols)
         {
             // clientNumber is injected by CloneRow (camelCase per P17-011),
-            // clientId is the normalized form of the seed's ClientID alias,
-            // firstName/lastName project from C1_1/C1_2, email from C1_3.
-            // Missing fields surface as null rather than throwing so the
-            // envelope shape stays stable across module shapes.
+            // clientId is the normalized form of the seed's ClientID alias.
+            // firstName/lastName/email come from the module's columns
+            // (Schema/ClientColumns); an entity's name is reported under
+            // firstName with lastName null, as before. Missing values are null.
             row.TryGetValue("clientNumber", out var clientNumber);
             row.TryGetValue("clientId", out var clientId);
-            row.TryGetValue("C1_1", out var c1_1);
-            row.TryGetValue("C1_2", out var c1_2);
-            row.TryGetValue("C1_3", out var c1_3);
+            string? Val(string text) => text.Length > 0 ? text : null;
             return new
             {
                 clientNumber,
                 clientId,
-                firstName = c1_1,
-                lastName = c1_2,
-                email = c1_3,
+                firstName = Val(cols.IsIndividual ? cols.First(row) : ClientColumns.Text(row, cols.EntityName)),
+                lastName = cols.IsIndividual ? Val(cols.Last(row)) : null,
+                email = Val(cols.EmailOf(row)),
             };
         }
 
@@ -378,14 +362,25 @@ namespace LacertMCP.Server.Tools
         /// for the LLM to interpret. Returns null when the roster is empty.
         /// </summary>
         public static string? BuildDidYouMeanHint(
-            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string query)
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string query, char module)
         {
             if (rows == null || rows.Count == 0 || string.IsNullOrEmpty(query)) return null;
+            var cols = ClientColumns.For(module);
             var candidates = new List<string>();
             foreach (var row in rows)
             {
-                if (TryGetStringField(row, "C1_1", out var first)) candidates.Add(first);
-                if (TryGetStringField(row, "C1_2", out var last)) candidates.Add(last);
+                if (cols.IsIndividual)
+                {
+                    var first = cols.First(row);
+                    var last = cols.Last(row);
+                    if (first.Length > 0) candidates.Add(first);
+                    if (last.Length > 0) candidates.Add(last);
+                }
+                else
+                {
+                    var entity = ClientColumns.Text(row, cols.EntityName);
+                    if (entity.Length > 0) candidates.Add(entity);
+                }
             }
             if (candidates.Count == 0) return null;
 

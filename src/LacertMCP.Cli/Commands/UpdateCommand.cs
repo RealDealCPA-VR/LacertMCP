@@ -369,7 +369,16 @@ namespace LacertMCP.Cli.Commands
                         stdout, stderr, ct).ConfigureAwait(false);
                 }
 
-                if (service != null) StartService(service, env, stdout);
+                if (service != null)
+                {
+                    // A launcher written by an older installer: add what newer ones
+                    // write (sign-in tax year, working directory) while the server is down.
+                    foreach (var change in PatchLauncher(service, install))
+                    {
+                        stdout.WriteLine("Startup launcher: added " + change + ".");
+                    }
+                    StartService(service, env, stdout);
+                }
 
                 stdout.WriteLine($"Updated {installedText} -> v{target} ({result.FilesWritten} files written).");
                 stdout.WriteLine($"Previous version backed up to {result.BackupDir}");
@@ -538,6 +547,28 @@ namespace LacertMCP.Cli.Commands
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 AppendLog(root, "warning: couldn't remove .update-pending (" + ex.Message + ")");
+            }
+        }
+
+        /// <summary>
+        /// Adds the lines a current installer writes to an older Startup launcher
+        /// (see <see cref="LauncherPatch"/>). The year is the newest Lacerte
+        /// installed under the launcher's own data root. Never throws.
+        /// </summary>
+        internal static List<string> PatchLauncher(ServiceInfo service, InstallInfo install)
+        {
+            try
+            {
+                if (!File.Exists(service.LauncherPath)) return new List<string>();
+                var env = LauncherPatch.EnvValues(File.ReadAllText(service.LauncherPath));
+                env.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar, out var dataRoot);
+                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYears(
+                    LacertMCP.Server.Session.TaxYearDefault.DataRoot(dataRoot));
+                return LauncherPatch.ApplyToFile(service.LauncherPath, installed.Count > 0 ? installed[0] : (int?)null, install.Root, out _);
+            }
+            catch (Exception)
+            {
+                return new List<string>();
             }
         }
 

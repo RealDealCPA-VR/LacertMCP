@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using LacertMCP.Server.Schema;
 using LacertMCP.Server.Session.Fixtures;
 
 namespace LacertMCP.Server.Session
@@ -100,10 +101,14 @@ namespace LacertMCP.Server.Session
                 Fields =
                 {
                     ["C1_0"] = c.ClientNumber,
-                    ["C1_1"] = c.FirstName,
-                    ["C1_2"] = c.LastName,
-                    ["C1_3"] = c.Email,
-                    ["C1_4"] = c.FilingStatus,
+                    // The real Individual layout (Schema/ClientColumns): C1_2 first,
+                    // C1_4 last, C1_22 "First Last", C1_37 "Last, First", C1_57 email.
+                    [ClientColumns.Individual.FirstName!] = c.FirstName,
+                    [ClientColumns.Individual.LastName!] = c.LastName,
+                    [ClientColumns.Individual.FullName!] = (c.FirstName + " " + c.LastName).Trim(),
+                    [ClientColumns.Individual.SortName!] = c.LastName + ", " + c.FirstName,
+                    [ClientColumns.Individual.Email] = c.Email,
+                    [ClientColumns.SimFilingStatusKey] = c.FilingStatus,
                     ["C1_5"] = c.Dependents,
                     ["ClientID"] = c.ClientID,
                 },

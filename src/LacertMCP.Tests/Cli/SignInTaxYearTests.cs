@@ -46,6 +46,7 @@ namespace LacertMCP.Tests.Cli
 
         public void Dispose()
         {
+            StartupRegistration.ResetForTest();
             try { AppIdStore.Reset(); } catch { /* best-effort */ }
             Environment.SetEnvironmentVariable("APPDATA", _originalAppData);
             Environment.SetEnvironmentVariable("LACERTE_MCP_FORCE_FILE_STORE", _originalForceFlag);
@@ -284,6 +285,133 @@ namespace LacertMCP.Tests.Cli
 
             Assert.Equal(new[] { 2024 }, bridge.Asked);
         }
+
+        // ---------------------------------------------------------------
+        // A sign-in the SDK never answers (first real-data run: no live
+        // Intuit ticket, hidden server, Register blocked for ever)
+        // ---------------------------------------------------------------
+
+        private static async Task WaitForAsync(Func<bool> condition)
+        {
+            for (int i = 0; i < 400 && !condition(); i++) await Task.Delay(25);
+            Assert.True(condition(), "condition not met within 10 s");
+        }
+
+        [Fact]
+        public async Task Server_SignInThatNeverAnswers_IsGivenUpOn_AndSaysRunLogin()
+        {
+            StartupRegistration.ResetForTest();
+            StartupRegistration.RegisterTimeout = TimeSpan.FromMilliseconds(200);
+            using var release = new ManualResetEventSlim(false);
+            var bridge = new YearBridge { Answer = _ => { release.Wait(TimeSpan.FromSeconds(30)); return StatusCodes.AccessGranted; } };
+            using var mgr = LiveServer(bridge);
+            var reports = new List<StartupRegistration.Report>();
+            Action<StartupRegistration.Report> onReport = r => { lock (reports) reports.Add(r); };
+            StartupRegistration.Reported += onReport;
+            try
+            {
+                var ok = await StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None);
+
+                Assert.False(ok);
+                Assert.True(StartupRegistration.LastTimedOut);
+                Assert.Contains("No live Intuit sign-in: run `lacerte-mcp login`", StartupRegistration.LastResult);
+                Assert.Null(StartupRegistration.InProgressSince);
+                Assert.Equal(1, StartupRegistration.StuckCalls);
+                Assert.False(mgr.IsRegistered);
+                lock (reports) Assert.True(Assert.Single(reports).TimedOut);
+
+                // The call answers after all (someone signed in): the session is signed in by it.
+                release.Set();
+                await WaitForAsync(() => StartupRegistration.StuckCalls == 0);
+                await WaitForAsync(() => mgr.IsRegistered);
+                Assert.False(StartupRegistration.LastTimedOut);
+                Assert.StartsWith("Connected to Lacerte", StartupRegistration.LastResult);
+                lock (reports) Assert.Contains(reports, r => r.Ok && r.Source == "late");
+            }
+            finally
+            {
+                StartupRegistration.Reported -= onReport;
+                release.Set();
+            }
+        }
+
+        [Fact]
+        public async Task Server_Reconnect_DoesNotShareAHungSignIn_ItStartsANewOne()
+        {
+            StartupRegistration.ResetForTest();
+            StartupRegistration.RegisterTimeout = TimeSpan.FromSeconds(30);
+            using var release = new ManualResetEventSlim(false);
+            int calls = 0;
+            var bridge = new YearBridge
+            {
+                // The startup call hangs; a later one (after `lacerte-mcp login`) is answered.
+                Answer = _ =>
+                {
+                    if (Interlocked.Increment(ref calls) == 1) release.Wait(TimeSpan.FromSeconds(30));
+                    return StatusCodes.AccessGranted;
+                },
+            };
+            using var mgr = LiveServer(bridge);
+            try
+            {
+                var startup = StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None);
+                await WaitForAsync(() => Volatile.Read(ref calls) == 1);
+
+                // Not fresh: shares the attempt that is running.
+                Assert.Same(startup, StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None));
+
+                var reconnect = StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None, source: "reconnect", fresh: true);
+                Assert.True(await reconnect);
+                Assert.False(await startup);
+                Assert.True(mgr.IsRegistered);
+                Assert.False(StartupRegistration.LastTimedOut);
+                Assert.Equal(2, Volatile.Read(ref calls));
+            }
+            finally
+            {
+                release.Set();
+            }
+        }
+
+        [Fact]
+        public async Task Server_AfterThreeUnansweredSignIns_StartsNoMore()
+        {
+            StartupRegistration.ResetForTest();
+            StartupRegistration.RegisterTimeout = TimeSpan.FromMilliseconds(100);
+            using var release = new ManualResetEventSlim(false);
+            int calls = 0;
+            var bridge = new YearBridge { Answer = _ => { Interlocked.Increment(ref calls); release.Wait(TimeSpan.FromSeconds(30)); return StatusCodes.NotSignedIn; } };
+            using var mgr = LiveServer(bridge);
+            try
+            {
+                for (int i = 0; i < StartupRegistration.MaxStuckCalls; i++)
+                {
+                    Assert.False(await StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None));
+                }
+                Assert.Equal(StartupRegistration.MaxStuckCalls, StartupRegistration.StuckCalls);
+
+                Assert.False(await StartupRegistration.TryRegisterAsync(mgr, null, CancellationToken.None));
+
+                Assert.Equal(StartupRegistration.MaxStuckCalls, Volatile.Read(ref calls));
+                Assert.Contains("no new one was started", StartupRegistration.LastResult);
+                Assert.Contains("lacerte-mcp login", StartupRegistration.LastResult);
+            }
+            finally
+            {
+                release.Set();
+                await WaitForAsync(() => StartupRegistration.StuckCalls == 0);
+            }
+        }
+
+        [Theory]
+        [InlineData(null, 60)]
+        [InlineData("", 60)]
+        [InlineData("90", 90)]
+        [InlineData("5", 60)]      // too short to be a sign-in
+        [InlineData("9999", 60)]
+        [InlineData("soon", 60)]
+        public void SignInTimeout_ComesFromTheEnvironment_WithinSaneLimits(string? raw, int seconds)
+            => Assert.Equal(TimeSpan.FromSeconds(seconds), StartupRegistration.ReadTimeout(raw));
 
         // ---------------------------------------------------------------
         // default-year, doctor, installer

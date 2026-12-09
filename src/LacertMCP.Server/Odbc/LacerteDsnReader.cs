@@ -196,6 +196,33 @@ namespace LacertMCP.Server.Odbc
             }
         }
 
+        /// <summary>
+        /// The table names the driver lists (ODBC <c>GetSchema("Tables")</c>),
+        /// or null when the driver can't list them. Never throws: a caller
+        /// without the list falls back to trying the table.
+        /// </summary>
+        public HashSet<string>? TryGetTableNames()
+        {
+            if (_disposed) return null;
+            try
+            {
+                var conn = EnsureOpen();
+                var schema = conn.GetSchema("Tables");
+                var col = schema.Columns.IndexOf("TABLE_NAME");
+                if (col < 0) return null;
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (DataRow row in schema.Rows)
+                {
+                    if (row[col] is string n && n.Trim().Length > 0) names.Add(n.Trim());
+                }
+                return names;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         private void TryRecycleConnectionOnFatal(OdbcException ex)
         {
             string? sqlState = null;
@@ -213,7 +240,12 @@ namespace LacertMCP.Server.Odbc
                 // behavior). Falls through to leave _connection cached.
             }
 
-            if (!OdbcErrorMapper.IsConnectionFatal(sqlState)) return;
+            // A driver that could not load Lacerte's data component is not kept
+            // either: the next query opens a new connection instead of repeating
+            // this one's failure.
+            string? text = null;
+            try { text = ex.Errors != null && ex.Errors.Count > 0 ? ex.Errors[0]?.Message : ex.Message; } catch { /* as above */ }
+            if (!OdbcErrorMapper.IsConnectionFatal(sqlState) && !Bridge.DataAccessProbe.IsLoadFailure(text)) return;
 
             var stale = _connection;
             _connection = null;

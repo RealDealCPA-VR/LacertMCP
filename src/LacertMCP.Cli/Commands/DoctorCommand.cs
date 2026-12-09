@@ -428,6 +428,10 @@ namespace LacertMCP.Cli.Commands
                 //     share one rule: TaxYearDefault).
                 var signInYear = ProbeSignInTaxYear(Env, CliTaxYear.InstallJsonPath(), DateTime.UtcNow);
                 if (signInYear != null) results.Add(signInYear);
+                int? dataYear = null;
+                try { dataYear = CliTaxYear.Resolve(null, Env, CliTaxYear.InstallJsonPath(), DateTime.UtcNow).Year; } catch (Exception) { /* no year: the newest component is tried */ }
+                var dataAccess = ProbeDataAccess(LacertMCP.Server.Bridge.DataAccessProbe.TryCreate(dataYear));
+                if (dataAccess != null) results.Add(dataAccess);
             }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
@@ -886,6 +890,17 @@ namespace LacertMCP.Cli.Commands
         /// there is no <c>install.json</c> (a stdio / dev-checkout install).
         /// </summary>
         public static ProbeResult? ProbeAlwaysOnServer(string installJsonPath, string launcherPath, Func<int, bool> answersHealthz, Func<string?>? readStartupFailure = null)
+            => ProbeAlwaysOnServerAnswer(installJsonPath, launcherPath,
+                port => answersHealthz(port) ? Update.HealthzAnswer.Parse(200, null) : Update.HealthzAnswer.None(),
+                readStartupFailure);
+
+        /// <summary>
+        /// Same, from the server's whole <c>/healthz</c> answer. A server that
+        /// answers 503 with its checks is RUNNING and not ready; before 2026-12
+        /// that was reported as "not answering", with advice to start a server
+        /// that was already up.
+        /// </summary>
+        public static ProbeResult? ProbeAlwaysOnServerAnswer(string installJsonPath, string launcherPath, Func<int, Update.HealthzAnswer> healthz, Func<string?>? readStartupFailure = null)
         {
             const string Name = "Always-on server";
             if (string.IsNullOrEmpty(installJsonPath) || !File.Exists(installJsonPath)) return null;
@@ -907,12 +922,20 @@ namespace LacertMCP.Cli.Commands
             }
 
             var configured = "configured for " + (simulation ? "Simulation" : "Live") + " on port " + port + " (install.json)";
-            bool up;
-            try { up = answersHealthz(port); }
-            catch (Exception) { up = false; }
-            if (up)
+            Update.HealthzAnswer answer;
+            try { answer = healthz(port) ?? Update.HealthzAnswer.None(); }
+            catch (Exception) { answer = Update.HealthzAnswer.None(); }
+            if (answer.Ready)
             {
                 return new ProbeResult(Name, ProbeStatus.Pass, "answering at http://localhost:" + port + "/healthz; " + configured);
+            }
+            if (answer.Answered)
+            {
+                // Up, but one of its own checks fails: say which, with the server's fix.
+                var needsRestart = answer.Failing.Any(c => c.Name == "Lacerte data access");
+                return new ProbeResult(Name, needsRestart ? ProbeStatus.Fail : ProbeStatus.Warn,
+                    "running, not ready: " + answer.DescribeFailing() + "; " + configured,
+                    answer.FixForFailing() ?? "Open http://localhost:" + port + "/ on this PC: the Health panel lists what to fix.");
             }
 
             // The server itself records why it couldn't listen (Windows error code,
@@ -992,7 +1015,7 @@ namespace LacertMCP.Cli.Commands
             {
                 var installJson = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "install.json"));
                 var launcher = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "LacertMCP.vbs");
-                return ProbeAlwaysOnServer(installJson, launcher, AnswersHealthz,
+                return ProbeAlwaysOnServerAnswer(installJson, launcher, port => Update.ServerHealth.Get(port),
                     () => LacertMCP.Server.Web.StartupFailure.Read(LacertMCP.Server.Web.StartupFailure.DefaultPath));
             }
             catch (Exception)
@@ -1001,22 +1024,26 @@ namespace LacertMCP.Cli.Commands
             }
         }
 
-        private static bool AnswersHealthz(int port)
+        /// <summary>
+        /// Can a program on this PC load Lacerte's client-data component (the one
+        /// the ODBC driver creates for every read)? Right after the Lacerte SDK is
+        /// installed it cannot, until Windows is restarted; every read then fails
+        /// after minutes with a driver error that looked like a missing table.
+        /// Null when no such component is registered (nothing to check). The
+        /// always-on server runs the same check on itself: see its row above.
+        /// </summary>
+        public static ProbeResult? ProbeDataAccess(LacertMCP.Server.Bridge.DataAccessProbe.Result r)
         {
-            try
-            {
-                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://localhost:" + port + "/healthz");
-                req.Method = "GET";
-                req.Timeout = 3000;
-                req.ReadWriteTimeout = 3000;
-                req.Proxy = null;
-                using var res = (System.Net.HttpWebResponse)req.GetResponse();
-                return (int)res.StatusCode == 200;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            const string Name = "Lacerte data access";
+            if (r == null || !r.Checked) return null;
+            if (r.Ok) return new ProbeResult(Name, ProbeStatus.Pass, r.ProgId + " loads");
+            return r.MissingModule
+                ? new ProbeResult(Name, ProbeStatus.Fail,
+                    r.ProgId + " can't load: a DLL it needs was not found (" + r.Error + ")",
+                    LacertMCP.Server.Bridge.DataAccessProbe.RestartFix)
+                : new ProbeResult(Name, ProbeStatus.Warn,
+                    r.ProgId + " could not be created: " + r.Error,
+                    "If reads fail, restart Windows and run `lacerte-mcp doctor` again; if they still fail, re-run the 64-bit Lacerte SDK installer.");
         }
 
         /// <summary>

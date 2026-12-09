@@ -798,3 +798,24 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Not changed:** `lacerte_set_context` still needs `taxYear` or `LACERTE_DEFAULT_TAX_YEAR`; it does not fall back to the detected year. On an installer-made install the launcher now sets the variable, so there it has a default.
 
 **Unverified:** that the SDK returns `LacerteTaxSetupRequired` (and not another status, or a dialog) for a year that isn't installed; the folder rule on a network data root.
+
+## 2026-12-09 — Round 3 (first real-data run): check a created client; per-client tables; the server gives up on a sign-in that never answers
+
+**Context:** v0.2.12 ran against real TY2025 data on the Lacerte PC for the first time. Five things were wrong: a client created through the SDK was in DATA1 but not in Lacerte; tables 2 to 4 do not exist as shared tables in TY2025; Individual names are not in `C1_1`/`C1_2`; with no live Intuit sign-in the hidden server's `Register` never returned; and right after the SDK install every read failed with a driver error that looked like a missing table.
+
+**Chosen:**
+
+- **Create.** `lacerte_client_create` (and the bulk tool) look at what was created (roster, status row, detail tables) and report `verified` plus a `warning`; a real create is never a bare success. The MCP does not try to complete the record: the missing values live in Lacerte's own data file (`PTDATAI25.db` for TY2025 Individual), which the MCP never writes. The question for Intuit is in `docs/plans/intuit-question-create-client.md`.
+- **Tables.** `Odbc/LiveTables` holds the candidate names; for TY21+ tables 2 to 4 are read from per-client tables only, unless the driver's table list shows a shared one. A missing table is `DBNotSupported` with `tablesTried`.
+- **Names.** One class (`Schema/ClientColumns`) maps name and email columns per module; the simulator's Individual seed moved to the real layout so both modes read alike.
+- **Sign-in.** One attempt is waited for 60 seconds (`LACERTE_SIGNIN_TIMEOUT_SECONDS`); then it is given up on with "No live Intuit sign-in: run `lacerte-mcp login`". Reconnect and the post-login re-attach start a new attempt instead of joining the old one. The COM call cannot be cancelled, so it is left running; after 3 unanswered calls no more are started. The always-on server starts `lacerte-mcp login` on the desktop itself (no live sign-in: at most every 30 minutes; under 4 hours left: at most hourly), and `login` tells the server to reconnect.
+- **Driver.** The `[CLIDSI] (90) … 8007007e` failure is its own status, `DataDriverNotLoaded (9204)`, with "restart Windows"; the connection and the "no table list" answer are not kept after it. `/healthz` and doctor try to load the component (`ClientDataAccess.ClientDataAccess.<year>`) themselves.
+- **Working directory.** The server moves out of a Windows folder at startup (to the folder holding `install.json`), so `./logs` no longer lands in `System32`. The installer's launcher sets it too.
+
+**Rejected:**
+
+- A Windows scheduled task for `login` at logon and every 20 hours. A logon-triggered task needs an Administrator console to create, and the PC is updated with the non-admin `lacerte-mcp update`. The server already runs in the user's session, so it starts `login` itself; nothing has to be installed.
+- Writing the missing values into the return record after a create. That means writing Lacerte's SQLite file directly.
+- Falling back from a missing per-client table to a shared table. A driver that answers a missing table with no rows would turn "this client's table is missing" into "0 rows".
+
+**Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: that the driver's `GetSchema("Tables")` list is usable in-process; the table names for TY2021 to TY2024; the entity email column; whether a second `Register` call works while an earlier one hangs; whether `login` with a live ticket extends it; the name form of the ClientDataAccess component (the probe tries `.2025` and `.25`); what table name the SDK expects for field writes to tables 2 to 4.

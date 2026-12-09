@@ -227,7 +227,7 @@ namespace LacertMCP.Tests.Proposals
         [Fact]
         public void TargetFromRow_LiveShapedRow_TrimsAndIgnoresKeyCase()
         {
-            var row = new Dictionary<string, object?> { ["clientNumber"] = "SMIT", ["c1_1"] = "  John   ", ["C1_2"] = "Smith    " };
+            var row = new Dictionary<string, object?> { ["clientNumber"] = "SMIT", ["C1_1"] = "1", ["c1_2"] = "  John   ", ["C1_4"] = "Smith    " };
             var t = ProposalService.TargetFromRow("smit", 'I', row);
             Assert.Equal("SMIT", t.ClientNumber);
             Assert.Equal("John Smith", t.ClientName);
@@ -245,7 +245,7 @@ namespace LacertMCP.Tests.Proposals
             {
                 var row = mgr.SimulationStoreForTest!.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!.Clients[Client];
                 var before = row.Fields.TryGetValue("C1_15", out var b) ? b : null;
-                row.Fields["C1_1"] = "William";
+                row.Fields["C1_2"] = "William";
 
                 var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => service.CommitAsync(id));
                 Assert.Equal(SyntheticStatusCodes.ProposalConflict, ex.StatusCode);
@@ -258,7 +258,7 @@ namespace LacertMCP.Tests.Proposals
                 Assert.Null(stored.Lines[0].Commit);
 
                 // Only spacing / case differ: the same name, the commit runs.
-                row.Fields["C1_1"] = "  BILL ";
+                row.Fields["C1_2"] = "  BILL ";
                 var report = await service.CommitAsync(id);
                 Assert.Equal(ProposalStatus.Committed, report.Status);
             }
@@ -304,7 +304,7 @@ namespace LacertMCP.Tests.Proposals
                     q.Lines[0].Commit = new LineCommitResult { Status = LineCommitStatus.Failed };
                     q.Status = ProposalStatus.CommitFailed;
                 });
-                mgr.SimulationStoreForTest!.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!.Clients[Client].Fields["C1_2"] = "Brownstone";
+                mgr.SimulationStoreForTest!.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!.Clients[Client].Fields["C1_4"] = "Brownstone";
                 var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => service.CommitAsync(id));
                 Assert.Contains("Bill Brownstone", (string)ex.Context["reason"]!);
                 Assert.Equal(ProposalStatus.CommitFailed, _store.Get(id)!.Status);

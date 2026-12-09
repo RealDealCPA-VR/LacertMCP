@@ -201,6 +201,12 @@ namespace LacertMCP.Server.Errors
         public const int BridgeUnavailable = 9201;
         public const int SimulationOnly = 9202;
         public const int InternalServerError = 9203;
+        // The Lacerte ODBC driver could not load Lacerte's client-data component
+        // in this process ([CLIDSI] (90) … COM class factory … 8007007e). Seen on
+        // the first real-data run: the SDK had just been installed and Windows had
+        // not been restarted, so the server's PATH lacked the SDK folder. It used
+        // to surface as DBNotSupported ("no such table") after minutes.
+        public const int DataDriverNotLoaded = 9204;
 
         /// <summary>
         /// Synthetic code → <see cref="StatusInfo"/> table. Mirrors agent 05 §6 columns
@@ -368,6 +374,12 @@ namespace LacertMCP.Server.Errors
                 // (FP-2: built, off until verified on the Lacerte PC).
                 "This operation isn't available in live mode right now (see context.reason for which one and why).",
                 "For pre-TY21 field writes use a TY21+ context. For detail rows: the operator can enable live detail writes with LACERTE_LIVE_DETAIL_WRITES=1 once they've been verified on the Lacerte PC (REGRESSION_CHECKLIST 'FP-2 live items'); until then enter the rows in Lacerte, or run the workflow in simulation mode."),
+
+            [DataDriverNotLoaded] = new StatusInfo(
+                "DataDriverNotLoaded",
+                Severity.Error,
+                "The Lacerte ODBC driver could not load Lacerte's client-data component in the server, so nothing can be read. This is not a missing table or client.",
+                "Ask the operator to restart Windows on the Lacerte PC (needed once after installing the Lacerte SDK: the installer adds its folder to PATH and running programs don't see it until a restart), then run `lacerte-mcp doctor`. Do not retry before that; the answer will be the same."),
 
             [InternalServerError] = new StatusInfo(
                 "InternalServerError",

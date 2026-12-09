@@ -82,12 +82,12 @@ namespace LacertMCP.Tests.Tools
             var summary = result.GetProperty("summary");
             Assert.True(summary.GetProperty("differingFieldsCount").GetInt32() > 0);
 
-            // The DATA1 diff must include both FirstName (C1_1) and Email (C1_3).
+            // The DATA1 diff must include both FirstName (C1_2) and Email (C1_57).
             var diffs = result.GetProperty("dataOne").GetProperty("fields")
                 .EnumerateArray().ToArray();
             var diffedFields = diffs.Select(d => d.GetProperty("field").GetString()).ToArray();
-            Assert.Contains("C1_1", diffedFields);  // FirstName Bill vs Patty
-            Assert.Contains("C1_3", diffedFields);  // Email differs
+            Assert.Contains("C1_2", diffedFields);  // FirstName Bill vs Patty
+            Assert.Contains("C1_57", diffedFields);  // Email differs
             // clientId differs too (BROW vs PEND).
             Assert.Contains("clientId", diffedFields);
 
@@ -104,19 +104,19 @@ namespace LacertMCP.Tests.Tools
             mgr.SetContext(SeedData.DataPathIData2024, 2024, 'I');
             var tools = new ClientDiffTools(mgr);
 
-            // Pass an extra ignore for C1_1 (FirstName) — the diff must no
+            // Pass an extra ignore for C1_2 (FirstName) — the diff must no
             // longer surface it even though it would normally differ.
             var root = ToolTestHelpers.Parse(await tools.LacerteDiffClients(
-                "1001", "1002", ignoreFields: new[] { "C1_1" }));
+                "1001", "1002", ignoreFields: new[] { "C1_2" }));
             var result = root.GetProperty("result");
 
             var diffs = result.GetProperty("dataOne").GetProperty("fields")
                 .EnumerateArray().Select(d => d.GetProperty("field").GetString()).ToArray();
-            Assert.DoesNotContain("C1_1", diffs);
+            Assert.DoesNotContain("C1_2", diffs);
 
             var ignored = result.GetProperty("ignoredFields").EnumerateArray()
                 .Select(e => e.GetString()).ToArray();
-            Assert.Contains("C1_1", ignored);
+            Assert.Contains("C1_2", ignored);
             Assert.Contains("clientNumber", ignored);
         }
 
@@ -430,11 +430,11 @@ namespace LacertMCP.Tests.Tools
             var diffs = ToolTestHelpers.Parse(json).GetProperty("result")
                 .GetProperty("dataOne").GetProperty("fields").EnumerateArray().ToArray();
 
-            var email = diffs.Single(d => d.GetProperty("field").GetString() == "C1_3");
+            var email = diffs.Single(d => d.GetProperty("field").GetString() == "C1_57");
             Assert.Equal("***", email.GetProperty("a").GetString());
             Assert.Equal("***", email.GetProperty("b").GetString());
 
-            var lastName = diffs.Single(d => d.GetProperty("field").GetString() == "C1_2");
+            var lastName = diffs.Single(d => d.GetProperty("field").GetString() == "C1_4");
             Assert.Equal(SeedData.BROW.LastName, lastName.GetProperty("a").GetString());
             Assert.Equal(SeedData.PEND.LastName, lastName.GetProperty("b").GetString());
         }

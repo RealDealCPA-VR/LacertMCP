@@ -416,7 +416,12 @@ namespace LacertMCP.Tests.Session
             var result = doc.RootElement.GetProperty("result");
             Assert.Equal(StatusCodes.Success, result.GetProperty("statusCode").GetInt32());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("clientNumber").ValueKind);
-            Assert.Contains("WAS created", result.GetProperty("clientNumberHint").GetString());
+            // No ODBC driver here, so nothing about the new client can be read back:
+            // the create is reported as made but NOT confirmed, never as a bare success.
+            Assert.False(result.GetProperty("verified").GetBoolean());
+            Assert.Contains("not confirmed", result.GetProperty("warning").GetString());
+            Assert.Contains("Do not re-run the create", result.GetProperty("warning").GetString());
+            Assert.Contains("could not be read back", result.GetProperty("clientNumberHint").GetString());
         }
 
         // -----------------------------------------------------------------

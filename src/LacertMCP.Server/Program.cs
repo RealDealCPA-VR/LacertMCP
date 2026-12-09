@@ -48,6 +48,10 @@ namespace LacertMCP.Server
                 return;
             }
 
+            // Started from the Startup folder (or by some MCP hosts) the working
+            // directory is C:\WINDOWS\system32, where ./logs can't be written.
+            WorkingDirectory.Fix();
+
             // P15-033 — env-var sanity check + startup banner on stderr.
             // Runs before the host so warnings appear in operator terminal
             // history (the agent will absorb everything past this point into
@@ -140,6 +144,9 @@ namespace LacertMCP.Server
                 // The listener (and the control page's Reconnect) must come up
                 // even while the Lacerte sign-in call is still waiting.
                 StartupRegistration.RunInBackground = true;
+                // With no live Intuit sign-in (or under 4 hours left) the server starts
+                // `lacerte-mcp login` on the desktop itself: its own hidden process can't show the window.
+                HttpServer.AutoSignInEnabled = true;
                 builder.Services.AddSingleton<Tailscale>();
                 builder.Services.AddSingleton<DeviceAccess>(_ => new DeviceAccess());
                 builder.Services.AddSingleton<ActivityLog>(_ => new ActivityLog());

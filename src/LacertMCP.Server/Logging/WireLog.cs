@@ -299,7 +299,8 @@ namespace LacertMCP.Server.Logging
         private static readonly HashSet<string> _piiFieldCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             // DATA1 (module 1, Individual)
-            "C1_3",   // Email (sim/seed convention — see SimulationStore.Seed)
+            "C1_3",   // Email (entity modules: earlier assumption, unverified)
+            "C1_57",  // Email (Individual: seen on a real TY2025 install — Schema/ClientColumns)
             "C1_14",  // SpouseSSN
             "C1_15",  // TaxpayerSSN
             "C1_19",  // DateOfBirth

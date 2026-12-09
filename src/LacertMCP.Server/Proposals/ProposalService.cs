@@ -104,20 +104,14 @@ namespace LacertMCP.Server.Proposals
         /// <summary>
         /// The client's identity from its DATA1 row, named the way the client tools
         /// name it (lacerte_client_find / lacerte_client_list): Individual returns
-        /// are first name (C1_1) + last name (C1_2); every other module is the
-        /// entity name (C1_1). Simulation and live rows both carry the DBF column
+        /// are first name + last name; every other module is the
+        /// entity name (columns: <see cref="Schema.ClientColumns"/>). Simulation and live rows both carry the DBF column
         /// codes verbatim (live strings right-trimmed); the lookup ignores case. The
         /// client id comes from the row's clientId (simulation seed) when present.
         /// </summary>
         internal static ProposalTargetReturn TargetFromRow(string clientNumber, char module, IReadOnlyDictionary<string, object?> row)
         {
-            var first = Column(row, "C1_1");
-            var name = first;
-            if (char.ToUpperInvariant(module) == 'I')
-            {
-                var last = Column(row, "C1_2");
-                name = (first + " " + last).Trim();
-            }
+            var name = Schema.ClientColumns.For(module).DisplayName(row);
             var id = Column(row, "clientId");
             var number = Column(row, "clientNumber");
             return new ProposalTargetReturn

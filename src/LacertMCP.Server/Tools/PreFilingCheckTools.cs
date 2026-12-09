@@ -1,4 +1,5 @@
 using System;
+using LacertMCP.Server.Schema;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -162,7 +163,7 @@ namespace LacertMCP.Server.Tools
 
                 // ---- module-agnostic rules (I/P/C/S/F) ----
                 CheckRequiredName(clientRow, mod, findings, checkedRules);
-                CheckRequiredEmail(clientRow, findings, checkedRules);
+                CheckRequiredEmail(clientRow, mod, findings, checkedRules);
                 CheckFormsAtLeastOne(formRows, findings, checkedRules);
                 CheckFormsHasMainForm(formRows, mod, findings, checkedRules);
                 CheckStatusRowsPresent(statusRows, findings, checkedRules);
@@ -180,7 +181,7 @@ namespace LacertMCP.Server.Tools
                     skippedRules.Add(new
                     {
                         ruleId = "required-last-name",
-                        reason = "Not applicable to module '" + mod + "' — DATA1 C1_2 (last name) is an Individual-only field; entity modules carry the entity name in C1_1 (covered by required-name).",
+                        reason = "Not applicable to module '" + mod + "' — the DATA1 last-name column (C1_4) is an Individual-only field; entity modules carry the entity name in C1_1 (covered by required-name).",
                     });
                     skippedRules.Add(new
                     {
@@ -303,12 +304,13 @@ namespace LacertMCP.Server.Tools
         {
             const string ruleId = "required-name";
             checkedRules.Add(ruleId);
-            if (!TryGetNonEmpty(client, "C1_1", out _))
+            var col = ClientColumns.For(module).PrimaryName;
+            if (!TryGetNonEmpty(client, col, out _))
             {
                 string what = module == 'I' ? "first name" : "entity name";
                 findings.Add(new Finding(ruleId, "blocker",
-                    $"DATA1 field C1_1 ({what}) is empty. The Lacerte SDK will reject the e-file with a 'name required' error.",
-                    "C1_1"));
+                    $"DATA1 field {col} ({what}) is empty. The Lacerte SDK will reject the e-file with a 'name required' error.",
+                    col));
             }
         }
 
@@ -319,26 +321,29 @@ namespace LacertMCP.Server.Tools
         {
             const string ruleId = "required-last-name";
             checkedRules.Add(ruleId);
-            if (!TryGetNonEmpty(client, "C1_2", out _))
+            var col = ClientColumns.Individual.LastName!;
+            if (!TryGetNonEmpty(client, col, out _))
             {
                 findings.Add(new Finding(ruleId, "blocker",
-                    "DATA1 field C1_2 (last name) is empty. Required for Individual e-file.",
-                    "C1_2"));
+                    $"DATA1 field {col} (last name) is empty. Required for Individual e-file.",
+                    col));
             }
         }
 
         private static void CheckRequiredEmail(
             IReadOnlyDictionary<string, object?> client,
+            char module,
             List<Finding> findings,
             List<string> checkedRules)
         {
             const string ruleId = "required-email";
             checkedRules.Add(ruleId);
-            if (!TryGetNonEmpty(client, "C1_3", out _))
+            var col = ClientColumns.For(module).Email;
+            if (!TryGetNonEmpty(client, col, out _))
             {
                 findings.Add(new Finding(ruleId, "blocker",
-                    "DATA1 field C1_3 (email) is empty. Required for e-file confirmation and signature roundtrip.",
-                    "C1_3"));
+                    $"DATA1 field {col} (email) is empty. Required for e-file confirmation and signature roundtrip.",
+                    col));
             }
         }
 

@@ -631,12 +631,25 @@ namespace LacertMCP.Server.Session
                 Fields =
                 {
                     ["C1_0"] = clientNumber,
-                    ["C1_1"] = args.FirstName ?? "",
-                    ["C1_2"] = args.LastName ?? "",
-                    ["C1_3"] = args.EmailId ?? "",
                     ["ClientID"] = args.ClientId,
                 },
             };
+            // Names and email go where the real layout keeps them (Schema/ClientColumns).
+            var cols = Schema.ClientColumns.For(args.Module);
+            var firstName = args.FirstName ?? "";
+            var lastName = args.LastName ?? "";
+            if (cols.IsIndividual)
+            {
+                row.Fields[cols.FirstName!] = firstName;
+                row.Fields[cols.LastName!] = lastName;
+                row.Fields[cols.FullName!] = (firstName + " " + lastName).Trim();
+                row.Fields[cols.SortName!] = lastName.Length > 0 && firstName.Length > 0 ? lastName + ", " + firstName : (lastName + firstName);
+            }
+            else
+            {
+                row.Fields[cols.EntityName!] = (firstName + " " + lastName).Trim();
+            }
+            row.Fields[cols.Email] = args.EmailId ?? "";
             store.Clients[clientNumber] = row;
             // Seed an empty detail file so subsequent WriteDetail doesn't
             // collide with DetailCreationError on the happy path.

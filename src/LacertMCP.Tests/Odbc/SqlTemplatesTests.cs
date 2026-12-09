@@ -178,7 +178,7 @@ namespace LacertMCP.Tests.Odbc
         public void Data2NewForm_Uses_PerClient_Table_Prefix()
         {
             var sql = SqlTemplates.Data2NewForm("JONE");
-            Assert.Equal("select * from [JONE-SubClientInfo]", sql);
+            Assert.Equal("select * from [JONE-Detail-SubClientInfo]", sql);
         }
 
         // -------------------------------------------------------------------
@@ -256,7 +256,7 @@ namespace LacertMCP.Tests.Odbc
         public void Data6_Uses_Global_Table_With_Filter()
         {
             Assert.Equal(
-                "select * from [DATA6-Display Info] where C6_0 = 'BROW'",
+                "select * from [DATA6-Tax Info] where C6_0 = 'BROW'",
                 SqlTemplates.Data6("BROW"));
         }
 

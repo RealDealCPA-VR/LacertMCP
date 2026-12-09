@@ -42,6 +42,7 @@ namespace LacertMCP.Cli
 
             root.AddCommand(RegisterCommand.Build());
             root.AddCommand(LoginCommand.Build());
+            root.AddCommand(SetupCommand.Build());
             root.AddCommand(StatusCommand.Build());
             root.AddCommand(UnregisterCommand.Build());
             root.AddCommand(ToolsCommand.Build());

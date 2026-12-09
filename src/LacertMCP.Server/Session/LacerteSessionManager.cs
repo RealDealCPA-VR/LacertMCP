@@ -1036,7 +1036,8 @@ namespace LacertMCP.Server.Session
                 if (!string.IsNullOrEmpty(lastNameFilter))
                 {
                     var f = lastNameFilter!;
-                    var nameKey = ctx.Module == 'I' ? "C1_2" : "C1_1";
+                    var nameCols = ClientColumns.For(ctx.Module);
+                    var nameKey = nameCols.IsIndividual ? nameCols.LastName! : nameCols.EntityName!;
                     rows = rows.Where(r =>
                         r.Fields.TryGetValue(nameKey, out var v) && v is string s &&
                         s.StartsWith(f, StringComparison.OrdinalIgnoreCase));

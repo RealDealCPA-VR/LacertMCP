@@ -78,7 +78,8 @@ namespace LacertMCP.Tests.Bridge
                 SqlTemplates.Data3NewFormByState("TEST", "TX"));
             Assert.Equal("select * from [TEST-Detail-SubClientStateInfo] where C4_G1 = 'TX' and C4_1 = 1",
                 SqlTemplates.Data4NewFormByState("TEST", "TX", 1));
-            Assert.Equal("select * from [TEST-SubClientInfo]", SqlTemplates.Data2NewForm("TEST"));
+            // The driver lists the per-client subclient table with the same "-Detail-" infix (TY2025 install, 2026-12).
+            Assert.Equal("select * from [TEST-Detail-SubClientInfo]", SqlTemplates.Data2NewForm("TEST"));
         }
 
         // Connection String: "driver=LacerteDSIIDriver; DataDir=...; TaxYear=2019; ReturnType=Individual"

@@ -571,7 +571,13 @@ Creates a new client in the active datapath/taxYear/module. Wraps `LacerteSessio
 
 - Required: `clientId: string` (≤ 8 chars, alphanumeric `^[A-Z0-9]+$`; lowercase accepted and normalized to uppercase), `taxType: string` (must match the active module — e.g. `"Individual"` or `"1040"` for I; the tool canonicalizes operator-aliased values to the spec strings before calling the SDK), `firstName: string`, `lastName: string`, `emailId: string`.
 - Optional: `dryRun: bool = false`, `idempotencyKey: string?`.
-- Response: `{ statusCode, statusName, clientNumber, clientId, dryRun }`.
+- Response (dry run): `{ statusCode, statusName, clientNumber: null, clientId, dryRun: true }`.
+- Response (real create): `{ statusCode, statusName, clientNumber, clientId, dryRun: false, verified, verification: { inRoster, hasStatusRow, hasDetailTables, notChecked[] }, warning, note, clientNumberHint }`.
+  - `verified: true`: the client is in the client list (DATA1), has a status row (DATA5) and its detail tables exist. `note` still asks the operator to confirm it opens in Lacerte before the first write.
+  - `verified: false` with `warning` starting "Created as an incomplete record": the SDK's create went through but left a record Lacerte may not show (first real-data run, TY2025). Do not write to it; ask the operator to look in Lacerte; do not re-run the create (`DuplicateClient`). See README Troubleshooting, "A created client does not appear in Lacerte".
+  - `verified: false` with `warning` starting "Created, but not confirmed": one of the checks could not be read (`verification.notChecked`).
+  - `clientNumber` is read from the client list when the SDK does not return it (on real data it equals the `clientId`).
+- `lacerte_client_create_bulk` reports the same per row (`verified`, `warning`) plus `unverifiedCount` and `verificationWarning` on the envelope.
 
 Validation order:
 1. `clientId` non-empty and ≤ 8 chars (synthetic `9002 ClientIDTooLong` otherwise).
@@ -1082,6 +1088,8 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_SIMULATION` | one of LIVE / SIMULATION required | `1` off-Windows | `1` forces simulation regardless of platform. |
 | `LACERTE_DATA_PATH` | advisory | unset | Quoted in ODBC-error remediations and probed by `lacerte-mcp doctor`. **NOT** auto-applied to session context — every session must still call `lacerte_set_context`. |
 | `LACERTE_DEFAULT_TAX_YEAR` | recommended | unset | Tax year the server signs in for, and the year `lacerte_set_context` uses when it omits one. Unset: sign-in uses the newest Lacerte year installed under `LACERTE_DATA_ROOT`. Written by `install-http.ps1` (`-DefaultTaxYear`). |
+| `LACERTE_SIGNIN_TIMEOUT_SECONDS` | optional | `60` | Seconds the server waits for one Lacerte sign-in call (10..600) before it gives up with "No live Intuit sign-in: run `lacerte-mcp login`". |
+| `LACERTE_AUTO_SIGNIN` | optional | on | Always-on server: start `lacerte-mcp login` on the desktop when there is no live Intuit sign-in (at most every 30 minutes) or under 4 hours are left (at most hourly). `0` turns it off. |
 | `LACERTE_APP_NAME` | recommended | `LacerteMCP` | Friendly name in the SDK consent dialog. |
 | `LACERTE_APP_ID` | runtime read-only | from Credential Manager | Source of truth is Windows Credential Manager (set via `lacerte-mcp register`). Used only as an emergency override; remediation strings call out this case. |
 | `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | Root scanned by `lacerte_list_datapaths` for `{YY}Tax\{Module}Data` folders. |
@@ -1316,6 +1324,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9201 | BridgeUnavailable | bridge | Live mode requested but the .NET/COM bridge process didn't start or crashed. | Confirm Windows + SDK installed. Enable `LACERTE_DEBUG_WIRE=1`, restart, reproduce; grep the log for `cid`. |
 | 9202 | SimulationOnly | bridge | Op available in simulation mode only; its live path is not wired yet (pre-TY21 row-number writes; detail-row writes, which the SDK performs only via its ODBC driver). | Run in simulation mode, or do the step in Lacerte; `context.reason` names the gap. |
 | 9203 | InternalServerError | bridge | MCP server raised an unexpected exception — not an SDK error. | Capture `exceptionType` from context. Enable `LACERTE_DEBUG_WIRE=1`, reproduce, file an issue with the log block. |
+| 9204 | DataDriverNotLoaded | bridge | The Lacerte ODBC driver could not load Lacerte's client-data component in the server (`[CLIDSI] (90) … COM class factory … 8007007e`). Not a missing table or client. | Restart Windows on the Lacerte PC (needed once after installing the Lacerte SDK), then `lacerte-mcp doctor`. Retrying before that gives the same answer. |
 
 ### "When you see X, do Y" mapping
 

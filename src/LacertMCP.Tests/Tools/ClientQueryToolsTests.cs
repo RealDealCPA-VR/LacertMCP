@@ -38,7 +38,7 @@ namespace LacertMCP.Tests.Tools
             var tools = new ClientQueryTools(mgr);
 
             var root = ToolTestHelpers.Parse(
-                await tools.LacerteClientQuery("C1_4", "eq", "Joint"));
+                await tools.LacerteClientQuery("FilingStatus", "eq", "Joint"));
             Assert.True(root.GetProperty("success").GetBoolean());
             var result = root.GetProperty("result");
             Assert.Equal(2, result.GetProperty("total").GetInt32());
@@ -49,7 +49,7 @@ namespace LacertMCP.Tests.Tools
             // Filter echo carries the applied predicate verbatim.
             var filter = result.GetProperty("filter");
             Assert.Equal(1, filter.GetProperty("table").GetInt32());
-            Assert.Equal("C1_4", filter.GetProperty("fieldName").GetString());
+            Assert.Equal("FilingStatus", filter.GetProperty("fieldName").GetString());
             Assert.Equal("eq", filter.GetProperty("op").GetString());
             Assert.Equal("Joint", filter.GetProperty("value").GetString());
 
@@ -69,7 +69,7 @@ namespace LacertMCP.Tests.Tools
             // Value comparison is OrdinalIgnoreCase; op casing is forgiven
             // and echoed back canonical.
             var root = ToolTestHelpers.Parse(
-                await tools.LacerteClientQuery("C1_4", "EQ", "joint"));
+                await tools.LacerteClientQuery("FilingStatus", "EQ", "joint"));
             Assert.True(root.GetProperty("success").GetBoolean());
             var result = root.GetProperty("result");
             Assert.Equal(2, result.GetProperty("total").GetInt32());
@@ -84,7 +84,7 @@ namespace LacertMCP.Tests.Tools
             var tools = new ClientQueryTools(mgr);
 
             var root = ToolTestHelpers.Parse(
-                await tools.LacerteClientQuery("C1_3", "contains", "BROWN"));
+                await tools.LacerteClientQuery("C1_57", "contains", "BROWN"));
             Assert.True(root.GetProperty("success").GetBoolean());
             var result = root.GetProperty("result");
             Assert.Equal(1, result.GetProperty("total").GetInt32());
@@ -135,7 +135,7 @@ namespace LacertMCP.Tests.Tools
             var tools = new ClientQueryTools(mgr);
 
             var root = ToolTestHelpers.Parse(
-                await tools.LacerteClientQuery("C1_2", "startsWith", "jo"));
+                await tools.LacerteClientQuery("C1_4", "startsWith", "jo"));
             Assert.True(root.GetProperty("success").GetBoolean());
             // Only Jones starts with "jo" (Smith, Rejected don't).
             Assert.Equal(1, root.GetProperty("result").GetProperty("total").GetInt32());
@@ -180,7 +180,7 @@ namespace LacertMCP.Tests.Tools
         [Fact]
         public async Task ClientQuery_Pagination_PagesTheFilteredSet()
         {
-            // TY20 IData has 3 clients, all with non-empty C1_1. Page the
+            // TY20 IData has 3 clients, all with a first name (C1_2). Page the
             // FILTERED set with limit=2: page 1 → 2 rows, hasMore,
             // nextOffset=2; page 2 → 1 row, end of set.
             var mgr = ToolTestHelpers.NewSimManager();
@@ -188,7 +188,7 @@ namespace LacertMCP.Tests.Tools
             var tools = new ClientQueryTools(mgr);
 
             var page1 = ToolTestHelpers.Parse(
-                    await tools.LacerteClientQuery("C1_1", "notEmpty", limit: 2, offset: 0))
+                    await tools.LacerteClientQuery("C1_2", "notEmpty", limit: 2, offset: 0))
                 .GetProperty("result");
             Assert.Equal(3, page1.GetProperty("total").GetInt32());
             Assert.Equal(2, page1.GetProperty("limit").GetInt32());
@@ -199,7 +199,7 @@ namespace LacertMCP.Tests.Tools
             Assert.Equal(2, page1.GetProperty("nextOffset").GetInt32());
 
             var page2 = ToolTestHelpers.Parse(
-                    await tools.LacerteClientQuery("C1_1", "notEmpty", limit: 2, offset: 2))
+                    await tools.LacerteClientQuery("C1_2", "notEmpty", limit: 2, offset: 2))
                 .GetProperty("result");
             Assert.Equal(3, page2.GetProperty("total").GetInt32());
             Assert.Equal(1, page2.GetProperty("returnedCount").GetInt32());

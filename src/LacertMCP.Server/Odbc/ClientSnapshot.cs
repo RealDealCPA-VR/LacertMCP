@@ -169,10 +169,20 @@ namespace LacertMCP.Server.Odbc
             }
             AddRows(snap, 1, data1);
 
-            // Same table choice as LacerteSessionManager.Live's per-client reads.
-            TryAddRows(snap, 2, () => source.Query(ty21 ? SqlTemplates.Data2NewForm(key) : SqlTemplates.Data2OldForm(key)));
-            TryAddRows(snap, 3, () => source.Query(ty21 ? SqlTemplates.Data3NewForm(key) : SqlTemplates.Data3OldForm(key)));
-            TryAddRows(snap, 4, () => source.Query(ty21 ? SqlTemplates.Data4NewForm(key) : SqlTemplates.Data4OldFormAllStates(key)));
+            // Same table choice as LacerteSessionManager.Live's per-client reads:
+            // the known names for the year are tried in order (LiveTables); a
+            // table that doesn't exist under any of them is recorded as a read error.
+            for (var table = 2; table <= 4; table++)
+            {
+                var t = table;
+                TryAddRows(snap, t, () =>
+                {
+                    IReadOnlyList<LiveTable> candidates = LiveTables.Candidates(t, key, ty21);
+                    // TY21+: per-client tables only (never fall through to a shared table this year doesn't have).
+                    if (ty21) candidates = candidates.Where(c => c.PerClient).ToList();
+                    return LiveTables.Read(candidates, key, source.Query, null, out _);
+                });
+            }
 
             try
             {

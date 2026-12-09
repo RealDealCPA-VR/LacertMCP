@@ -34,6 +34,9 @@ namespace LacertMCP.Tests.Session
             public readonly List<string> Sql = new List<string>();
             public int ConnectionsOpened;
             public Func<string, DataTable> Answer = _ => new DataTable();
+            /// <summary>The driver's table list (GetSchema("Tables")); null = the driver can't list tables.</summary>
+            public string[]? TableNames;
+            public int SchemaCalls;
 
             public LacerteDsnReader Factory(string cs)
             {
@@ -59,6 +62,17 @@ namespace LacertMCP.Tests.Session
                 public override void Open() { _state = ConnectionState.Open; }
                 protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
                 protected override DbCommand CreateDbCommand() => new Cmd(_db);
+                public override DataTable GetSchema(string collectionName)
+                {
+                    _db.SchemaCalls++;
+                    if (_db.TableNames == null) throw new NotSupportedException();
+                    var t = new DataTable();
+                    t.Columns.Add("TABLE_CAT", typeof(string));
+                    t.Columns.Add("TABLE_SCHEM", typeof(string));
+                    t.Columns.Add("TABLE_NAME", typeof(string));
+                    foreach (var n in _db.TableNames) t.Rows.Add(null, null, n);
+                    return t;
+                }
             }
 
             private sealed class Cmd : DbCommand
@@ -99,7 +113,9 @@ namespace LacertMCP.Tests.Session
             public int UpdateTaxReturn(string appId, string dataPath, int year, char module, int table, string clientNumber, string field, object? value, int? subClientId, string? stateAbbrev) => StatusCodes.Success;
             public int WriteDetail(string appId, string dataPath, int year, char module, string clientNumber, DetailRow row, int? replaceIndex) => StatusCodes.Success;
             public BridgeCreateClientResult CreateClient(string appId, string dataPath, int year, char module, string clientId, string taxType, string? firstName, string? lastName, string? emailId)
-                => new BridgeCreateClientResult(StatusCodes.Success, clientId);
+                => new BridgeCreateClientResult(StatusCodes.Success, ReturnsClientNumber ? clientId : null);
+            /// <summary>The real SDK returned no number for a created client (TY2025).</summary>
+            public bool ReturnsClientNumber = true;
         }
 
         private static LacerteSessionManager NewLive(FakeDb db, StubBridge? bridge = null)
@@ -152,7 +168,7 @@ namespace LacertMCP.Tests.Session
         {
             var db = new FakeDb
             {
-                Answer = _ => Table(new[] { "C1_0", "C1_2" },
+                Answer = _ => Table(new[] { "C1_0", "C1_4" },   // C1_4 = Individual last name
                     new object?[] { "SMIT", "SMITH" },
                     new object?[] { "JONE", "Jones" },
                     new object?[] { "SMI2", "smithers" }),
@@ -417,8 +433,8 @@ namespace LacertMCP.Tests.Session
                 Answer = sql =>
                 {
                     if (sql.Contains("DATA1-Client Info")) return Table(new[] { "C1_0" }, new object?[] { "SMIT" }, new object?[] { "ACME" });
-                    if (sql.Contains("[ACME-SubClientInfo]")) return Table(new[] { "C2_1", "C2_3" }, new object?[] { 1, "Alice" });
-                    if (sql.Contains("[SMIT-SubClientInfo]")) throw new LacerteSDKError(StatusCodes.DBNotSupported); // no table: no subclients
+                    if (sql.Contains("[ACME-Detail-SubClientInfo]")) return Table(new[] { "C2_1", "C2_3" }, new object?[] { 1, "Alice" });
+                    if (sql.Contains("[SMIT-Detail-SubClientInfo]")) throw new LacerteSDKError(StatusCodes.DBNotSupported); // no table: no subclients
                     return Table(new[] { "C2_1" });
                 },
             };
@@ -437,6 +453,292 @@ namespace LacertMCP.Tests.Session
             Assert.True(LacerteSessionManager.StatusDateOnOrAfter("2024-03-01T12:00:00", since));
             Assert.True(LacerteSessionManager.StatusDateOnOrAfter(new DateTime(2024, 3, 2), since));
             Assert.False(LacerteSessionManager.StatusDateOnOrAfter(null, since));
+        }
+
+        // ---------------------------------------------------------------
+        // DATA2–7 table names (first real-data run, TY2025: per-client
+        // "<client>-Detail-…" tables, DATA6-Tax Info, no DATA2/3/4 tables)
+        // ---------------------------------------------------------------
+
+        private static LacerteSDKError NoSuchTable() => new LacerteSDKError(StatusCodes.DBNotSupported);
+
+        private static LacerteSessionManager NewLiveYear(FakeDb db, int year, bool newApis)
+        {
+            var mgr = NewLive(db, new StubBridge { NewApis = newApis });
+            mgr.SetContext(year >= 2021 ? @"C:\Lacerte\25Tax\IData" : @"C:\Lacerte\19Tax\IData", year, 'I');
+            return mgr;
+        }
+
+        [Fact]
+        public async Task Subclients_Ty21Plus_ReadFromThePerClientDetailTable()
+        {
+            var db = new FakeDb
+            {
+                Answer = sql => sql.Contains("[ACME-Detail-SubClientInfo]")
+                    ? Table(new[] { "C2_1", "C2_3" }, new object?[] { 1, "Alice" })
+                    : throw NoSuchTable(),
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var rows = await mgr.ReadSubclients("ACME");
+
+            Assert.Equal("ACME", Assert.Single(rows)["clientNumber"]);
+            Assert.Equal("select * from [ACME-Detail-SubClientInfo]", db.Sql.Single());
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public async Task Ty21Plus_MissingPerClientTable_IsAnError_NotZeroRows(int table)
+        {
+            // Every table is "missing" EXCEPT the shared DATA2/3/4, which a driver that
+            // answers a missing table with no rows would make look like a real, empty table.
+            var db = new FakeDb { Answer = sql => sql.Contains("[DATA") ? Table(new[] { "C2_0" }) : throw NoSuchTable() };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.ReadTable(table, "ZZTEST1"));
+
+            Assert.Equal(StatusCodes.DBNotSupported, ex.StatusCode);
+            Assert.Contains("This is an error, not an empty result", (string)ex.Context["reason"]!);
+            Assert.Contains("ZZTEST1-Detail-", string.Join(",", (string[])ex.Context["tablesTried"]!));
+            Assert.DoesNotContain(db.Sql, q => q.Contains("[DATA"));   // the shared table was never asked
+        }
+
+        [Fact]
+        public async Task Ty21Plus_NewApisProbeSaysNo_StillReadsPerClientTablesFirst()
+        {
+            var db = new FakeDb { Answer = sql => sql.Contains("[ACME-Detail-ClientStateInfo]") ? Table(new[] { "C3_G1" }, new object?[] { "CA" }) : throw NoSuchTable() };
+            using var mgr = NewLiveYear(db, 2025, newApis: false);
+
+            var rows = await mgr.ReadStates("ACME");
+
+            Assert.Equal("CA", Assert.Single(rows)["stateAbbrev"]);
+            Assert.DoesNotContain(db.Sql, q => q.Contains("[DATA3-"));
+        }
+
+        [Fact]
+        public async Task PreTy21_ReadsTheSharedTableFilteredByClient()
+        {
+            var db = new FakeDb { Answer = sql => sql.Contains("[DATA2-Subclient Info]") ? Table(new[] { "C2_0", "C2_1" }, new object?[] { "ACME", 1 }) : throw NoSuchTable() };
+            using var mgr = NewLiveYear(db, 2019, newApis: false);
+
+            var rows = await mgr.ReadSubclients("ACME");
+
+            Assert.Single(rows);
+            Assert.Equal("select * from [DATA2-Subclient Info] where C2_0 = 'ACME'", db.Sql.Single());
+        }
+
+        [Fact]
+        public async Task TableList_PicksTheNameThatExists_WithoutTryingTheOthers()
+        {
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "ACME-SubClientInfo", "DATA5-Status Info" },
+                Answer = sql => Table(new[] { "C2_1" }, new object?[] { 1 }),
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            await mgr.ReadSubclients("ACME");
+
+            Assert.Equal("select * from [ACME-SubClientInfo]", db.Sql.Single());
+        }
+
+        [Fact]
+        public async Task TableList_TableNotListed_IsAnError_WithoutAQuery()
+        {
+            // The driver would answer any query with rows; the list says the table isn't there.
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "SMIT-Detail-ClientStateInfo" },
+                Answer = sql => Table(new[] { "C3_G1" }, new object?[] { "CA" }),
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.ReadStates("ZZTEST1"));
+
+            Assert.Equal(StatusCodes.DBNotSupported, ex.StatusCode);
+            Assert.Empty(db.Sql);
+        }
+
+        [Fact]
+        public async Task TableList_SharedTableListed_IsUsedForATy21PlusYear()
+        {
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA3-State Client Info" },
+                Answer = sql => Table(new[] { "C3_0", "C3_G1" }, new object?[] { "ACME", "NY" }),
+            };
+            using var mgr = NewLiveYear(db, 2024, newApis: true);
+
+            var rows = await mgr.ReadStates("ACME");
+
+            Assert.Single(rows);
+            Assert.Equal("select * from [DATA3-State Client Info] where C3_0 = 'ACME'", db.Sql.Single());
+        }
+
+        [Fact]
+        public async Task TableList_WithoutTheClientRoster_IsNotTrusted()
+        {
+            // A list in some unexpected form must not turn a read that works into "missing".
+            var db = new FakeDb
+            {
+                TableNames = new[] { "dbo.something" },
+                Answer = sql => sql.Contains("[ACME-Detail-SubClientInfo]") ? Table(new[] { "C2_1" }, new object?[] { 1 }) : throw NoSuchTable(),
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            Assert.Single(await mgr.ReadSubclients("ACME"));
+        }
+
+        [Fact]
+        public async Task Data6_ReadsTaxInfo_AndFallsBackToTheOlderName()
+        {
+            var db = new FakeDb { Answer = sql => sql.Contains("[DATA6-Display Info]") ? Table(new[] { "C6_0", "C6_1" }, new object?[] { "ACME", "x" }) : throw NoSuchTable() };
+            using var mgr = NewLiveYear(db, 2019, newApis: false);
+
+            var rows = await mgr.ReadTable(6, "ACME");
+
+            Assert.Single(rows);
+            Assert.Equal(new[]
+            {
+                "select * from [DATA6-Tax Info] where C6_0 = 'ACME'",
+                "select * from [DATA6-Display Info] where C6_0 = 'ACME'",
+            }, db.Sql.ToArray());
+
+            // The name that worked is remembered for this connection.
+            db.Sql.Clear();
+            await mgr.ReadTable(6, "ACME");
+            Assert.Equal("select * from [DATA6-Display Info] where C6_0 = 'ACME'", db.Sql.Single());
+        }
+
+        [Fact]
+        public async Task Data6_NeitherNameExists_IsAnErrorNamingBoth()
+        {
+            var db = new FakeDb { Answer = _ => throw NoSuchTable() };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.ReadTable(6, "ACME"));
+
+            Assert.Equal(new[] { "DATA6-Tax Info", "DATA6-Display Info" }, (string[])ex.Context["tablesTried"]!);
+        }
+
+        [Fact]
+        public async Task WholeFirm_Ty21Plus_WalksTheRoster_AndNeverAsksForASharedTable()
+        {
+            var db = new FakeDb
+            {
+                Answer = sql =>
+                {
+                    if (sql.Contains("DATA1-Client Info")) return Table(new[] { "C1_0" }, new object?[] { "ACME" }, new object?[] { "ZZTEST1" });
+                    if (sql.Contains("[ACME-Detail-ClientStateInfo]")) return Table(new[] { "C3_G1" }, new object?[] { "CA" });
+                    if (sql.Contains("[DATA")) return Table(new[] { "C3_0" });
+                    throw NoSuchTable();
+                },
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var rows = await mgr.ReadTable(3);
+
+            Assert.Equal("ACME", Assert.Single(rows)["clientNumber"]);
+            Assert.DoesNotContain(db.Sql, q => q.Contains("[DATA3-"));
+        }
+
+        // ---------------------------------------------------------------
+        // lacerte_client_create looks at what it created (first real-data
+        // run, TY2025: Success from the SDK, a DATA1 row over ODBC, and a
+        // client Lacerte neither listed nor opened)
+        // ---------------------------------------------------------------
+
+        private static async Task<System.Text.Json.JsonElement> CreateZzTest2Async(FakeDb db)
+        {
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+            mgr.SetContext(@"C:\Lacerte\25Tax\IData", 2025, 'I');
+            var json = await new LacertMCP.Server.Tools.CreateClientTools(mgr).LacerteClientCreate(
+                "ZZTEST2", "Individual", "Test", "McpClient", "test@example.com");
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), json);
+            return doc.RootElement.GetProperty("result").Clone();
+        }
+
+        private static string? Str(System.Text.Json.JsonElement e, string name)
+            => e.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+
+        [Fact]
+        public async Task ClientCreate_SkeletonRecord_IsReportedAsIncomplete_NotAsPlainSuccess()
+        {
+            // What the PC showed: the new client is in DATA1, has no status row,
+            // and none of the per-client tables every real client has.
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "REAL1-Detail", "REAL1-Detail-SubClientInfo" },
+                Answer = sql => sql.Contains("[DATA1-Client Info]")
+                    ? Table(new[] { "C1_0", "C1_2", "C1_4" }, new object?[] { "ZZTEST2", "Test", "McpClient" })
+                    : sql.Contains("[DATA5-Status Info]") ? Table(new[] { "C5_0" }) : throw NoSuchTable(),
+            };
+
+            var result = await CreateZzTest2Async(db);
+
+            Assert.Equal(StatusCodes.Success, result.GetProperty("statusCode").GetInt32());
+            Assert.False(result.GetProperty("verified").GetBoolean());
+            // The number the SDK did not return is read from the roster.
+            Assert.Equal("ZZTEST2", result.GetProperty("clientNumber").GetString());
+            var warning = Str(result, "warning");
+            Assert.Contains("incomplete record", warning);
+            Assert.Contains("may not be visible in Lacerte", warning);
+            Assert.Contains("no status row", warning);
+            Assert.Contains("detail tables do not exist", warning);
+            Assert.Contains("Do not re-run the create", warning);
+            var v = result.GetProperty("verification");
+            Assert.True(v.GetProperty("inRoster").GetBoolean());
+            Assert.False(v.GetProperty("hasStatusRow").GetBoolean());
+            Assert.False(v.GetProperty("hasDetailTables").GetBoolean());
+        }
+
+        [Fact]
+        public async Task ClientCreate_CompleteRecord_IsVerified_AndStillAsksForALookInLacerte()
+        {
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "ZZTEST2-Detail", "ZZTEST2-Detail-SubClientInfo" },
+                Answer = sql => sql.Contains("[DATA1-Client Info]")
+                    ? Table(new[] { "C1_0", "C1_2", "C1_4" }, new object?[] { "ZZTEST2", "Test", "McpClient" })
+                    : sql.Contains("[DATA5-Status Info]") ? Table(new[] { "C5_0", "C5_1" }, new object?[] { "ZZTEST2", "1" }) : throw NoSuchTable(),
+            };
+
+            var result = await CreateZzTest2Async(db);
+
+            Assert.True(result.GetProperty("verified").GetBoolean());
+            Assert.Equal("ZZTEST2", result.GetProperty("clientNumber").GetString());
+            Assert.Null(Str(result, "warning"));
+            Assert.Contains("confirm it opens in Lacerte", Str(result, "note"));
+        }
+
+        [Fact]
+        public async Task ClientCreate_NotInTheRoster_IsReportedAsIncomplete()
+        {
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info" },
+                Answer = sql => sql.Contains("[DATA1-Client Info]") ? Table(new[] { "C1_0" }) : throw NoSuchTable(),
+            };
+
+            var result = await CreateZzTest2Async(db);
+
+            Assert.False(result.GetProperty("verified").GetBoolean());
+            Assert.Contains("not in the client list", Str(result, "warning"));
+        }
+
+        [Fact]
+        public async Task ClientCreate_WhenNothingCanBeReadBack_SaysNotConfirmed_NeverVerified()
+        {
+            var db = new FakeDb { Answer = _ => throw new LacerteSDKError(StatusCodes.DBFNotAccessable) };
+
+            var result = await CreateZzTest2Async(db);
+
+            Assert.False(result.GetProperty("verified").GetBoolean());
+            Assert.Contains("not confirmed", Str(result, "warning"));
+            Assert.DoesNotContain("incomplete record", Str(result, "warning"));
         }
     }
 }

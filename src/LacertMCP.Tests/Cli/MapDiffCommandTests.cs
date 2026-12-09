@@ -152,7 +152,7 @@ namespace LacertMCP.Tests.Cli
         {
             var fake = new FakeSource()
                 .On("[DATA1-Client Info]", R(("C1_0", "TEST1   "), ("C1_1", "Test Corp  "), ("C1_37", 125000.00m), ("C1_G7", new DateTime(2026, 11, 1)), ("C1_40", DBNull.Value)))
-                .On("[TEST1-SubClientInfo]", R(("C2_1", 2m), ("C2_3", "Officer")))
+                .On("[TEST1-Detail-SubClientInfo]", R(("C2_1", 2m), ("C2_3", "Officer")))
                 .On("[TEST1-Detail-ClientStateInfo]", R(("C3_G1", "ca"), ("C3_5", 1.5)))
                 .On("[TEST1-Detail]", R(("Series", 11), ("Prefix", 1), ("Code", 1), ("Suffix", 1000), ("StateAbbr", ""), ("CityAbbr", ""),
                     ("Source", ""), ("TSJ", "Taxpayer"), ("ImportSrc", ""), ("Amount", 100.25), ("Description", "W-2   ")));
@@ -165,7 +165,7 @@ namespace LacertMCP.Tests.Cli
             Assert.True(fake.Disposed);
             Assert.Contains("ReturnType=Corporate", cs);
             Assert.Contains("TaxYear=2024", cs);
-            Assert.Contains(fake.Queries, q => q.Contains("[TEST1-SubClientInfo]"));
+            Assert.Contains(fake.Queries, q => q.Contains("[TEST1-Detail-SubClientInfo]"));
             Assert.Contains(fake.Queries, q => q.Contains("[TEST1-Detail-SubClientStateInfo]"));
             Assert.DoesNotContain(fake.Queries, q => q.Contains("[DATA2-Subclient Info]"));
             Assert.Contains("contains the client's return data", stdout);

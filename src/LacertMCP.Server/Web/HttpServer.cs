@@ -158,6 +158,14 @@ namespace LacertMCP.Server.Web
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             _activity.Record("info", "system", "Lacerte MCP started (" + _session.Mode.ToString().ToLowerInvariant() + " mode, build " + BuildInfo.Version + ")");
+            // Sign-in results go in the activity log too (a startup sign-in that
+            // never answered used to leave no trace there).
+            StartupRegistration.Reported += OnSignInReported;
+            if (!_session.IsRegistered && StartupRegistration.InProgressSince == null && StartupRegistration.LastResult is string early)
+            {
+                // The startup attempt finished before this server was listening for it.
+                OnSignInReported(new StartupRegistration.Report(false, early, StartupRegistration.LastTimedOut, "startup"));
+            }
             if (TryListen())
             {
                 await RefreshTailnetBindingAsync().ConfigureAwait(false);
@@ -239,8 +247,18 @@ namespace LacertMCP.Server.Web
             return false;
         }
 
+        private void OnSignInReported(StartupRegistration.Report report)
+        {
+            if (report.Source == "reconnect") return; // the Reconnect request records its own result
+            var title = report.Ok
+                ? (report.Source == "late" ? "Signed in to Lacerte (the earlier sign-in call answered)" : "Signed in to Lacerte")
+                : report.TimedOut ? "No live Intuit sign-in: run lacerte-mcp login" : "Lacerte sign-in failed";
+            _activity.Record(report.Ok ? "success" : "error", "system", title, null, report.Message);
+        }
+
         public async Task StopAsync(CancellationToken cancellationToken)
         {
+            StartupRegistration.Reported -= OnSignInReported;
             _stop.Cancel();
             try { _listener?.Stop(); } catch { /* already stopped */ }
             await _sessions.CloseAllAsync().ConfigureAwait(false);
@@ -249,6 +267,7 @@ namespace LacertMCP.Server.Web
 
         public void Dispose()
         {
+            StartupRegistration.Reported -= OnSignInReported;
             try { _listener?.Close(); } catch { /* best effort */ }
             _stop.Dispose();
         }
@@ -281,6 +300,78 @@ namespace LacertMCP.Server.Web
             }
             await RefreshTailnetBindingAsync().ConfigureAwait(false);
             await _sessions.ReapIdleAsync().ConfigureAwait(false);
+            KeepSignedIn();
+        }
+
+        // -----------------------------------------------------------------
+        // Keeping the Intuit sign-in alive
+        // -----------------------------------------------------------------
+
+        /// <summary>LACERTE_AUTO_SIGNIN=0 stops the server starting <c>lacerte-mcp login</c> by itself.</summary>
+        public const string AutoSignInEnvVar = "LACERTE_AUTO_SIGNIN";
+        /// <summary>Set by Program.cs for the real always-on server; off by default so a test never starts a sign-in.</summary>
+        public static bool AutoSignInEnabled { get; set; }
+        /// <summary>Refresh the sign-in when this much of the 24 hours is left (so about every 20 hours).</summary>
+        internal static readonly TimeSpan RefreshWhenLeft = TimeSpan.FromHours(4);
+        internal static readonly TimeSpan SignInRetryEvery = TimeSpan.FromMinutes(30);
+        internal static readonly TimeSpan RefreshRetryEvery = TimeSpan.FromHours(1);
+
+        internal enum AutoSignIn { None, SignIn, Refresh }
+
+        private int _loginRunning;
+        private DateTime? _lastAutoLoginUtc;
+
+        /// <summary>
+        /// Should the server start <c>lacerte-mcp login</c> on the desktop now?
+        /// The hidden server cannot show the Intuit window itself (with no live
+        /// ticket its own sign-in call never answered), and the ticket lasts 24
+        /// hours. So: when there is no live sign-in, start the console's login (it
+        /// shows the window) at most every 30 minutes; when under 4 hours are left,
+        /// start it to refresh (silent while the ticket is live) at most hourly.
+        /// Never for a failure a sign-in can't fix (no AppID, SDK missing).
+        /// </summary>
+        internal static AutoSignIn AutoSignInDue(bool live, bool enabled, bool signedIn, double? minutesLeft,
+            bool everSignedIn, bool lastAttemptTimedOut, bool attemptInProgress, bool loginRunning,
+            DateTime? lastLaunchUtc, DateTime utcNow)
+        {
+            if (!live || !enabled || attemptInProgress || loginRunning) return AutoSignIn.None;
+            var since = lastLaunchUtc.HasValue ? utcNow - lastLaunchUtc.Value : TimeSpan.MaxValue;
+            if (!signedIn)
+            {
+                // Timed out = no live ticket. Was signed in and isn't now = the 24 hours ran out.
+                if (!lastAttemptTimedOut && !everSignedIn) return AutoSignIn.None;
+                return since >= SignInRetryEvery ? AutoSignIn.SignIn : AutoSignIn.None;
+            }
+            if (minutesLeft is double m && m <= RefreshWhenLeft.TotalMinutes)
+            {
+                return since >= RefreshRetryEvery ? AutoSignIn.Refresh : AutoSignIn.None;
+            }
+            return AutoSignIn.None;
+        }
+
+        private void KeepSignedIn()
+        {
+            if (!AutoSignInEnabled || !IsWindows()) return;
+            var snap = _session.SessionStatus();
+            var due = AutoSignInDue(
+                live: snap.Mode == SessionMode.Live,
+                enabled: Environment.GetEnvironmentVariable(AutoSignInEnvVar) != "0",
+                signedIn: snap.IsRegistered,
+                minutesLeft: snap.MinutesUntilExpiry,
+                everSignedIn: snap.ExpiresAt.HasValue,
+                lastAttemptTimedOut: StartupRegistration.LastTimedOut,
+                attemptInProgress: StartupRegistration.InProgressSince != null,
+                loginRunning: Volatile.Read(ref _loginRunning) != 0,
+                lastLaunchUtc: _lastAutoLoginUtc,
+                utcNow: DateTime.UtcNow);
+            if (due == AutoSignIn.None) return;
+            _lastAutoLoginUtc = DateTime.UtcNow;
+            var started = StartCliLogin(out var message);
+            _activity.Record(started ? "info" : "error", "system",
+                due == AutoSignIn.Refresh
+                    ? (started ? "Refreshing the Lacerte sign-in (under 4 hours were left)" : "Couldn't start the Lacerte sign-in refresh")
+                    : (started ? "No live Intuit sign-in: opened the sign-in window on this PC" : "No live Intuit sign-in, and the sign-in couldn't be started"),
+                null, message);
         }
 
         /// <summary>
@@ -819,7 +910,9 @@ namespace LacertMCP.Server.Web
                 }
                 case "/api/reconnect":
                 {
-                    var ok = await StartupRegistration.TryRegisterAsync(_session, _log, CancellationToken.None).ConfigureAwait(false);
+                    // Fresh: the operator has just done something about it, so an attempt
+                    // that began before that (and may be hung) is not shared.
+                    var ok = await StartupRegistration.TryRegisterAsync(_session, _log, CancellationToken.None, source: "reconnect", fresh: true).ConfigureAwait(false);
                     _activity.Record(ok ? "success" : "error", "system", ok ? "Reconnected to Lacerte" : "Reconnect to Lacerte failed", caller.Name, StartupRegistration.LastResult);
                     await SendJson(res, 200, new { ok, message = StartupRegistration.LastResult }).ConfigureAwait(false);
                     return;
@@ -899,17 +992,25 @@ namespace LacertMCP.Server.Web
             }
             try
             {
-                var p = Process.Start(new ProcessStartInfo(exe, "login") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! });
-                message = "The Intuit sign-in window is opening on the Lacerte PC. Finish it there, then press Reconnect.";
+                if (Volatile.Read(ref _loginRunning) != 0)
+                {
+                    message = "A Lacerte sign-in is already open on the Lacerte PC. Finish the Intuit window there; this server then reconnects by itself.";
+                    return true;
+                }
+                // --no-server-reconnect: this server re-attaches itself when the login exits.
+                var p = Process.Start(new ProcessStartInfo(exe, "login --no-server-reconnect") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! });
+                message = "The Intuit sign-in window is opening on the Lacerte PC. Finish it there; this server then reconnects by itself (press Reconnect if it doesn't).";
                 if (p != null)
                 {
+                    Interlocked.Exchange(ref _loginRunning, 1);
                     _ = Task.Run(async () =>
                     {
-                        await Task.Run(() => p.WaitForExit()).ConfigureAwait(false);
+                        try { await Task.Run(() => p.WaitForExit()).ConfigureAwait(false); }
+                        finally { Interlocked.Exchange(ref _loginRunning, 0); }
                         var code = p.ExitCode;
                         _activity.Record(code == 0 ? "success" : "error", "system",
                             code == 0 ? "Lacerte sign-in finished" : "Lacerte sign-in did not complete (exit " + code + ")");
-                        if (code == 0) await StartupRegistration.TryRegisterAsync(_session, _log, CancellationToken.None).ConfigureAwait(false);
+                        if (code == 0) await StartupRegistration.TryRegisterAsync(_session, _log, CancellationToken.None, source: "after sign-in", fresh: true).ConfigureAwait(false);
                     });
                 }
                 return true;
@@ -947,8 +1048,8 @@ namespace LacertMCP.Server.Web
             }
             else
             {
-                list.Add(new HealthCheck("Lacerte sign-in", "bad", "Not signed in. Agents get NotSignedIn errors.",
-                    (StartupRegistration.LastResult ?? string.Empty) + " Use Sign in to Lacerte, finish the Intuit window on this PC, then Reconnect."));
+                list.Add(SignInCheck(StartupRegistration.InProgressSince, StartupRegistration.LastTimedOut,
+                    StartupRegistration.LastResult, StartupRegistration.RegisterTimeout, DateTime.UtcNow));
             }
 
             if (snap.Mode == SessionMode.Live && IsWindows())
@@ -959,6 +1060,8 @@ namespace LacertMCP.Server.Web
                 list.Add(Bridge.SdkProgIds.IsRegistered()
                     ? new HealthCheck("Lacerte SDK", "ok", "The Lacerte SDK (COM) is registered.", null)
                     : new HealthCheck("Lacerte SDK", "bad", "The Lacerte SDK COM component isn't registered, so writes and sign-in can't work.", "Install the 64-bit Lacerte SDK MSI, then restart this server."));
+                var dataAccess = DataAccessCheck(DataAccessNow(_session.LastSignIn?.Year));
+                if (dataAccess != null) list.Add(dataAccess);
             }
 
             list.Add(WritableFieldCheck());
@@ -983,6 +1086,64 @@ namespace LacertMCP.Server.Web
                 ? new HealthCheck("Reachable from the tailnet", "ok", "Other devices can connect at " + string.Join(", ", BoundIps().Select(ip => "http://" + ip + ":" + _port + "/mcp")) + ".", null)
                 : new HealthCheck("Reachable from the tailnet", "bad", _bindError ?? "Not listening on a Tailscale address yet.", "Run the installer again (it adds the URL reservation and firewall rule), or check Tailscale."));
             return list;
+        }
+
+        private static readonly object s_dataAccessGate = new object();
+        private static Bridge.DataAccessProbe.Result? s_dataAccess;
+        private static DateTime s_dataAccessAt;
+
+        /// <summary>
+        /// Can this process load Lacerte's client-data component? A success is
+        /// kept (the DLLs are loaded); a failure is looked at again after 30 s.
+        /// </summary>
+        private static Bridge.DataAccessProbe.Result DataAccessNow(int? year)
+        {
+            lock (s_dataAccessGate)
+            {
+                if (s_dataAccess != null && (s_dataAccess.Ok || DateTime.UtcNow - s_dataAccessAt < TimeSpan.FromSeconds(30))) return s_dataAccess;
+                s_dataAccess = Bridge.DataAccessProbe.TryCreate(year);
+                s_dataAccessAt = DateTime.UtcNow;
+                return s_dataAccess;
+            }
+        }
+
+        /// <summary>The "Lacerte data access" row; null when there was nothing to check.</summary>
+        internal static HealthCheck? DataAccessCheck(Bridge.DataAccessProbe.Result r)
+        {
+            const string Name = "Lacerte data access";
+            if (!r.Checked) return null;
+            if (r.Ok) return new HealthCheck(Name, "ok", "Lacerte's data component (" + r.ProgId + ") loads in this server.", null);
+            return r.MissingModule
+                ? new HealthCheck(Name, "bad",
+                    "Lacerte's data component (" + r.ProgId + ") can't load in this server, so nothing can be read: a DLL it needs was not found.",
+                    Bridge.DataAccessProbe.RestartFix)
+                : new HealthCheck(Name, "warn",
+                    "Lacerte's data component (" + r.ProgId + ") could not be created in this server: " + r.Error,
+                    "If reads fail, restart Windows, then run `lacerte-mcp doctor`; if they still fail, re-run the 64-bit Lacerte SDK installer.");
+        }
+
+        /// <summary>
+        /// The "Lacerte sign-in" row while not signed in: still trying, given up
+        /// on (no live Intuit ticket), or refused. Shown by /healthz, the control
+        /// page and <c>lacerte-mcp doctor</c>.
+        /// </summary>
+        internal static HealthCheck SignInCheck(DateTime? inProgressSince, bool timedOut, string? lastResult, TimeSpan timeout, DateTime utcNow)
+        {
+            const string Name = "Lacerte sign-in";
+            if (inProgressSince is DateTime since)
+            {
+                var waited = Math.Max(0, (int)(utcNow - since).TotalSeconds);
+                return new HealthCheck(Name, "bad",
+                    "Signing in to Lacerte (" + waited + " s so far; given up on at " + (int)timeout.TotalSeconds + " s). Agents get NotSignedIn errors until it finishes.",
+                    "Wait a minute. If it does not finish: " + StartupRegistration.NoLiveSignIn);
+            }
+            if (timedOut)
+            {
+                return new HealthCheck(Name, "bad", "No live Intuit sign-in. Agents get NotSignedIn errors.",
+                    string.IsNullOrEmpty(lastResult) ? StartupRegistration.NoLiveSignIn : lastResult);
+            }
+            return new HealthCheck(Name, "bad", "Not signed in. Agents get NotSignedIn errors.",
+                ((lastResult ?? string.Empty) + " Use Sign in to Lacerte, finish the Intuit window on this PC, then Reconnect.").Trim());
         }
 
         /// <summary>

@@ -57,6 +57,87 @@ namespace LacertMCP.Server.Session
         {
             public readonly object Gate = new object();
             public LacerteDsnReader? Reader;
+            /// <summary>The driver's table list (null = not asked yet or not available).</summary>
+            public HashSet<string>? TableNames;
+            public bool TableNamesAsked;
+            public DateTime TableNamesAtUtc;
+        }
+
+        /// <summary>Which naming scheme answered DATA2–DATA7 for a connection (see <see cref="LiveTables"/>).</summary>
+        private readonly ConcurrentDictionary<string, string> _liveTablePattern =
+            new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How often the driver's table list may be re-read after a table was not in it (a new client adds tables).</summary>
+        internal static readonly TimeSpan TableNamesRefreshInterval = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The driver's table list for the context, or null when it can't be
+        /// listed. Only trusted when it contains <c>DATA1-Client Info</c>: a
+        /// list in some other form must not turn a working read into "missing".
+        /// </summary>
+        private HashSet<string>? LiveTableNames(SessionContext ctx, bool refresh, bool force = false)
+        {
+            var cs = LiveConnectionString(ctx);
+            var slot = _liveReaders.GetOrAdd(cs, _ => new LiveReaderSlot());
+            lock (slot.Gate)
+            {
+                // A list the driver could not give (it failed, or was not in the
+                // expected form) is asked for again after the interval, never kept:
+                // a driver that was failing must not leave "no table list" behind.
+                var old = DateTime.UtcNow - slot.TableNamesAtUtc >= TableNamesRefreshInterval;
+                var stale = old && (refresh || slot.TableNames == null);
+                // force: the caller knows the list changed (a client was just created).
+                if (!slot.TableNamesAsked || stale || force)
+                {
+                    slot.Reader ??= LiveReaderFactory(cs);
+                    var names = slot.Reader.TryGetTableNames();
+                    slot.TableNames = names != null && names.Contains("DATA1-Client Info") ? names : null;
+                    slot.TableNamesAsked = true;
+                    slot.TableNamesAtUtc = DateTime.UtcNow;
+                }
+                return slot.TableNames;
+            }
+        }
+
+        /// <summary>
+        /// DATA2–DATA7 rows for one client (<paramref name="key"/>) or the whole
+        /// shared table (null), from whichever table name this year's data uses.
+        /// A table that doesn't exist is an error, never an empty result.
+        /// </summary>
+        internal List<Dictionary<string, object?>> LiveQueryTable(SessionContext ctx, int table, string? key, bool perClientFirst, bool fresh)
+        {
+            var cacheKey = LiveConnectionString(ctx) + "|" + table.ToString(CultureInfo.InvariantCulture);
+            var candidates = LiveTables.Candidates(table, key, perClientFirst);
+            if (_liveTablePattern.TryGetValue(cacheKey, out var known))
+            {
+                // Once a scheme has answered, no other is tried: a client whose
+                // table is missing must not be answered from some other table.
+                var same = candidates.Where(c => c.Pattern == known).ToList();
+                if (same.Count > 0) candidates = same;
+            }
+            if (candidates.Count == 0)
+            {
+                throw LiveTables.Missing(table, key, Array.Empty<string>());
+            }
+
+            var names = candidates.Count > 1 || table <= 4 || table == 6 ? LiveTableNames(ctx, refresh: false) : null;
+            if (names != null && !candidates.Any(c => names.Contains(c.Name)))
+            {
+                names = LiveTableNames(ctx, refresh: true);
+            }
+            if (names == null && perClientFirst && table <= 4)
+            {
+                // TY21+ without the driver's table list: only the per-client
+                // tables are read. Falling through to a shared DATA2/3/4 that
+                // this year doesn't have must not be able to answer "no rows".
+                // (A whole-firm read keeps its shared candidates: the caller
+                // asked for them.)
+                var perClient = candidates.Where(c => c.PerClient).ToList();
+                if (perClient.Count > 0) candidates = perClient;
+            }
+            var rows = LiveTables.Read(candidates, key, sql => LiveQuery(ctx, sql, table, fresh), names, out var used);
+            _liveTablePattern[cacheKey] = used.Pattern;
+            return rows.ToList();
         }
 
         private readonly ConcurrentDictionary<string, LiveReaderSlot> _liveReaders =
@@ -307,7 +388,8 @@ namespace LacertMCP.Server.Session
             {
                 // Same semantics as sim: case-insensitive StartsWith on the
                 // trimmed name column, applied in memory.
-                var nameKey = ctx.Module == 'I' ? "C1_2" : "C1_1";
+                var nameCols = ClientColumns.For(ctx.Module);
+                var nameKey = nameCols.IsIndividual ? nameCols.LastName! : nameCols.EntityName!;
                 var f = lastNameFilter!;
                 rows = rows.Where(r => TryGetCI(r, nameKey, out var v) && v is string s
                                        && s.Trim().StartsWith(f, StringComparison.OrdinalIgnoreCase));
@@ -340,41 +422,25 @@ namespace LacertMCP.Server.Session
                 // no clientNumber) — sim returns every client's rows, so live must too.
                 return LiveReadWholeFirm(ctx, table, useNew, stateAbbrev, fresh);
             }
-            string sql;
-            switch (table)
+            IEnumerable<Dictionary<string, object?>> rows;
+            if (table == 1)
             {
-                case 1:
-                    sql = key == null ? SqlTemplates.Data1Top(LiveRosterCap) : SqlTemplates.Data1Where(key);
-                    break;
-                case 2:
-                    sql = useNew ? SqlTemplates.Data2NewForm(RequireClientKey(key, table)) : SqlTemplates.Data2OldForm(RequireClientKey(key, table));
-                    break;
-                case 3:
-                    sql = useNew ? SqlTemplates.Data3NewForm(RequireClientKey(key, table)) : SqlTemplates.Data3OldForm(RequireClientKey(key, table));
-                    break;
-                case 4:
-                    if (useNew)
-                    {
-                        sql = SqlTemplates.Data4NewForm(RequireClientKey(key, table));
-                    }
-                    else
-                    {
-                        // No state = every state (the tool contract and sim);
-                        // the in-memory state filter below handles a given state.
-                        sql = string.IsNullOrWhiteSpace(stateAbbrev)
-                            ? SqlTemplates.Data4OldFormAllStates(RequireClientKey(key, table))
-                            : SqlTemplates.Data4OldForm(RequireClientKey(key, table), stateAbbrev!.Trim().ToUpperInvariant());
-                    }
-                    break;
-                case 5: sql = SqlTemplates.Data5(RequireClientKey(key, table)); break;
-                case 6: sql = SqlTemplates.Data6(RequireClientKey(key, table)); break;
-                case 7: sql = SqlTemplates.Data7(RequireClientKey(key, table)); break;
-                default:
-                    throw new LacerteSDKError(StatusCodes.DBNotSupported,
-                        new Dictionary<string, object?> { ["table"] = table });
+                rows = LiveQuery(ctx, key == null ? SqlTemplates.Data1Top(LiveRosterCap) : SqlTemplates.Data1Where(key), table, fresh);
             }
-
-            IEnumerable<Dictionary<string, object?>> rows = LiveQuery(ctx, sql, table, fresh);
+            else if (table >= 2 && table <= 7)
+            {
+                // Which table holds DATA2–4 differs by year (one per client, or one
+                // shared table filtered by client), and the names are not what the
+                // SDK documents say on every install: LiveTables tries the known
+                // names, the year only decides the order. The state filter is
+                // applied in memory below, like sim.
+                rows = LiveQueryTable(ctx, table, RequireClientKey(key, table), PerClientTablesFirst(ctx, useNew), fresh);
+            }
+            else
+            {
+                throw new LacerteSDKError(StatusCodes.DBNotSupported,
+                    new Dictionary<string, object?> { ["table"] = table });
+            }
 
             // Per-client TY21+ tables have no client column — stamp it so the
             // row shape matches sim (which always carries clientNumber).
@@ -405,9 +471,26 @@ namespace LacertMCP.Server.Session
             SessionContext ctx, int table, bool useNew, string? stateAbbrev, bool fresh)
         {
             IEnumerable<Dictionary<string, object?>> rows;
-            if (!useNew || table >= 5)
+            var perClientFirst = PerClientTablesFirst(ctx, useNew);
+            List<Dictionary<string, object?>>? shared = null;
+            if (table >= 5 || !perClientFirst)
             {
-                rows = LiveQuery(ctx, SqlTemplates.GlobalTable(table), table, fresh);
+                shared = LiveQueryTable(ctx, table, null, perClientFirst, fresh);
+            }
+            else
+            {
+                // TY21+: one table per client, so the roster is walked. A shared
+                // DATA2/3/4 is used only when the driver's table list shows it.
+                var names = LiveTableNames(ctx, refresh: false);
+                var sharedName = LiveTables.Candidates(table, null, perClientFirst).Select(c => c.Name).FirstOrDefault();
+                if (names != null && sharedName != null && names.Contains(sharedName))
+                {
+                    shared = LiveQueryTable(ctx, table, null, perClientFirst, fresh);
+                }
+            }
+            if (shared != null)
+            {
+                rows = shared;
             }
             else
             {
@@ -420,12 +503,9 @@ namespace LacertMCP.Server.Session
                     string ck;
                     try { ck = LiveClientKey(cn!); }
                     catch (LacerteSDKError) { continue; } // a roster id that isn't a safe table prefix
-                    var sql = table == 2 ? SqlTemplates.Data2NewForm(ck)
-                        : table == 3 ? SqlTemplates.Data3NewForm(ck)
-                        : SqlTemplates.Data4NewForm(ck);
                     try
                     {
-                        foreach (var r in LiveQuery(ctx, sql, table, fresh))
+                        foreach (var r in LiveQueryTable(ctx, table, ck, true, fresh))
                         {
                             if (!r.ContainsKey("clientNumber")) r["clientNumber"] = ck;
                             all.Add(r);
@@ -433,7 +513,9 @@ namespace LacertMCP.Server.Session
                     }
                     catch (LacerteSDKError ex) when (ex.StatusCode == StatusCodes.DBNotSupported)
                     {
-                        // No per-client table for this client (nothing entered).
+                        // No per-client table for this client: in a whole-firm
+                        // walk it contributes no rows (a single-client read of
+                        // the same client reports the missing table).
                     }
                 }
                 rows = all;
@@ -446,6 +528,13 @@ namespace LacertMCP.Server.Session
             }
             return SortByClientNumber(rows).Cast<IReadOnlyDictionary<string, object?>>().ToList();
         }
+
+        /// <summary>
+        /// Order to try DATA2–4's table names in: one table per client first
+        /// from TY21 on (or whenever the SDK reports the new APIs), the shared
+        /// DBF tables first before that. Only the order: both are tried.
+        /// </summary>
+        private static bool PerClientTablesFirst(SessionContext ctx, bool useNew) => useNew || ctx.Year >= 2021;
 
         private static string RequireClientKey(string? key, int table)
         {

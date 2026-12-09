@@ -303,7 +303,7 @@ namespace LacertMCP.Tests.Session
             // SimulateCreateClient_HappyPath_RoundTripsThroughProcessQuery.
             var store = new SimulationStore();
             var preWrite = store.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!
-                .Clients["1001"].Fields["C1_1"];
+                .Clients["1001"].Fields["C1_2"];
 
             var status = store.SimulateFieldWrite(
                 module: 'I', table: 1, clientNumber: "1001", field: "C1_1_unknown",
@@ -312,7 +312,7 @@ namespace LacertMCP.Tests.Session
             // Refused → store untouched.
             Assert.Equal(StatusCodes.FieldNotSupported, status);
             var postWrite = store.TryGetModule(SeedData.DataPathIData2024, 2024, 'I')!
-                .Clients["1001"].Fields["C1_1"];
+                .Clients["1001"].Fields["C1_2"];
             Assert.Equal(preWrite, postWrite);
         }
 

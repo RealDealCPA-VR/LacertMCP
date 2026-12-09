@@ -231,6 +231,8 @@ namespace LacertMCP.Server.Tools
                 }
 
                 var rows = new List<object>(entries.Length);
+                // Real creates, looked at again after the batch (see CheckCreatedClient).
+                var created = new List<(int Row, int Index, string ClientId, string? Number, int Status, string StatusName)>();
                 int succeededCount = 0;
                 int failedCount = 0;
                 int skippedCount = 0;
@@ -331,6 +333,7 @@ namespace LacertMCP.Server.Tools
 
                         var info = StatusCodes.GetStatusInfo(result.Status);
                         succeededCount++;
+                        if (!dryRun) created.Add((rows.Count, i, normalizedClientId, result.ClientNumber, result.Status, info.Name));
                         if (!dryRun && result.ClientNumber == null)
                         {
                             // R7-28b — committed live create whose number the
@@ -411,6 +414,38 @@ namespace LacertMCP.Server.Tools
                     }
                 }
 
+                // A create the SDK reported as Success is not reported as a bare
+                // success (first real-data run: such a client was in DATA1 but not
+                // in Lacerte). Each created row says what could be confirmed. Done
+                // after the batch so the driver's table list is read once, when
+                // every client of the batch exists.
+                int unverifiedCount = 0;
+                for (int c = 0; c < created.Count; c++)
+                {
+                    var made = created[c];
+                    var check = await _session.CheckCreatedClient(made.ClientId, made.Number, CancellationToken.None, freshTableList: c == 0).ConfigureAwait(false);
+                    if (!check.Complete) unverifiedCount++;
+                    string? warning = check.Complete ? null
+                        : check.NotChecked.Count == 0
+                            ? "Created as an incomplete record; it may not be visible in Lacerte: " + check.Missing() + ". Do not write to this client."
+                            : "Created, but not confirmed: " + string.Join("; ", check.NotChecked) + " could not be checked"
+                              + (check.Missing().Length > 0 ? "; " + check.Missing() : string.Empty) + ".";
+                    rows[made.Row] = new
+                    {
+                        index = made.Index,
+                        clientId = made.ClientId,
+                        succeeded = true,
+                        statusCode = made.Status,
+                        statusName = made.StatusName,
+                        clientNumber = check.ClientNumber ?? made.Number,
+                        wouldCreate = false,
+                        verified = check.Complete,
+                        warning,
+                    };
+                }
+                string? verificationWarning = unverifiedCount == 0 ? null
+                    : unverifiedCount + " created client(s) could not be confirmed as complete (see each row's warning). Ask the operator to look for them in Lacerte before writing to them. Do not re-run those rows (DuplicateClient).";
+
                 object? firstFailure = null;
                 if (firstFailureIndex.HasValue)
                 {
@@ -448,6 +483,8 @@ namespace LacertMCP.Server.Tools
                     succeededCount,
                     failedCount,
                     skippedCount,
+                    unverifiedCount,
+                    verificationWarning,
                     stoppedEarly,
                     firstFailureIndex,
                     firstFailure,

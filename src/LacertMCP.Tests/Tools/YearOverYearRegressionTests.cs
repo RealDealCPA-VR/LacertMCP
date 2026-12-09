@@ -23,8 +23,8 @@ namespace LacertMCP.Tests.Tools
             mgr.SetContext(SeedData.DataPathIData2024, 2024, 'I');
             var tools = new YearOverYearTools(mgr);
 
-            // ClientNumber 1001 is SMIT on TY20 and BROW on TY24, so C1_3
-            // (email, a PII code) and C1_2 (last name) both differ.
+            // ClientNumber 1001 is SMIT on TY20 and BROW on TY24, so C1_57
+            // (email, a PII code) and C1_4 (last name) both differ.
             var json = await tools.LacerteYearOverYear(
                 SeedData.BROW.ClientNumber, 2020, 2024, scope: "demographics");
             Assert.DoesNotContain(SeedData.SMIT.Email, json);
@@ -33,13 +33,13 @@ namespace LacertMCP.Tests.Tools
             var rows = ToolTestHelpers.Parse(json).GetProperty("result")
                 .GetProperty("demographicsDiff").EnumerateArray().ToArray();
 
-            var email = rows.Single(r => r.GetProperty("field").GetString() == "C1_3");
+            var email = rows.Single(r => r.GetProperty("field").GetString() == "C1_57");
             Assert.Equal("***", email.GetProperty("fromValue").GetString());
             Assert.Equal("***", email.GetProperty("toValue").GetString());
             // Non-value metadata on the same row survives.
             Assert.True(email.GetProperty("changed").GetBoolean());
 
-            var lastName = rows.Single(r => r.GetProperty("field").GetString() == "C1_2");
+            var lastName = rows.Single(r => r.GetProperty("field").GetString() == "C1_4");
             Assert.Equal(SeedData.SMIT.LastName, lastName.GetProperty("fromValue").GetString());
             Assert.Equal(SeedData.BROW.LastName, lastName.GetProperty("toValue").GetString());
         }

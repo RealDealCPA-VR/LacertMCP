@@ -51,7 +51,7 @@ namespace LacertMCP.Tests.Tools
             var clients = result.GetProperty("clients").EnumerateArray().ToArray();
             Assert.NotEmpty(clients);
             // Brown last name starts with "Bro" — should match.
-            Assert.Contains(clients, c => c.GetProperty("C1_2").GetString() == "Brown");
+            Assert.Contains(clients, c => c.GetProperty("C1_4").GetString() == "Brown");
         }
 
         [Fact]
@@ -274,7 +274,7 @@ namespace LacertMCP.Tests.Tools
             var result = root.GetProperty("result");
             var clients = result.GetProperty("clients").EnumerateArray().ToArray();
             Assert.NotEmpty(clients);
-            Assert.Contains(clients, c => c.GetProperty("C1_2").GetString() == "Brown");
+            Assert.Contains(clients, c => c.GetProperty("C1_4").GetString() == "Brown");
         }
 
         [Fact]
@@ -290,7 +290,7 @@ namespace LacertMCP.Tests.Tools
             var root = ToolTestHelpers.Parse(await tools.LacerteClientList(nameFilter: "row"));
             var clients = root.GetProperty("result").GetProperty("clients")
                 .EnumerateArray().ToArray();
-            Assert.Contains(clients, c => c.GetProperty("C1_2").GetString() == "Brown");
+            Assert.Contains(clients, c => c.GetProperty("C1_4").GetString() == "Brown");
         }
 
         [Fact]
@@ -472,7 +472,7 @@ namespace LacertMCP.Tests.Tools
             {
                 new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "Alice" },
             };
-            Assert.Single(ClientsTools.FilterByName(rows, ""));
+            Assert.Single(ClientsTools.FilterByName(rows, "", 'C'));
         }
 
         [Fact]
@@ -484,14 +484,14 @@ namespace LacertMCP.Tests.Tools
             {
                 new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "ACME Inc" },
             };
-            Assert.Single(ClientsTools.FilterByName(rows, "acme"));
+            Assert.Single(ClientsTools.FilterByName(rows, "acme", 'C'));
         }
 
         [Fact]
         public void BuildDidYouMeanHint_EmptyRoster_ReturnsNull()
         {
             var rows = new System.Collections.Generic.List<System.Collections.Generic.IReadOnlyDictionary<string, object?>>();
-            Assert.Null(ClientsTools.BuildDidYouMeanHint(rows, "Smith"));
+            Assert.Null(ClientsTools.BuildDidYouMeanHint(rows, "Smith", 'I'));
         }
 
         [Fact]
@@ -499,17 +499,69 @@ namespace LacertMCP.Tests.Tools
         {
             var rows = new System.Collections.Generic.List<System.Collections.Generic.IReadOnlyDictionary<string, object?>>
             {
-                new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "John", ["C1_2"] = "Smith" },
-                new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "Jane", ["C1_2"] = "Smyth" },
-                new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "Bob",  ["C1_2"] = "Jones" },
-                new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "Mary", ["C1_2"] = "Brown" },
+                new System.Collections.Generic.Dictionary<string, object?> { ["C1_2"] = "John", ["C1_4"] = "Smith" },
+                new System.Collections.Generic.Dictionary<string, object?> { ["C1_2"] = "Jane", ["C1_4"] = "Smyth" },
+                new System.Collections.Generic.Dictionary<string, object?> { ["C1_2"] = "Bob",  ["C1_4"] = "Jones" },
+                new System.Collections.Generic.Dictionary<string, object?> { ["C1_2"] = "Mary", ["C1_4"] = "Brown" },
             };
             // Query "Smithh" is 1 edit from "Smith", 2 from "Smyth" — both
             // should appear in the top-3 closest, ahead of "Jones"/"Brown".
-            var hint = ClientsTools.BuildDidYouMeanHint(rows, "Smithh");
+            var hint = ClientsTools.BuildDidYouMeanHint(rows, "Smithh", 'I');
             Assert.NotNull(hint);
             Assert.Contains("Smith", hint);
             Assert.Contains("Smyth", hint);
+        }
+
+        // ---------------------------------------------------------------
+        // Real Individual layout (TY2025 install, 2026-12): C1_1 is a numeric
+        // code, C1_2 first name (with middle initial), C1_4 last name,
+        // C1_22 "First Last", C1_37 "Last, First", C1_57 email.
+        // ---------------------------------------------------------------
+
+        private static System.Collections.Generic.List<System.Collections.Generic.IReadOnlyDictionary<string, object?>> RealIndividualRows()
+            => new System.Collections.Generic.List<System.Collections.Generic.IReadOnlyDictionary<string, object?>>
+            {
+                new System.Collections.Generic.Dictionary<string, object?>
+                {
+                    ["clientNumber"] = "ZZTEST1", ["C1_0"] = "ZZTEST1", ["C1_1"] = "1", ["C1_2"] = "Test Q", ["C1_3"] = "x",
+                    ["C1_4"] = "McpClient", ["C1_22"] = "Test Q McpClient", ["C1_37"] = "McpClient, Test Q", ["C1_57"] = "test@example.com",
+                },
+                new System.Collections.Generic.Dictionary<string, object?>
+                {
+                    ["clientNumber"] = "OTHER1", ["C1_0"] = "OTHER1", ["C1_1"] = "1", ["C1_2"] = "Ann", ["C1_3"] = "y",
+                    ["C1_4"] = "Example", ["C1_22"] = "Ann Example", ["C1_37"] = "Example, Ann", ["C1_57"] = "ann@example.com",
+                },
+            };
+
+        [Theory]
+        [InlineData("mcpclient")]          // last name
+        [InlineData("test")]               // first name
+        [InlineData("Test McpClient")]     // first + last, middle initial in between
+        [InlineData("McpClient, Test")]    // last, first
+        public void FilterByName_Individual_MatchesTheRealNameColumns(string query)
+        {
+            var hit = Assert.Single(ClientsTools.FilterByName(RealIndividualRows(), query, 'I'));
+            Assert.Equal("ZZTEST1", hit["clientNumber"]);
+        }
+
+        [Fact]
+        public void FilterByName_Individual_DoesNotSearchTheNumericCodeInC1_1()
+            => Assert.Empty(ClientsTools.FilterByName(RealIndividualRows(), "1", 'I'));
+
+        [Fact]
+        public void DidYouMean_Individual_SuggestsRealNames_NotCodes()
+        {
+            var hint = ClientsTools.BuildDidYouMeanHint(RealIndividualRows(), "Exampel", 'I');
+            Assert.Contains("Example", hint);
+        }
+
+        [Fact]
+        public void ClientColumns_EntityModules_KeepTheEntityNameInC1_1()
+        {
+            var row = new System.Collections.Generic.Dictionary<string, object?> { ["C1_1"] = "Acme Holdings LLC  " };
+            Assert.Equal("Acme Holdings LLC", LacertMCP.Server.Schema.ClientColumns.For('S').DisplayName(row));
+            Assert.Equal("Acme Holdings LLC", LacertMCP.Server.Schema.ClientColumns.For('P').DisplayName(row));
+            Assert.Equal("Test Q McpClient", LacertMCP.Server.Schema.ClientColumns.For('I').DisplayName(RealIndividualRows()[0]));
         }
     }
 }

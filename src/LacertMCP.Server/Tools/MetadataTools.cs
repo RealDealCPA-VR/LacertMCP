@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -31,9 +32,32 @@ namespace LacertMCP.Server.Tools
         [McpServerTool]
         [Description("Return the resolved field access map for (module, table, taxYear). Includes (a) the universal C{t}_0 -> ReadOnly rule, and (b) every cataloged field for the module/table from the loaded JSON shard. Useful before attempting a field write — the same gate runs server-side via AssertWritable.")]
         public Task<string> LacerteFieldAccessMap(
-            [Description("Single-character module code: one of I, C, P, S, F, R, T, N, B.")] string module,
-            [Description("DBF table number 1..7.")] int table,
-            [Description("Tax year (>= 2018). Overlay deltas for the year are applied on top of the base map.")] int taxYear)
+            // All three are required. They are declared optional only so that a call
+            // that leaves one out reaches this method and is told WHICH one (first
+            // real-data run: the caller got a generic invocation error instead).
+            [Description("Required. Single-character module code: one of I, C, P, S, F, R, T, N, B.")] string? module = null,
+            [Description("Required. DBF table number 1..7.")] int? table = null,
+            [Description("Required. Tax year (>= 2018). Overlay deltas for the year are applied on top of the base map.")] int? taxYear = null)
+        {
+            var missing = new List<string>();
+            if (module == null) missing.Add("module");
+            if (table == null) missing.Add("table");
+            if (taxYear == null) missing.Add("taxYear");
+            if (missing.Count > 0)
+            {
+                return WrapToolHandler.Run(new Func<Task<object>>(() => throw new LacerteSDKError(
+                    SyntheticStatusCodes.InvalidArgument,
+                    new Dictionary<string, object?>
+                    {
+                        ["missing"] = missing.ToArray(),
+                        ["reason"] = "Missing required argument" + (missing.Count > 1 ? "s" : string.Empty) + ": " + string.Join(", ", missing)
+                            + ". Example: lacerte_field_access_map(module: \"I\", table: 1, taxYear: 2025).",
+                    })));
+            }
+            return FieldAccessMap(module!, table!.Value, taxYear!.Value);
+        }
+
+        private static Task<string> FieldAccessMap(string module, int table, int taxYear)
         {
             return WrapToolHandler.Run(() =>
             {

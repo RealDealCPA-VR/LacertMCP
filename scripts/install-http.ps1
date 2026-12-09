@@ -22,6 +22,9 @@
     5. Starts it now (without elevation, the way Windows starts it at logon) and
        checks http://localhost:8767/healthz.
 
+  Afterwards, in a normal (not Administrator) PowerShell, `lacerte-mcp setup` signs in
+  to Lacerte, tells the server to connect and waits until it reports Ready.
+
   Options (remembered in %LOCALAPPDATA%\LacertMCP\install.json; a re-run without
   them keeps the previous values):
     -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live (default C:\Lacerte).
@@ -323,6 +326,7 @@ $vbs = @"
 ' install-http.ps1 -Uninstall) to stop it starting at logon.
 Set sh = CreateObject("WScript.Shell")
 Set env = sh.Environment("PROCESS")
+sh.CurrentDirectory = "$installDir"
 $($envLines -join "`r`n")
 ' Restart the server when it exits. If it keeps exiting within a minute of
 ' starting (5 times in a row), wait 10 minutes between tries instead of 15
@@ -427,6 +431,9 @@ Write-Host ''
 Write-Host 'To update later (no admin needed; keeps your field map):'
 Write-Host "  & '$cliExe' update                    # now"
 Write-Host "  & '$cliExe' update --schedule daily   # automatically, every night at 03:00"
+Write-Host ''
+Write-Host 'To sign in to Lacerte and check that everything is ready (normal, not admin, PowerShell):'
+Write-Host "  & '$cliExe' setup"
 Write-Host ''
 Write-Host "Control page:  http://localhost:$Port/   (from other tailnet devices: http://$ip`:$Port/)" -ForegroundColor Green
 Write-Host "Agents connect to: http://$ip`:$Port/mcp   (give each device access on the Access tab first)" -ForegroundColor Green
