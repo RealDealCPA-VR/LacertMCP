@@ -862,7 +862,7 @@ One-time AppID mint + Intuit consent + sign-in ceremony. Mints a per-install App
 | Flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--app-name` | string | `"Operator Lacerte MCP"` | Friendly name shown in the Intuit consent dialog. |
-| `--tax-year` | int | prior calendar year | Tax year the registration is scoped to. |
+| `--tax-year` | int | the server's year: `LACERTE_DEFAULT_TAX_YEAR`, else the newest installed Lacerte year | Tax year to sign in for. `lacerte-mcp default-year` shows the default. |
 | `--reset` | bool | `false` | **Operator recovery path** — mints a fresh GUID even if one exists, forcing a new Intuit consent ceremony. Use when the AppID is lost or corrupted. |
 
 Must be run from an **interactive PowerShell** (not a service or scheduled task) so the consent dialog can surface.
@@ -879,7 +879,7 @@ Re-calls `Register()` to refresh the 24-hour Intuit auth ticket (register and lo
 | Flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--app-name` | string | `"Operator Lacerte MCP"` | Must match the name used at first register. |
-| `--tax-year` | int | prior calendar year | Tax year scope for the login. |
+| `--tax-year` | int | as for `register` | Tax year to sign in for. |
 
 Exit codes: same contract as `register` — **0** `AccessGranted` (or off-Windows no-op), **1** failed refresh, **2** PARTIAL (SDK COM surface unavailable). A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
 
@@ -989,6 +989,17 @@ Exit-code contract:
 
 Status badges adapt to the active terminal encoding: pretty Unicode glyphs (`✓ ⚠ ✗`) on UTF-8 terminals (Windows Terminal, PowerShell 7), `[OK] [WARN] [FAIL] [--]` on legacy code pages.
 
+### `lacerte-mcp default-year [--data-root <path>] [--installed]`
+
+Shows the tax year `register`, `login` and the server sign in to Lacerte for when none is named, and where it comes from. One rule for all three:
+
+1. a year that was named (`--tax-year`; for the server, the active session context);
+2. `LACERTE_DEFAULT_TAX_YEAR` (the CLI also reads the always-on server's year from `install.json`);
+3. the newest Lacerte year installed under the data root: a `{YY}Tax` folder that holds that year's `OPTION{YY}` or `Setup{YY}` folder. A `{YY}Tax` folder with only data folders (next year's, before that program is installed) and the Tax Planner's `{YY}taxpln` folder do not count;
+4. last calendar year, then this one.
+
+For 3 and 4 Lacerte has the last word: when it answers `LacerteTaxSetupRequired` for a year, sign-in asks for the next one (at most three). A year from 1 or 2 is asked once. `--installed` prints only the newest installed year (nothing, exit 1, when none is found); the installer uses it.
+
 ### `lacerte-mcp sdk-inspect [--factories] [--out <file>]`
 
 Prints what the installed Lacerte SDK really exposes. The server calls the SDK by name, and those names came from Intuit's Developer Instructions; on the first real install (SDK 64-bit 1.0.505.0) the COM class turned out to be registered as `LacerteSDK.Access.LacerteAccess`, not the documented `LacerteSDK_Access.LacerteAccess`. This command is how the rest is checked.
@@ -1070,7 +1081,7 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_LIVE` | one of LIVE / SIMULATION required | unset | `1` enables live SDK on Windows. |
 | `LACERTE_SIMULATION` | one of LIVE / SIMULATION required | `1` off-Windows | `1` forces simulation regardless of platform. |
 | `LACERTE_DATA_PATH` | advisory | unset | Quoted in ODBC-error remediations and probed by `lacerte-mcp doctor`. **NOT** auto-applied to session context — every session must still call `lacerte_set_context`. |
-| `LACERTE_DEFAULT_TAX_YEAR` | recommended | unset | Default year used when `lacerte_set_context` omits one. |
+| `LACERTE_DEFAULT_TAX_YEAR` | recommended | unset | Tax year the server signs in for, and the year `lacerte_set_context` uses when it omits one. Unset: sign-in uses the newest Lacerte year installed under `LACERTE_DATA_ROOT`. Written by `install-http.ps1` (`-DefaultTaxYear`). |
 | `LACERTE_APP_NAME` | recommended | `LacerteMCP` | Friendly name in the SDK consent dialog. |
 | `LACERTE_APP_ID` | runtime read-only | from Credential Manager | Source of truth is Windows Credential Manager (set via `lacerte-mcp register`). Used only as an emergency override; remediation strings call out this case. |
 | `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | Root scanned by `lacerte_list_datapaths` for `{YY}Tax\{Module}Data` folders. |
@@ -1271,7 +1282,7 @@ Source: `src/LacertMCP.Server/Errors/StatusCodes.cs`.
 | 201 | AccessGranted | success | Registration succeeded. | None. |
 | 202 | RegVersionBlocked | error | Lacerte/SDK below the minimum version. | Upgrade Lacerte, then re-run `lacerte-mcp register`. |
 | 203 | NotSignedIn | error | No active Intuit login or 24h ticket expired. The one-time consent is still valid. | Run `lacerte-mcp login`. Fall back to `lacerte-mcp register` if `login` reports the AppID is unknown. |
-| 204 | LacerteTaxSetupRequired | error | Lacerte itself isn't installed or fully initialized. | Install Lacerte TY18+ and complete first-run setup. |
+| 204 | LacerteTaxSetupRequired | error | Lacerte for the tax year that was asked for isn't installed or hasn't finished first-run setup. The message names the year(s) tried. | Install Lacerte for that year and open it once, or sign in for an installed year (`register --tax-year <yyyy>`; `LACERTE_DEFAULT_TAX_YEAR` for the server). |
 
 ### Synthetic 9001-9299 (MCP-side)
 

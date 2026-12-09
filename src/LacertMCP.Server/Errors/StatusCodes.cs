@@ -288,8 +288,8 @@ namespace LacertMCP.Server.Errors
             [LacerteTaxSetupRequired] = new StatusInfo(
                 "LacerteTaxSetupRequired",
                 Severity.Error,
-                "Lacerte itself isn't installed or fully initialized on this machine.",
-                "Install Lacerte TY18+ and complete its first-run setup before retrying MCP registration."),
+                "Lacerte for the tax year that was asked for isn't installed, or hasn't finished its first-run setup, on this machine.",
+                "Install Lacerte for that tax year (2018 or later) and open it once to finish its setup, or sign in for a year that is installed: `lacerte-mcp register --tax-year <yyyy>`, and LACERTE_DEFAULT_TAX_YEAR for the server."),
         };
 
         /// <summary>

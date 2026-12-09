@@ -109,8 +109,11 @@ namespace LacertMCP.Server.Startup
                     log?.LogInformation("[startup] Lacerte registration: AccessGranted (mode={Mode})", session.Mode);
                     return true;
                 }
-                LastResult = "Lacerte did not grant access: " + info.Name + ". " + info.Remediation;
-                log?.LogWarning("[startup] Lacerte registration returned {Status} {Name}: {Remediation}", status, info.Name, info.Remediation);
+                // Say which tax year the SDK was asked for: "setup required" is about one year.
+                var tried = session.LastSignIn?.TriedNote;
+                LastResult = "Lacerte did not grant access: " + info.Name + ". "
+                    + (string.IsNullOrEmpty(tried) ? string.Empty : tried + " ") + info.Remediation;
+                log?.LogWarning("[startup] Lacerte registration returned {Status} {Name}. {Tried} {Remediation}", status, info.Name, tried, info.Remediation);
                 return false;
             }
             catch (LacerteSDKError ex)

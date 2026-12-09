@@ -83,6 +83,7 @@ The Lacerte SDK only works on the PC that has Lacerte, so in the office the MCP 
 # On the Lacerte PC, in the unzipped release folder, PowerShell as Administrator:
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1            # live mode
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -DataRoot \\fileserver\Lacerte   # data on a share
+powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -DefaultTaxYear 2025         # sign in for this tax year (default: newest installed)
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -Uninstall
 ```
 
@@ -168,7 +169,7 @@ env:
 | `LACERTE_LIVE` | one of LIVE / SIMULATION required | unset | `1` enables live SDK on Windows. |
 | `LACERTE_SIMULATION` | one of LIVE / SIMULATION required | `1` off-Windows | `1` forces simulation regardless of platform. |
 | `LACERTE_DATA_PATH` | advisory only | unset | Quoted in ODBC-error remediations and probed by `lacerte-mcp doctor`. NOT auto-applied to session context — every session must still call `lacerte_set_context`. |
-| `LACERTE_DEFAULT_TAX_YEAR` | recommended | unset | Default year used when `lacerte_set_context` omits one. |
+| `LACERTE_DEFAULT_TAX_YEAR` | recommended | unset | Tax year the server signs in to Lacerte for, and the year `lacerte_set_context` uses when it omits one. Unset: sign-in uses the newest Lacerte year installed under `LACERTE_DATA_ROOT` (a `{YY}Tax` folder holding `OPTION{YY}` or `Setup{YY}`), and moves to the next one if Lacerte answers that the year is not set up. `install-http.ps1` writes it into the Startup launcher (`-DefaultTaxYear`). `lacerte-mcp default-year` shows the year in use. |
 | `LACERTE_APP_NAME` | recommended | `Operator Lacerte MCP` | Friendly name in the SDK consent dialog. Also the default for `lacerte-mcp register/login --app-name`, so the CLI registers under the same name the server uses. |
 | `LACERTE_APP_ID` | runtime read-only | from Credential Manager | Source of truth is Windows Credential Manager (set via `lacerte-mcp register`). |
 | `LACERTE_DEBUG_WIRE` | optional | `0` | `1` logs COM + SQL to `logs/lacerte-YYYYMMDD.log`. Secrets redacted. |
@@ -419,6 +420,7 @@ TL;DR:
 | `lacerte-mcp tools` | List every MCP tool the server registers (reflection — no stdio boot). Supports `--filter <regex>` / `--name <exact>` / `--names-only` / `--json`. |
 | `lacerte-mcp field-access {set,list,discover}` | Manage the per-field access map. `discover` exits 3 with a pointer to the standalone `LacertMCP.FieldAccessDumper.exe`. |
 | `lacerte-mcp doctor` | Pre-flight probes for the install; exit 0/1/2 contract (3 reserved for "not implemented here", see `field-access discover`). |
+| `lacerte-mcp default-year [--data-root <path>] [--installed]` | Show the tax year `register`, `login` and the server sign in for when none is named, and where it comes from. `--installed` prints only the newest Lacerte year installed under the data root (exit 1 when none is found). |
 | `lacerte-mcp sdk-inspect [--factories] [--out <file>]` | Print what the installed Lacerte SDK really exposes: the COM names it registered, its assemblies, and every public type with its methods, properties and enum values. Type information only (no client data is read, nothing is written). The server calls the SDK by name, so this is the check of those names against a real install; send the output to the developer when `doctor` or `register` fails on the SDK. |
 | `lacerte-mcp detail-restore {list,plan,apply}` | Undo the MCP's own live detail-row writes for a client from its write journal (`<backup>.journal.jsonl` next to the pre-write backup): `plan` shows which journaled rows are still present; `apply --confirm` removes exactly one copy per journaled row and verifies. Rows entered in Lacerte are never touched. ODBC DELETE on the Lacerte driver is unverified: try it on a TEST client first (REGRESSION_CHECKLIST "FP-2 restore live items"). |
 | `lacerte-mcp map-diff {snapshot,compare,record}` | Build the field dictionary on the Lacerte PC: snapshot a test client, enter ONE known value in Lacerte, snapshot again, `compare` shows what changed, `record` saves the mapping (only when exactly one cell or detail row changed). See `src/LacertMCP.Server/Schema/FieldDictionary/README.md`. |
@@ -431,7 +433,7 @@ TL;DR:
 One-time AppID mint + Intuit consent + sign-in ceremony. Mints a per-install AppID GUID, persists it via the AppID store (Credential Manager on Windows, file fallback off-Windows), then on Windows + live SDK calls `ITPRegistration.Register(...)` which surfaces the consent + Intuit dialogs to the interactive shell.
 
 - `--app-name` (default `Operator Lacerte MCP`) — friendly name shown in the Intuit consent dialog.
-- `--tax-year` (default = prior calendar year) — tax year the registration is scoped to.
+- `--tax-year` — tax year to sign in for. Default: the same year the server uses: `LACERTE_DEFAULT_TAX_YEAR` (this console's, else the always-on server's from `install.json`), else the newest Lacerte year installed under the data root. `lacerte-mcp default-year` shows it. A failed sign-in says which year it tried.
 - `--reset` (default `false`) — **operator recovery path**: mints a fresh GUID even if one exists, forcing a new Intuit consent ceremony. Use this when the AppID is lost or corrupted.
 
 Must be run from an **interactive PowerShell** (not a service / scheduled task) so the consent dialog can surface.
@@ -446,7 +448,7 @@ Must be run from an **interactive PowerShell** (not a service / scheduled task) 
 Re-call `Register()` to refresh the 24h Intuit auth ticket. Use this when `lacerte_session_status` reports `ticketExpired: true` or when a tool starts returning `LoginExpired (9007)` errors. Reuses the persisted AppID; no fresh consent dialog unless the ticket is fully gone.
 
 - `--app-name` (default `Operator Lacerte MCP`)
-- `--tax-year` (default = prior calendar year)
+- `--tax-year` (default: as for `register`)
 
 **Exit codes:** same contract as `register` — `0` AccessGranted (or off-Windows no-op), `1` failed refresh (including "no AppID minted yet — run `lacerte-mcp register` first"), `2` PARTIAL (SDK COM surface unavailable). A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
 

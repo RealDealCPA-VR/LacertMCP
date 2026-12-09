@@ -172,7 +172,7 @@ Environment-variable driven, resolved once in `Program.cs`. The full list lives 
 |---|---|
 | `LACERTE_APP_NAME` | Friendly name shown in the SDK consent dialog. |
 | `LACERTE_APP_ID` | (Read-only at runtime; the source of truth is Credential Manager.) |
-| `LACERTE_DEFAULT_TAX_YEAR` | Used when a tool call omits one. |
+| `LACERTE_DEFAULT_TAX_YEAR` | Sign-in tax year, and the year used when a tool call omits one. Unset: sign-in resolves it through `Session/TaxYearDefault` (newest installed Lacerte year), the same rule the CLI uses. |
 | `LACERTE_DATA_PATH` | Advisory only — quoted in ODBC-error remediations and probed by `lacerte-mcp doctor`. Does NOT auto-seed session context; every session calls `lacerte_set_context`. |
 | `LACERTE_LIVE` | `1` → enable live mode. |
 | `LACERTE_SIMULATION` | `1` → force simulation regardless of platform. |

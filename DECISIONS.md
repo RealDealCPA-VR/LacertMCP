@@ -786,3 +786,15 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Rejected:** reserving `http://localhost:port/` and `http://127.0.0.1:port/` in the installer as well. The tailnet IP would also need its own reservation, it can change, and adding one needs Administrator each time.
 
 **Not built:** an updater that hands the install step to the new release's CLI. It cannot help a PC already on an old updater, and the stuck PC is expected to update normally now that the server answers. Recovery path if not: the release zip's `install-http.ps1` (README).
+
+## 2026-12-09 — One rule for the sign-in tax year: configured, else the newest installed Lacerte year
+
+**Context:** `lacerte-mcp register` / `login` defaulted `--tax-year` to last calendar year; the server's `Register` defaulted to the current calendar year. In December 2026 that is 2025 against 2026, so the console and the always-on server asked Lacerte for different years. The SDK's answer for a year that isn't installed (`LacerteTaxSetupRequired`) was reported as "Install Lacerte TY18+", with no year in it. The installer never wrote `LACERTE_DEFAULT_TAX_YEAR`.
+
+**Chosen:** `Session/TaxYearDefault` is the only place that picks the year, for the server and the CLI: a named year (`--tax-year`, session context), else `LACERTE_DEFAULT_TAX_YEAR`, else the newest year installed under the data root, else last calendar year then this one. "Installed" is read from disk: a `{YY}Tax` folder holding `OPTION{YY}` or `Setup{YY}` (the office PC's report shows both in `24tax` and `25tax`, and only data folders in `26TAX`). The SDK is the check on that guess: for a year nobody chose, `LacerteTaxSetupRequired` moves sign-in to the next candidate (at most three); any other answer stops, so a sign-in window is never opened twice. A configured or named year is asked once. Every failure carries "Tried tax year(s) ... (source)". `install-http.ps1` writes the year into the launcher and `install.json` (`-DefaultTaxYear` pins it; otherwise it is looked up again on each installer run with `lacerte-mcp default-year --installed`), and the CLI reads `install.json`, since a console does not share the launcher's environment.
+
+**Rejected:** asking the SDK which years are installed before signing in. The SDK surface in `Lacerte_MCP_Structure_Spec.md` has no call that lists installed years (`sdk-inspect` on the office PC may show one; revisit then); `CanUseNewApis(year, module)` answers a different question and needs a signed-in session. Trying a year and reading the status is the SDK check available at sign-in.
+
+**Not changed:** `lacerte_set_context` still needs `taxYear` or `LACERTE_DEFAULT_TAX_YEAR`; it does not fall back to the detected year. On an installer-made install the launcher now sets the variable, so there it has a default.
+
+**Unverified:** that the SDK returns `LacerteTaxSetupRequired` (and not another status, or a dialog) for a year that isn't installed; the folder rule on a network data root.

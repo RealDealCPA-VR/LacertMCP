@@ -27,6 +27,10 @@
     -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live (default C:\Lacerte).
                                       The server only opens clients under this folder.
     -Port 8767                        listening port
+    -DefaultTaxYear 2025              tax year the server signs in to Lacerte for (written to the launcher as
+                                      LACERTE_DEFAULT_TAX_YEAR). Not given: the newest Lacerte year installed
+                                      under the data root, looked up again on every run of this installer.
+                                      -DefaultTaxYear 0 goes back to that after a year was given.
     -Simulation                       run with built-in sample data instead of live Lacerte
                                       (-Simulation:$false switches a simulation install back to live)
     -LiveDetailWrites                 let agents write detail rows (income, deduction, K-1 amounts) to
@@ -41,6 +45,7 @@
 param(
     [string]$DataRoot = '',
     [int]$Port = 8767,
+    [int]$DefaultTaxYear = 0,
     [switch]$Simulation,
     [switch]$LiveDetailWrites,
     [switch]$RequireApproval,
@@ -138,6 +143,9 @@ if (-not $saved -and (Test-Path $launcher)) {
             simulation = ($fromVbs['LACERTE_SIMULATION'] -eq '1')
             liveDetailWrites = ($fromVbs['LACERTE_LIVE_DETAIL_WRITES'] -eq '1')
             requireApproval = ($fromVbs['LACERTE_REQUIRE_APPROVAL'] -eq '1')
+            # Only a person can have put a year in a launcher written by an older installer.
+            defaultTaxYear = if ($fromVbs['LACERTE_DEFAULT_TAX_YEAR'] -match '^\d{4}$') { [int]$fromVbs['LACERTE_DEFAULT_TAX_YEAR'] } else { $null }
+            defaultTaxYearPinned = ($fromVbs['LACERTE_DEFAULT_TAX_YEAR'] -match '^\d{4}$')
         }
     } catch { $saved = $null }
 }
@@ -148,6 +156,24 @@ $useSimulation = if ($PSBoundParameters.ContainsKey('Simulation')) { [bool]$Simu
 $useRequireApproval = if ($PSBoundParameters.ContainsKey('RequireApproval')) { [bool]$RequireApproval } elseif ($saved -and $saved.requireApproval) { [bool]$saved.requireApproval } else { $false }
 $useDetailWrites = if ($PSBoundParameters.ContainsKey('LiveDetailWrites')) { [bool]$LiveDetailWrites } elseif ($saved -and $saved.liveDetailWrites) { [bool]$saved.liveDetailWrites } else { $false }
 if (-not $DataRoot) { $DataRoot = 'C:\Lacerte' }
+# The sign-in tax year. A year someone chose (-DefaultTaxYear, now or on an earlier
+# run) is kept; otherwise it is looked up after the copy, below.
+$maxTaxYear = (Get-Date).ToUniversalTime().Year + 1
+$taxYear = $null
+$taxYearPinned = $false
+if ($PSBoundParameters.ContainsKey('DefaultTaxYear')) {
+    if ($DefaultTaxYear -ne 0) {
+        if ($DefaultTaxYear -lt 2018 -or $DefaultTaxYear -gt $maxTaxYear) {
+            Write-Host "-DefaultTaxYear must be a year from 2018 to $maxTaxYear (or 0 for the newest installed Lacerte year)." -ForegroundColor Red
+            exit 1
+        }
+        $taxYear = $DefaultTaxYear
+        $taxYearPinned = $true
+    }
+} elseif ($saved -and $saved.defaultTaxYearPinned -and $saved.defaultTaxYear) {
+    $y = [int]$saved.defaultTaxYear
+    if ($y -ge 2018 -and $y -le $maxTaxYear) { $taxYear = $y; $taxYearPinned = $true }
+}
 if (-not $Uninstall -and -not (Test-Path -LiteralPath $DataRoot)) {
     Write-Host "WARNING: the data root $DataRoot doesn't exist on this PC, so agents won't be able to open any returns." -ForegroundColor Yellow
     Write-Host "         Re-run with -DataRoot <the folder that holds the {YY}Tax folders>, e.g. -DataRoot \\fileserver\Lacerte" -ForegroundColor Yellow
@@ -252,6 +278,14 @@ if ($dictKeep) {
     }
 }
 
+if (-not $taxYearPinned -and -not $useSimulation) {
+    # One rule, in one place: the same lookup `lacerte-mcp register` / `login` and the
+    # server use (a {YY}Tax folder that holds that year's OPTION{YY} or Setup{YY} folder).
+    $r = Invoke-Native $cliExe @('default-year', '--installed', '--data-root', $DataRoot)
+    $found = if ($r.Output) { ($r.Output -split "`r?`n" | Select-Object -First 1).Trim() } else { '' }
+    if ($r.Code -eq 0 -and $found -match '^\d{4}$') { $taxYear = [int]$found }
+}
+
 if ($oldPort -and $oldPort -ne $Port) {
     Write-Host "==> Removing the old URL reservation http://+:$oldPort/"
     Invoke-Native 'netsh.exe' @('http', 'delete', 'urlacl', "url=http://+:$oldPort/") | Out-Null
@@ -281,6 +315,9 @@ $envLines += "env(""LACERTE_DATA_ROOT"") = ""$DataRoot"""
 if ($DataRoot.StartsWith('\\')) { $envLines += 'env("LACERTE_ALLOW_UNC") = "1"' }
 if ($useDetailWrites) { $envLines += 'env("LACERTE_LIVE_DETAIL_WRITES") = "1"' }
 if ($useRequireApproval) { $envLines += 'env("LACERTE_REQUIRE_APPROVAL") = "1"' }
+# The tax year the server signs in for. `lacerte-mcp register` / `login` read the
+# same year from install.json, so the console and the server ask Lacerte for one year.
+if ($taxYear) { $envLines += "env(""LACERTE_DEFAULT_TAX_YEAR"") = ""$taxYear""" }
 $vbs = @"
 ' Lacerte MCP launcher, added by install-http.ps1. Delete this file (or run
 ' install-http.ps1 -Uninstall) to stop it starting at logon.
@@ -310,7 +347,7 @@ Loop
 # (an accented user name, say) survives; ASCII would turn those letters into "?".
 Set-Content -Path $launcher -Value $vbs -Encoding Unicode
 
-[ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; requireApproval = [bool]$useRequireApproval } |
+[ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; requireApproval = [bool]$useRequireApproval; defaultTaxYear = $taxYear; defaultTaxYearPinned = [bool]$taxYearPinned } |
     ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 
 Write-Host '==> Starting'
@@ -363,6 +400,13 @@ if (Test-Path $tailscale) {
 if (-not $ip) { $ip = "<this PC's Tailscale IP>" }
 Write-Host ''
 Write-Host "Data root: $DataRoot   (the server only opens Lacerte clients under it; re-run with -DataRoot to change it)"
+if ($taxYear -and $taxYearPinned) {
+    Write-Host "Sign-in tax year: $taxYear   (set with -DefaultTaxYear; -DefaultTaxYear 0 goes back to the newest installed Lacerte year)"
+} elseif ($taxYear) {
+    Write-Host "Sign-in tax year: $taxYear   (the newest Lacerte year installed under the data root; re-run this installer after installing a newer Lacerte, or pass -DefaultTaxYear)"
+} elseif (-not $useSimulation) {
+    Write-Host "Sign-in tax year: not set. No installed Lacerte year was found under $DataRoot, so the server tries last calendar year, then this one. Re-run with -DefaultTaxYear <yyyy> to choose." -ForegroundColor Yellow
+}
 if ($useDetailWrites) {
     Write-Host 'Detail-row writes: ON (only for Series/Code in the verified field dictionary; re-run with -LiveDetailWrites:$false to turn off)'
 } else {

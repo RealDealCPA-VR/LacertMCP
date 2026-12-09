@@ -422,6 +422,12 @@ namespace LacertMCP.Cli.Commands
             {
                 var alwaysOn = ProbeAlwaysOnServer();
                 if (alwaysOn != null) results.Add(alwaysOn);
+
+                // 5e. Which tax year sign-in asks Lacerte for, and whether that
+                //     year's Lacerte is installed (register / login / the server
+                //     share one rule: TaxYearDefault).
+                var signInYear = ProbeSignInTaxYear(Env, CliTaxYear.InstallJsonPath(), DateTime.UtcNow);
+                if (signInYear != null) results.Add(signInYear);
             }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
@@ -932,6 +938,52 @@ namespace LacertMCP.Cli.Commands
                 "not answering at http://localhost:" + port + "/healthz; " + configured,
                 "Start it from a normal (not admin) PowerShell: wscript.exe \"" + launcherPath + "\" (or sign out of Windows and back in). " +
                 "If Windows says VBScript or Windows Script Host is not available, tell the developer.");
+        }
+
+        /// <summary>
+        /// The tax year <c>register</c>, <c>login</c> and the server sign in for, with a
+        /// warning when that year's Lacerte is not installed under the data root (the
+        /// SDK then answers LacerteTaxSetupRequired). Null when there is nothing to
+        /// say: no configured year, no install.json and no installed year found.
+        /// </summary>
+        public static ProbeResult? ProbeSignInTaxYear(Func<string, string?> env, string? installJsonPath, DateTime utcNow)
+        {
+            const string Name = "Sign-in tax year";
+            try
+            {
+                var choice = CliTaxYear.Resolve(null, env, installJsonPath, utcNow);
+                CliTaxYear.ReadInstallJson(installJsonPath, out _, out var installRoot);
+                var envRoot = env(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar);
+                var dataRoot = LacertMCP.Server.Session.TaxYearDefault.DataRoot(string.IsNullOrWhiteSpace(envRoot) ? installRoot : envRoot);
+                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYears(dataRoot);
+                var hasInstall = !string.IsNullOrEmpty(installJsonPath) && File.Exists(installJsonPath);
+                var installedText = string.Join(", ", installed);
+
+                if (!choice.IsExplicit && installed.Count == 0)
+                {
+                    if (!hasInstall) return null;
+                    return new ProbeResult(Name, ProbeStatus.Warn,
+                        "no installed Lacerte year found under " + dataRoot + "; sign-in will try " + string.Join(", then ", choice.Candidates),
+                        "If Lacerte's data is elsewhere, re-run install-http.ps1 with -DataRoot <folder>; or choose the year with -DefaultTaxYear <yyyy>.");
+                }
+                if (choice.IsExplicit && installed.Count > 0 && !installed.Contains(choice.Year))
+                {
+                    return new ProbeResult(Name, ProbeStatus.Warn,
+                        choice.Year + " (" + choice.Source + "), but Lacerte " + choice.Year + " is not installed under " + dataRoot + " (installed: " + installedText + ")",
+                        "Sign-in for a year that isn't installed is answered with LacerteTaxSetupRequired. Install Lacerte " + choice.Year
+                        + ", or re-run install-http.ps1 with -DefaultTaxYear " + installed[0] + " (or -DefaultTaxYear 0 for the newest installed year).");
+                }
+                var detail = choice.Year + " (" + choice.Source + ")";
+                if (choice.IsExplicit && installed.Count > 0 && installed[0] > choice.Year)
+                {
+                    detail += "; a newer Lacerte (" + installed[0] + ") is installed: re-run install-http.ps1 to move the server to it, or pass -DefaultTaxYear " + choice.Year + " to stay";
+                }
+                return new ProbeResult(Name, ProbeStatus.Pass, detail);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static ProbeResult? ProbeAlwaysOnServer()

@@ -324,7 +324,7 @@ namespace LacertMCP.Server.Tools
                 name = "LACERTE_DEFAULT_TAX_YEAR",
                 required = "recommended",
                 defaultValue = "unset",
-                purpose = "Default tax year used when lacerte_set_context omits one.",
+                purpose = "Tax year for sign-in, and for lacerte_set_context when omitted.",
             },
             new
             {

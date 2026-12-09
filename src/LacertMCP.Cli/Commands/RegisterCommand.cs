@@ -3,6 +3,7 @@ using System.CommandLine;
 using LacertMCP.Cli.Storage;
 using LacertMCP.Server.Bridge;
 using LacertMCP.Server.Errors;
+using LacertMCP.Server.Session;
 
 namespace LacertMCP.Cli.Commands
 {
@@ -44,8 +45,9 @@ namespace LacertMCP.Cli.Commands
             var appNameOpt = new Option<string>("--app-name", () => DefaultAppName(),
                 "Friendly name shown in the Intuit consent dialog. Default: LACERTE_APP_NAME when set " +
                 "(so it matches the name the MCP server registers under), else \"" + FallbackAppName + "\".");
-            var taxYearOpt = new Option<int>("--tax-year", () => DateTime.UtcNow.Year - 1,
-                "Tax year the registration is scoped to. Defaults to the prior calendar year.");
+            var taxYearOpt = new Option<int?>("--tax-year", () => null,
+                "Tax year to sign in for. Default: the same year the server uses (LACERTE_DEFAULT_TAX_YEAR, " +
+                "else the newest Lacerte year installed under the data root); `lacerte-mcp default-year` shows it.");
             var resetOpt = new Option<bool>("--reset", () => false,
                 "Mint a fresh GUID even if one already exists. Forces a new Intuit consent ceremony.");
 
@@ -58,7 +60,7 @@ namespace LacertMCP.Cli.Commands
                 var appName = context.ParseResult.GetValueForOption(appNameOpt)!;
                 var taxYear = context.ParseResult.GetValueForOption(taxYearOpt);
                 var reset = context.ParseResult.GetValueForOption(resetOpt);
-                context.ExitCode = Run(appName, taxYear, reset);
+                context.ExitCode = Run(appName, CliTaxYear.Resolve(taxYear), reset, Registration.Register);
             });
 
             return cmd;
@@ -101,8 +103,17 @@ namespace LacertMCP.Cli.Commands
         /// so tests can pin the exit-code matrix without COM or interactive dialogs.
         /// </summary>
         public static int Run(string appName, int taxYear, bool reset, Func<string, string, int, int> ceremony)
+            => Run(appName, CliTaxYear.Explicit(taxYear), reset, ceremony);
+
+        /// <summary>
+        /// Same, with the tax year as a <see cref="TaxYearChoice"/>: a year nobody
+        /// named (detected) is checked by the SDK, which is asked for the next
+        /// candidate when it answers LacerteTaxSetupRequired.
+        /// </summary>
+        public static int Run(string appName, TaxYearChoice year, bool reset, Func<string, string, int, int> ceremony)
         {
             if (ceremony == null) throw new ArgumentNullException(nameof(ceremony));
+            if (year == null) throw new ArgumentNullException(nameof(year));
 
             var existing = AppIdStore.Get();
             Guid appId;
@@ -116,7 +127,7 @@ namespace LacertMCP.Cli.Commands
                 // Use `lacerte-mcp status --show-app-id` if a re-reveal is needed.
                 Console.WriteLine($"  AppID  : {AppIdStore.Mask(appId)}");
                 Console.WriteLine($"  AppName: {appName}");
-                Console.WriteLine($"  TaxYear: {taxYear}");
+                Console.WriteLine($"  TaxYear: {year.Year} ({year.Source})");
             }
             else
             {
@@ -138,13 +149,14 @@ namespace LacertMCP.Cli.Commands
                 Console.WriteLine();
                 Console.WriteLine("*** Save this GUID somewhere safe for backup. ***");
                 Console.WriteLine($"    Storage backend: {(AppIdStore.UsesCredentialManager ? "Windows Credential Manager" : AppIdStore.FallbackConfigPath)}");
+                Console.WriteLine($"  TaxYear: {year.Year} ({year.Source})");
             }
 
             Console.WriteLine();
-            return InvokeLiveRegister(appName, appId, taxYear, ceremony);
+            return InvokeLiveRegister(appName, appId, year, ceremony);
         }
 
-        private static int InvokeLiveRegister(string appName, Guid appId, int taxYear,
+        private static int InvokeLiveRegister(string appName, Guid appId, TaxYearChoice year,
             Func<string, string, int, int> ceremony)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
@@ -164,10 +176,10 @@ namespace LacertMCP.Cli.Commands
 
             // Same invocation shape as LacerteSessionManager.Register():
             // Registration.Register(appName, appId.ToString("D"), taxYear) → TPSDKStatus int.
-            int status;
+            TaxYearSignIn signIn;
             try
             {
-                status = ceremony(appName, appId.ToString("D"), taxYear);
+                signIn = TaxYearDefault.SignIn(year, y => ceremony(appName, appId.ToString("D"), y));
             }
             catch (LacerteSDKError ex) when (ex.StatusCode == SyntheticStatusCodes.BridgeUnavailable)
             {
@@ -200,7 +212,7 @@ namespace LacertMCP.Cli.Commands
                 return 1;
             }
 
-            return ReportCeremonyStatus(status);
+            return ReportCeremonyStatus(signIn);
         }
 
         /// <summary>
@@ -211,17 +223,31 @@ namespace LacertMCP.Cli.Commands
         /// <see cref="StatusCodes.GetStatusInfo"/>.
         /// </summary>
         internal static int ReportCeremonyStatus(int status, string verb = "consent ceremony")
+            => ReportCeremonyStatus(status, verb, null);
+
+        /// <summary>Same, naming the tax year(s) the SDK was asked for.</summary>
+        internal static int ReportCeremonyStatus(TaxYearSignIn signIn, string verb = "consent ceremony")
+            => ReportCeremonyStatus(signIn.Status, verb, signIn);
+
+        private static int ReportCeremonyStatus(int status, string verb, TaxYearSignIn? signIn)
         {
             var info = StatusCodes.GetStatusInfo(status);
             if (status == StatusCodes.AccessGranted)
             {
                 Console.WriteLine($"AccessGranted ({status}) — {verb} complete.");
+                if (signIn != null)
+                {
+                    Console.WriteLine(signIn.Tried.Count > 1
+                        ? $"Signed in for tax year {signIn.Year}. Lacerte reported that {string.Join(", ", System.Linq.Enumerable.Take(signIn.Tried, signIn.Tried.Count - 1))} is not set up on this PC."
+                        : $"Signed in for tax year {signIn.Year}.");
+                }
                 Console.WriteLine("The 24-hour sign-in ticket is live. Run `lacerte-mcp login` to refresh it");
                 Console.WriteLine("after it lapses; MCP tools can now reach the live SDK.");
                 return 0;
             }
 
             Console.Error.WriteLine($"FAIL: {verb} returned {info.Name} ({status}).");
+            if (signIn != null) Console.Error.WriteLine($"      {signIn.TriedNote}");
             Console.Error.WriteLine($"      {info.UserMessage}");
             if (!string.IsNullOrEmpty(info.Remediation))
             {

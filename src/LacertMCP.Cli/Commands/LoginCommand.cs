@@ -3,6 +3,7 @@ using System.CommandLine;
 using LacertMCP.Cli.Storage;
 using LacertMCP.Server.Bridge;
 using LacertMCP.Server.Errors;
+using LacertMCP.Server.Session;
 
 namespace LacertMCP.Cli.Commands
 {
@@ -35,8 +36,9 @@ namespace LacertMCP.Cli.Commands
             var appNameOpt = new Option<string>("--app-name", () => RegisterCommand.DefaultAppName(),
                 "Friendly name to pass to Register (must match the one used at first register). " +
                 "Default: LACERTE_APP_NAME when set, else \"" + RegisterCommand.FallbackAppName + "\".");
-            var taxYearOpt = new Option<int>("--tax-year", () => DateTime.UtcNow.Year - 1,
-                "Tax year scope for the login.");
+            var taxYearOpt = new Option<int?>("--tax-year", () => null,
+                "Tax year to sign in for. Default: the same year the server uses (LACERTE_DEFAULT_TAX_YEAR, " +
+                "else the newest Lacerte year installed under the data root); `lacerte-mcp default-year` shows it.");
 
             cmd.AddOption(appNameOpt);
             cmd.AddOption(taxYearOpt);
@@ -45,7 +47,7 @@ namespace LacertMCP.Cli.Commands
             {
                 var appName = context.ParseResult.GetValueForOption(appNameOpt)!;
                 var taxYear = context.ParseResult.GetValueForOption(taxYearOpt);
-                context.ExitCode = Run(appName, taxYear);
+                context.ExitCode = Run(appName, CliTaxYear.Resolve(taxYear), Registration.Register);
             });
 
             return cmd;
@@ -63,8 +65,13 @@ namespace LacertMCP.Cli.Commands
         /// matrix without COM or interactive dialogs.
         /// </summary>
         public static int Run(string appName, int taxYear, Func<string, string, int, int> ceremony)
+            => Run(appName, CliTaxYear.Explicit(taxYear), ceremony);
+
+        /// <summary>Same, with the tax year as a <see cref="TaxYearChoice"/> (see <see cref="RegisterCommand"/>).</summary>
+        public static int Run(string appName, TaxYearChoice year, Func<string, string, int, int> ceremony)
         {
             if (ceremony == null) throw new ArgumentNullException(nameof(ceremony));
+            if (year == null) throw new ArgumentNullException(nameof(year));
 
             var existing = AppIdStore.Get();
             if (!existing.HasValue)
@@ -80,7 +87,7 @@ namespace LacertMCP.Cli.Commands
             // GUID via `lacerte-mcp status --show-app-id` if a backup is needed.
             Console.WriteLine($"  AppID  : {AppIdStore.Mask(existing.Value)}");
             Console.WriteLine($"  AppName: {appName}");
-            Console.WriteLine($"  TaxYear: {taxYear}");
+            Console.WriteLine($"  TaxYear: {year.Year} ({year.Source})");
             Console.WriteLine();
 
             if (Environment.OSVersion.Platform != PlatformID.Win32NT)
@@ -97,10 +104,10 @@ namespace LacertMCP.Cli.Commands
             // would let a stale ticket lurk until tools return LoginExpired (9007).
             // Wired now (R6-05): the refresh either completes (AccessGranted, exit 0)
             // or fails loudly (exit 1 / 2) so the cron wrapper can alarm.
-            int status;
+            TaxYearSignIn signIn;
             try
             {
-                status = ceremony(appName, existing.Value.ToString("D"), taxYear);
+                signIn = TaxYearDefault.SignIn(year, y => ceremony(appName, existing.Value.ToString("D"), y));
             }
             catch (LacerteSDKError ex) when (ex.StatusCode == SyntheticStatusCodes.BridgeUnavailable)
             {
@@ -129,7 +136,7 @@ namespace LacertMCP.Cli.Commands
                 return 1;
             }
 
-            return RegisterCommand.ReportCeremonyStatus(status, verb: "login refresh");
+            return RegisterCommand.ReportCeremonyStatus(signIn, verb: "login refresh");
         }
     }
 }

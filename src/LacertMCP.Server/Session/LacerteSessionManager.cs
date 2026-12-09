@@ -118,6 +118,19 @@ namespace LacertMCP.Server.Session
         /// </summary>
         public int? DefaultTaxYear => _defaultTaxYear;
 
+        // LACERTE_DATA_ROOT as configured (null = C:\Lacerte): where the
+        // sign-in looks for the newest installed Lacerte year when no year is
+        // configured (TaxYearDefault).
+        private string? _dataRoot;
+
+        /// <summary>
+        /// The most recent sign-in attempt: which tax year(s) the SDK was asked
+        /// for, where that choice came from, and the status. Null before the
+        /// first attempt. Lets a "Lacerte setup required" answer say which year
+        /// it was about.
+        /// </summary>
+        public TaxYearSignIn? LastSignIn { get; private set; }
+
         // P15-030 — populated when mode resolution suppressed an operator's
         // preference (both LACERTE_LIVE=1 + LACERTE_SIMULATION=1, OR
         // LACERTE_LIVE=1 off-Windows). Null when the resolution was
@@ -406,6 +419,7 @@ namespace LacertMCP.Server.Session
             // range now also has the same ceiling as SetContext / the
             // validator ([2018, UtcNow.Year + 1]) — 2099 used to be accepted
             // here while the validator said it was ignored.
+            _dataRoot = TryGet(resolved, TaxYearDefault.DataRootEnvVar);
             var rawYear = TryGet(resolved, "LACERTE_DEFAULT_TAX_YEAR");
             if (!string.IsNullOrEmpty(rawYear)
                 && int.TryParse(rawYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y)
@@ -498,6 +512,8 @@ namespace LacertMCP.Server.Session
             var resolved = env ?? new Dictionary<string, string?>();
             Mode = SessionMode.Live;
             _appName = TryGet(resolved, "LACERTE_APP_NAME");
+            _dataRoot = TryGet(resolved, TaxYearDefault.DataRootEnvVar);
+            _defaultTaxYear = TaxYearDefault.Parse(TryGet(resolved, TaxYearDefault.EnvVar), DateTime.UtcNow);
             InitLiveDetailWriteSettings(resolved);
             _bridge = bridge;
             _sim = null;
@@ -542,10 +558,14 @@ namespace LacertMCP.Server.Session
             // F11 — wrap whole Register in WireLog so both sim + live paths
             // produce one log line. Args carry the app name + taxYear only
             // (no secrets — appId is the AppIdStore GUID, redacted-by-policy).
-            // P15-004 — taxYear fallback prefers LACERTE_DEFAULT_TAX_YEAR
-            // over the calendar year (which would silently file a 2026
-            // return on a TY24 install).
-            int taxYearArg = Context?.Year ?? _defaultTaxYear ?? DateTimeOffset.UtcNow.Year;
+            // The tax year the sign-in is asked for: the SAME rule as
+            // `lacerte-mcp register` / `login` (TaxYearDefault). Before
+            // 2026-12-09 the CLI asked for last calendar year and this method
+            // for the current one.
+            var yearChoice = TaxYearDefault.Resolve(
+                Context?.Year, "the active session context",
+                _defaultTaxYear?.ToString(CultureInfo.InvariantCulture), _dataRoot, DateTime.UtcNow);
+            int taxYearArg = yearChoice.Year;
             return await WireLog.Record<int>("Register",
                 new { appName = _appName ?? DefaultAppName, taxYear = taxYearArg },
                 async () =>
@@ -571,11 +591,6 @@ namespace LacertMCP.Server.Session
                                 ["reason"] = "No AppID minted. Run `lacerte-mcp register` first.",
                             });
                     }
-                    // Spec wants a tax year for Register; reuse Context.Year if
-                    // available, otherwise fall back to LACERTE_DEFAULT_TAX_YEAR
-                    // (P15-004), otherwise the current calendar year as a
-                    // last-resort lower bound.
-                    int taxYear = Context?.Year ?? _defaultTaxYear ?? DateTimeOffset.UtcNow.Year;
                     var appName = _appName ?? DefaultAppName;
                     // F12 — wrap in AutoReconnect for transient COM retries.
                     // P18 — opName threads through to AutoReconnect's
@@ -584,10 +599,15 @@ namespace LacertMCP.Server.Session
                     // (DECISIONS.md treats those as REQUIRING post-call
                     // verification — see "AutoReconnect transient-retry is
                     // unsafe for append-only wire ops" entry).
-                    int liveStatus = await AutoReconnect.WithRetry<int>(() =>
-                        Task.FromResult(_bridge.Register(appName, appId.Value.ToString("D"), taxYear)),
-                        opName: "Register")
-                        .ConfigureAwait(false);
+                    // A year nobody chose (detected or calendar) is checked by the
+                    // SDK itself: on LacerteTaxSetupRequired the next candidate
+                    // is asked. A configured or requested year is asked once.
+                    var signIn = await TaxYearDefault.SignInAsync(yearChoice, year =>
+                        AutoReconnect.WithRetry<int>(() =>
+                            Task.FromResult(_bridge.Register(appName, appId.Value.ToString("D"), year)),
+                            opName: "Register")).ConfigureAwait(false);
+                    LastSignIn = signIn;
+                    int liveStatus = signIn.Status;
                     if (liveStatus == StatusCodes.AccessGranted)
                     {
                         IsRegistered = true;
@@ -605,6 +625,9 @@ namespace LacertMCP.Server.Session
                 }
 
                 var simStatus = _sim!.Register();
+                LastSignIn = new TaxYearSignIn(
+                    simStatus == "AccessGranted" ? StatusCodes.AccessGranted : StatusCodes.NotSignedIn,
+                    yearChoice.Year, new[] { yearChoice.Year }, yearChoice.Source);
                 if (simStatus == "AccessGranted")
                 {
                     IsRegistered = true;

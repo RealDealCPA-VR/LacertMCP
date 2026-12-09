@@ -1620,10 +1620,11 @@ Starting point (2026-11-18 morning): reads every return type and creates clients
 ### AI preparation with human review (roadmap 2026-11-18: docs/plans/ai-preparation-roadmap.md)
 - [ ] Phase A: live verification on the Lacerte PC (checklists) + investigate reading calculated results (DATA6, Lacerte exports, ask Intuit).
 - [x] First live run finding (2026-12-07): SDK COM class is `LacerteSDK.Access.LacerteAccess`; lookup fixed (`SdkProgIds`), bridge calls moved from `dynamic` to `SdkInvoke`, `lacerte-mcp sdk-inspect`, doctor "Always-on server" row. Sim-only verification.
-- [ ] Release v0.2.11, then resume Phase A on the Lacerte PC from Stage 1 (`docs/plans/lacerte-pc-resume-prompt.md`). Check every bridge call name and argument count against the `sdk-inspect --factories` output in the second report.
+- [ ] Release v0.2.12, then resume Phase A on the Lacerte PC from Stage 1 (`docs/plans/lacerte-pc-resume-prompt.md`). Check every bridge call name and argument count against the `sdk-inspect --factories` output in the second report.
 - [x] `lacerte-mcp update` keeps the new version (exit 2) when the server wasn't answering before the update either, instead of rolling back (2026-12-07).
 - [x] Always-on server no longer crashes when it can't listen: stays up, retries every 30s, records the Windows error in `startup-error.txt`, doctor shows it (2026-12-07). Sim-verified in-process only.
 - [x] Why Windows refused the server's address on the Lacerte PC: with `http://+:8767/` reserved, `localhost:8767` is denied (code 5). Server now listens on the reserved address and checks the arrival address per request (2026-12-08). Wildcard branch verified on CI only.
+- [x] One sign-in tax year for server and CLI (`Session/TaxYearDefault`): configured, else newest installed Lacerte year, with the SDK ruling out a year that isn't set up; failures name the year tried; installer writes `LACERTE_DEFAULT_TAX_YEAR` (`-DefaultTaxYear`); `lacerte-mcp default-year`; doctor "Sign-in tax year" row (2026-12-09). Sim-verified only.
 - [x] No crash loops: fatal host error recorded + 10-minute hold; launcher backs off after 5 fast exits (2026-12-08).
 - [x] Decide: approval model -> proposal-then-approve (DECISIONS 2026-11-18).
 - [ ] Decide: first return type, who maps fields, §7216 / data-handling review.

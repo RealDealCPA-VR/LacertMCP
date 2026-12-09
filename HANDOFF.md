@@ -1,5 +1,16 @@
 # Handoff State
 
+## Last Session Summary (2026-12-09) — one sign-in tax year for server and CLI
+
+- Operator's three asks: the server's default year should match the CLI's (better: both use the newest installed Lacerte year); the installer should write `LACERTE_DEFAULT_TAX_YEAR`; the "Install Lacerte TY18+" message should say which year it tried.
+- Was: `register` / `login` defaulted to last calendar year, the server's `Register` to the current one.
+- Now: `Session/TaxYearDefault` picks the year for both (named year, else `LACERTE_DEFAULT_TAX_YEAR`, else newest `{YY}Tax` folder holding `OPTION{YY}` or `Setup{YY}`, else last calendar year then this one). For a year nobody chose, `LacerteTaxSetupRequired` moves to the next candidate; a configured year is asked once. `LacerteSessionManager.LastSignIn` records what was tried; the startup / Reconnect result and the CLI print "Tried tax year(s) ...". Status 204 text rewritten (DECISIONS 2026-12-09).
+- CLI: `--tax-year` has no fixed default; `CliTaxYear` also reads the always-on server's year and data root from `install.json`. New `lacerte-mcp default-year [--data-root] [--installed]`. Doctor has a "Sign-in tax year" row (warns when the configured year isn't installed).
+- Installer: `-DefaultTaxYear <yyyy>` (0 = back to automatic); writes `env("LACERTE_DEFAULT_TAX_YEAR")` into the launcher and `defaultTaxYear` / `defaultTaxYearPinned` into `install.json`. Not written in simulation unless given. A PC updated with `lacerte-mcp update` (launcher untouched) still agrees, because server and CLI detect the same year.
+- Tests 2429 passed, 11 skipped (two runs); build 0 errors. `default-year` and the doctor row were run with the built CLI against a sample folder tree.
+- **Not verified:** `install-http.ps1` itself was not run (needs Administrator; parse-checked, and its text is pinned by a test). Nothing ran against a real Lacerte: whether the SDK answers `LacerteTaxSetupRequired` for a year that isn't installed is an assumption. REGRESSION_CHECKLIST has the live items.
+- **Next:** commit and release v0.2.12 on the operator's go-ahead; on the office PC `lacerte-mcp update`, then `default-year`, `doctor`, `register`.
+
 ## Last Session Summary (2026-12-08) — listener cause found and fixed: listen on the reserved address
 
 - Office PC Run 3 (report + `fix-brief-for-coding-agent.md`, both untracked at the repo root; the repo is public): v0.2.10's `startup-error.txt` showed `HttpListenerException code 5` on `localhost:8767` and `127.0.0.1:8767`. The office agent's plain-HttpListener check as the same user: `http://+:8767/` OK, `localhost:8767` code 5, `localhost:8799` (no reservation) OK. So once the installer reserves `http://+:8767/`, Windows refuses localhost on that port even to the reservation's own user. The server has never listened on an installed PC.
