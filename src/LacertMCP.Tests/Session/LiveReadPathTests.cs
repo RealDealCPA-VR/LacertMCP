@@ -118,7 +118,7 @@ namespace LacertMCP.Tests.Session
             public bool ReturnsClientNumber = true;
         }
 
-        private static LacerteSessionManager NewLive(FakeDb db, StubBridge? bridge = null)
+        private static LacerteSessionManager NewLive(FakeDb db, ILacerteBridge? bridge = null)
         {
             var ctor = typeof(LacerteSessionManager).GetConstructor(
                 BindingFlags.NonPublic | BindingFlags.Instance, null,
@@ -499,7 +499,8 @@ namespace LacertMCP.Tests.Session
 
             var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.ReadTable(table, "ZZTEST1"));
 
-            Assert.Equal(StatusCodes.DBNotSupported, ex.StatusCode);
+            Assert.Equal(SyntheticStatusCodes.TableNotFound, ex.StatusCode);
+            Assert.Equal("TableNotFound", ex.StatusName);
             Assert.Contains("This is an error, not an empty result", (string)ex.Context["reason"]!);
             Assert.Contains("ZZTEST1-Detail-", string.Join(",", (string[])ex.Context["tablesTried"]!));
             Assert.DoesNotContain(db.Sql, q => q.Contains("[DATA"));   // the shared table was never asked
@@ -557,7 +558,7 @@ namespace LacertMCP.Tests.Session
 
             var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.ReadStates("ZZTEST1"));
 
-            Assert.Equal(StatusCodes.DBNotSupported, ex.StatusCode);
+            Assert.Equal(SyntheticStatusCodes.TableNotFound, ex.StatusCode);
             Assert.Empty(db.Sql);
         }
 
@@ -645,14 +646,16 @@ namespace LacertMCP.Tests.Session
         }
 
         // ---------------------------------------------------------------
-        // lacerte_client_create looks at what it created (first real-data
-        // run, TY2025: Success from the SDK, a DATA1 row over ODBC, and a
-        // client Lacerte neither listed nor opened)
+        // lacerte_client_create reports what the driver shows about the new
+        // client, and never calls it verified (TY2025: ZZTEST1 was in DATA1
+        // but not in Lacerte; ZZTEST2 passed every check and was not in
+        // Lacerte either). Live creates are off unless allowed (9025).
         // ---------------------------------------------------------------
 
         private static async Task<System.Text.Json.JsonElement> CreateZzTest2Async(FakeDb db)
         {
             using var mgr = NewLiveYear(db, 2025, newApis: true);
+            mgr.SdkCreateAllowed = true;
             mgr.SetContext(@"C:\Lacerte\25Tax\IData", 2025, 'I');
             var json = await new LacertMCP.Server.Tools.CreateClientTools(mgr).LacerteClientCreate(
                 "ZZTEST2", "Individual", "Test", "McpClient", "test@example.com");
@@ -665,10 +668,10 @@ namespace LacertMCP.Tests.Session
             => e.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
 
         [Fact]
-        public async Task ClientCreate_SkeletonRecord_IsReportedAsIncomplete_NotAsPlainSuccess()
+        public async Task ClientCreate_SkeletonRecord_NamesWhatIsMissing_AndIsNeverVerified()
         {
-            // What the PC showed: the new client is in DATA1, has no status row,
-            // and none of the per-client tables every real client has.
+            // What the PC showed for ZZTEST1: in DATA1, no status row, none of the
+            // per-client tables every real client has.
             var db = new FakeDb
             {
                 TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "REAL1-Detail", "REAL1-Detail-SubClientInfo" },
@@ -680,24 +683,28 @@ namespace LacertMCP.Tests.Session
             var result = await CreateZzTest2Async(db);
 
             Assert.Equal(StatusCodes.Success, result.GetProperty("statusCode").GetInt32());
-            Assert.False(result.GetProperty("verified").GetBoolean());
+            Assert.False(result.GetProperty("confirmedInLacerte").GetBoolean());
+            Assert.False(result.TryGetProperty("verified", out _));
+            Assert.False(result.TryGetProperty("verification", out _));
             // The number the SDK did not return is read from the roster.
             Assert.Equal("ZZTEST2", result.GetProperty("clientNumber").GetString());
             var warning = Str(result, "warning");
-            Assert.Contains("incomplete record", warning);
-            Assert.Contains("may not be visible in Lacerte", warning);
+            Assert.StartsWith("Created; not confirmed visible in Lacerte. The operator must check that Lacerte lists and opens ZZTEST2 before any write to it.", warning);
+            Assert.Contains("found a problem", warning);
             Assert.Contains("no status row", warning);
             Assert.Contains("detail tables do not exist", warning);
             Assert.Contains("Do not re-run the create", warning);
-            var v = result.GetProperty("verification");
-            Assert.True(v.GetProperty("inRoster").GetBoolean());
-            Assert.False(v.GetProperty("hasStatusRow").GetBoolean());
-            Assert.False(v.GetProperty("hasDetailTables").GetBoolean());
+            var c = result.GetProperty("checks");
+            Assert.True(c.GetProperty("inRoster").GetBoolean());
+            Assert.False(c.GetProperty("hasStatusRow").GetBoolean());
+            Assert.False(c.GetProperty("hasDetailTables").GetBoolean());
         }
 
         [Fact]
-        public async Task ClientCreate_CompleteRecord_IsVerified_AndStillAsksForALookInLacerte()
+        public async Task ClientCreate_PassingEveryCheck_IsStillNotConfirmed()
         {
+            // ZZTEST2 on the PC: roster row, status row and detail tables all there,
+            // and Lacerte still did not list or open it. Passing is not confirming.
             var db = new FakeDb
             {
                 TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "ZZTEST2-Detail", "ZZTEST2-Detail-SubClientInfo" },
@@ -708,14 +715,22 @@ namespace LacertMCP.Tests.Session
 
             var result = await CreateZzTest2Async(db);
 
-            Assert.True(result.GetProperty("verified").GetBoolean());
+            Assert.False(result.GetProperty("confirmedInLacerte").GetBoolean());
+            Assert.False(result.TryGetProperty("verified", out _));
+            Assert.False(result.TryGetProperty("note", out _));
             Assert.Equal("ZZTEST2", result.GetProperty("clientNumber").GetString());
-            Assert.Null(Str(result, "warning"));
-            Assert.Contains("confirm it opens in Lacerte", Str(result, "note"));
+            var warning = Str(result, "warning");
+            Assert.Contains("not confirmed visible in Lacerte", warning);
+            Assert.Contains("cannot confirm it", warning);
+            Assert.DoesNotContain("found a problem", warning);
+            var c = result.GetProperty("checks");
+            Assert.True(c.GetProperty("inRoster").GetBoolean());
+            Assert.True(c.GetProperty("hasStatusRow").GetBoolean());
+            Assert.True(c.GetProperty("hasDetailTables").GetBoolean());
         }
 
         [Fact]
-        public async Task ClientCreate_NotInTheRoster_IsReportedAsIncomplete()
+        public async Task ClientCreate_NotInTheRoster_SaysSo()
         {
             var db = new FakeDb
             {
@@ -725,20 +740,237 @@ namespace LacertMCP.Tests.Session
 
             var result = await CreateZzTest2Async(db);
 
-            Assert.False(result.GetProperty("verified").GetBoolean());
+            Assert.False(result.GetProperty("confirmedInLacerte").GetBoolean());
             Assert.Contains("not in the client list", Str(result, "warning"));
         }
 
         [Fact]
-        public async Task ClientCreate_WhenNothingCanBeReadBack_SaysNotConfirmed_NeverVerified()
+        public async Task ClientCreate_WhenNothingCanBeReadBack_SaysWhatWasNotChecked()
         {
             var db = new FakeDb { Answer = _ => throw new LacerteSDKError(StatusCodes.DBFNotAccessable) };
 
             var result = await CreateZzTest2Async(db);
 
-            Assert.False(result.GetProperty("verified").GetBoolean());
-            Assert.Contains("not confirmed", Str(result, "warning"));
-            Assert.DoesNotContain("incomplete record", Str(result, "warning"));
+            Assert.False(result.GetProperty("confirmedInLacerte").GetBoolean());
+            Assert.Contains("not confirmed visible in Lacerte", Str(result, "warning"));
+            Assert.Contains("Not checked: roster", Str(result, "warning"));
+            Assert.DoesNotContain("found a problem", Str(result, "warning"));
+        }
+
+        [Fact]
+        public async Task ClientCreate_Live_IsRefusedByDefault_AndNothingReachesTheSdk()
+        {
+            var bridge = new CountingCreateBridge();
+            var db = new FakeDb();
+            using var mgr = NewLive(db, bridge);
+            mgr.SetContext(@"C:\Lacerte\25Tax\IData", 2025, 'I');
+
+            var json = await new LacertMCP.Server.Tools.CreateClientTools(mgr).LacerteClientCreate(
+                "ZZTEST4", "Individual", "Test", "McpClient", "test@example.com");
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            Assert.False(doc.RootElement.GetProperty("success").GetBoolean(), json);
+            Assert.Equal(SyntheticStatusCodes.ClientCreateDisabled, doc.RootElement.GetProperty("statusCode").GetInt32());
+            Assert.Equal("ClientCreateDisabled", doc.RootElement.GetProperty("statusName").GetString());
+            Assert.Contains("LACERTE_ALLOW_SDK_CREATE=1", json);
+            Assert.Equal(0, bridge.Creates);
+            Assert.Empty(db.Sql);
+        }
+
+        [Fact]
+        public async Task ClientCreate_Live_DryRun_StillWorksWhenCreatesAreOff()
+        {
+            var bridge = new CountingCreateBridge();
+            using var mgr = NewLive(new FakeDb(), bridge);
+
+            var json = await new LacertMCP.Server.Tools.CreateClientTools(mgr).LacerteClientCreate(
+                "ZZTEST4", "Individual", "Test", "McpClient", "test@example.com", dryRun: true);
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            Assert.True(doc.RootElement.GetProperty("success").GetBoolean(), json);
+            Assert.Equal(0, bridge.Creates);
+        }
+
+        [Fact]
+        public async Task ClientCreateBulk_Live_IsRefusedBeforeAnyRow_ByDefault()
+        {
+            var bridge = new CountingCreateBridge();
+            using var mgr = NewLive(new FakeDb(), bridge);
+            var entries = new[]
+            {
+                new LacertMCP.Server.Tools.ClientCreateBulkTools.BulkCreateEntry { ClientId = "ZZA", TaxType = "Individual", FirstName = "A", LastName = "B", EmailId = "a@x.com" },
+                new LacertMCP.Server.Tools.ClientCreateBulkTools.BulkCreateEntry { ClientId = "ZZB", TaxType = "Individual", FirstName = "A", LastName = "B", EmailId = "b@x.com" },
+            };
+
+            var json = await new LacertMCP.Server.Tools.ClientCreateBulkTools(mgr).LacerteClientCreateBulk(entries);
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            Assert.False(doc.RootElement.GetProperty("success").GetBoolean(), json);
+            Assert.Equal(SyntheticStatusCodes.ClientCreateDisabled, doc.RootElement.GetProperty("statusCode").GetInt32());
+            Assert.Contains("\"entryCount\":2", json);
+            Assert.Equal(0, bridge.Creates);
+
+            // A dry run of the same batch still runs.
+            var dry = await new LacertMCP.Server.Tools.ClientCreateBulkTools(mgr).LacerteClientCreateBulk(entries, dryRun: true);
+            using var dryDoc = System.Text.Json.JsonDocument.Parse(dry);
+            Assert.True(dryDoc.RootElement.GetProperty("success").GetBoolean(), dry);
+            Assert.Equal(2, dryDoc.RootElement.GetProperty("result").GetProperty("succeededCount").GetInt32());
+            Assert.Equal(0, bridge.Creates);
+        }
+
+        [Fact]
+        public async Task ClientCreateBulk_Live_WhenAllowed_EveryRowCarriesTheWarning()
+        {
+            var db = new FakeDb
+            {
+                TableNames = new[] { "DATA1-Client Info", "DATA5-Status Info", "ZZA-Detail", "ZZB-Detail" },
+                Answer = sql => sql.Contains("C1_0 = 'ZZA'") ? Table(new[] { "C1_0" }, new object?[] { "ZZA" })
+                    : sql.Contains("C1_0 = 'ZZB'") ? Table(new[] { "C1_0" }, new object?[] { "ZZB" })
+                    : sql.Contains("[DATA5-Status Info]") ? Table(new[] { "C5_0" }, new object?[] { "ZZA" })
+                    : Table(new[] { "C1_0" }),
+            };
+            using var mgr = NewLive(db, new CountingCreateBridge());
+            mgr.SdkCreateAllowed = true;
+            var entries = new[]
+            {
+                new LacertMCP.Server.Tools.ClientCreateBulkTools.BulkCreateEntry { ClientId = "ZZA", TaxType = "Individual", FirstName = "A", LastName = "B", EmailId = "a@x.com" },
+                new LacertMCP.Server.Tools.ClientCreateBulkTools.BulkCreateEntry { ClientId = "ZZB", TaxType = "Individual", FirstName = "A", LastName = "B", EmailId = "b@x.com" },
+            };
+
+            var json = await new LacertMCP.Server.Tools.ClientCreateBulkTools(mgr).LacerteClientCreateBulk(entries);
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var r = doc.RootElement.GetProperty("result");
+            Assert.Equal(2, r.GetProperty("createdCount").GetInt32());
+            Assert.Contains("none is confirmed visible in Lacerte", Str(r, "warning"));
+            Assert.False(r.TryGetProperty("unverifiedCount", out _));
+            foreach (var row in r.GetProperty("rows").EnumerateArray())
+            {
+                Assert.False(row.GetProperty("confirmedInLacerte").GetBoolean());
+                Assert.False(row.TryGetProperty("verified", out _));
+                Assert.Contains("not confirmed visible in Lacerte", Str(row, "warning"));
+                Assert.True(row.GetProperty("checks").GetProperty("inRoster").GetBoolean());
+            }
+        }
+
+        [Fact]
+        public void SdkCreate_IsAllowedOnlyByTheEnvVarSetToOne()
+        {
+            LacerteSessionManager Make(string? value)
+            {
+                var ctor = typeof(LacerteSessionManager).GetConstructor(
+                    BindingFlags.NonPublic | BindingFlags.Instance, null,
+                    new[] { typeof(ILacerteBridge), typeof(IDictionary<string, string?>) }, null);
+                var env = new Dictionary<string, string?> { [LacerteSessionManager.SdkCreateEnvVar] = value };
+                return (LacerteSessionManager)ctor!.Invoke(new object?[] { new StubBridge(), env });
+            }
+            using (var on = Make("1")) Assert.True(on.SdkCreateAllowed);
+            using (var off = Make("true")) Assert.False(off.SdkCreateAllowed);
+            using (var unset = Make(null)) Assert.False(unset.SdkCreateAllowed);
+        }
+
+        [Fact]
+        public void TableNotFound_HasItsOwnStatus_WithTheSameContext()
+        {
+            var ex = LiveTables.Missing(2, "ZZTEST1", new[] { "ZZTEST1-Detail-SubClientInfo", "DATA2-Subclient Info" });
+            Assert.Equal(SyntheticStatusCodes.TableNotFound, ex.StatusCode);
+            Assert.Equal("TableNotFound", ex.StatusName);
+            Assert.Equal("ZZTEST1", ex.Context["clientNumber"]);
+            Assert.Contains("This is an error, not an empty result", (string)ex.Context["reason"]!);
+            Assert.Contains("lacerte_client_check", SyntheticStatusCodes.StatusTable[SyntheticStatusCodes.TableNotFound].Remediation);
+        }
+
+        // ---------------------------------------------------------------
+        // lacerte_client_check over the live read path
+        // ---------------------------------------------------------------
+
+        [Fact]
+        public async Task ClientCheck_Live_FlagsColumnsEmptyOnlyForTheSkeleton_NamesOnly()
+        {
+            // Five real clients with preparer (C1_90) and resident state (C1_91);
+            // the skeleton has neither, and no status row.
+            var roster = new List<object?[]>
+            {
+                new object?[] { "AAA1", "Ann", "P1", "CA" },
+                new object?[] { "BBB2", "Bob", "P1", "NY" },
+                new object?[] { "CCC3", "Cid", "P2", "TX" },
+                new object?[] { "DDD4", "Dee", "P1", "CA" },
+                new object?[] { "EEE5", "Eve", "P3", "WA" },
+                new object?[] { "ZZTEST2", "Test", null, "  " },
+            };
+            var cols = new[] { "C1_0", "C1_2", "C1_90", "C1_91" };
+            var db = new FakeDb
+            {
+                Answer = sql =>
+                {
+                    if (sql.Contains("[DATA1-Client Info]") && sql.Contains("C1_0 = 'ZZTEST2'")) return Table(cols, roster[5]);
+                    if (sql.Contains("[DATA1-Client Info]")) return Table(cols, roster.ToArray());
+                    if (sql.Contains("[DATA5-Status Info]") && sql.Contains("'ZZTEST2'")) return Table(new[] { "C5_0", "C5_3" });
+                    if (sql.Contains("[DATA5-Status Info]")) return Table(new[] { "C5_0", "C5_3" }, new object?[] { "X", 0 });
+                    throw NoSuchTable();
+                },
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var json = await new LacertMCP.Server.Tools.ClientsTools(mgr).LacerteClientCheck("ZZTEST2");
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var r = doc.RootElement.GetProperty("result");
+            Assert.Equal("gaps", r.GetProperty("finding").GetString());
+            Assert.Equal(5, r.GetProperty("sampleSize").GetInt32());
+            var tables = r.GetProperty("tables").EnumerateArray().ToList();
+            var data1 = tables.Single(t => t.GetProperty("table").GetInt32() == 1);
+            Assert.Equal(new[] { "C1_90", "C1_91" }, data1.GetProperty("emptyHereFilledElsewhere").EnumerateArray().Select(g => g.GetProperty("column").GetString()).ToArray());
+            var data5 = tables.Single(t => t.GetProperty("table").GetInt32() == 5);
+            Assert.False(data5.GetProperty("clientHasRows").GetBoolean());
+            Assert.Contains("no rows in status (DATA5)", r.GetProperty("summary").GetString());
+            // Names and counts only: no value of any client, and no other client's number.
+            foreach (var secret in new[] { "Ann", "P1", "CA", "AAA1", "BBB2" }) Assert.DoesNotContain("\"" + secret + "\"", json);
+        }
+
+        [Fact]
+        public async Task ClientCheck_Live_AClientLikeTheOthers_IsNothingFound_AndSaysThatProvesNothing()
+        {
+            var cols = new[] { "C1_0", "C1_2", "C1_90" };
+            var db = new FakeDb
+            {
+                Answer = sql =>
+                {
+                    if (sql.Contains("[DATA1-Client Info]") && sql.Contains("C1_0 = 'ZZTEST3'")) return Table(cols, new object?[] { "ZZTEST3", "Test", "P1" });
+                    if (sql.Contains("[DATA1-Client Info]"))
+                        return Table(cols, new object?[] { "AAA1", "Ann", "P1" }, new object?[] { "BBB2", "Bob", "P2" }, new object?[] { "CCC3", "Cid", "P1" }, new object?[] { "ZZTEST3", "Test", "P1" });
+                    if (sql.Contains("[DATA5-Status Info]")) return Table(new[] { "C5_0", "C5_3" }, new object?[] { "X", 1 });
+                    throw NoSuchTable();
+                },
+            };
+            using var mgr = NewLiveYear(db, 2025, newApis: true);
+
+            var json = await new LacertMCP.Server.Tools.ClientsTools(mgr).LacerteClientCheck("ZZTEST3");
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var r = doc.RootElement.GetProperty("result");
+            Assert.Equal("nothing found", r.GetProperty("finding").GetString());
+            Assert.Contains("does not prove Lacerte shows the client", r.GetProperty("summary").GetString());
+            Assert.Equal(3, r.GetProperty("sampleSize").GetInt32());
+        }
+
+        private sealed class CountingCreateBridge : ILacerteBridge
+        {
+            public int Creates;
+            public int Register(string appName, string appId, int taxYear) => StatusCodes.AccessGranted;
+            public void Dispose() { }
+            public IReadOnlyList<IReadOnlyDictionary<string, object?>> ListClients(string dataPath, int year, char module) => throw new NotSupportedException();
+            public IReadOnlyDictionary<string, object?>? ReadClient(string dataPath, int year, char module, string clientNumber) => throw new NotSupportedException();
+            public IReadOnlyList<IReadOnlyDictionary<string, object?>> ReadTable(string dataPath, int year, char module, int table, string? clientNumber = null, string? stateAbbrev = null) => throw new NotSupportedException();
+            public bool CanUseNewApis(string appId, int year, char module) => true;
+            public int WriteField(string appId, string dataPath, int year, char module, int table, int rowNum, string field, object? value) => StatusCodes.Success;
+            public int UpdateTaxReturn(string appId, string dataPath, int year, char module, int table, string clientNumber, string field, object? value, int? subClientId, string? stateAbbrev) => StatusCodes.Success;
+            public int WriteDetail(string appId, string dataPath, int year, char module, string clientNumber, DetailRow row, int? replaceIndex) => StatusCodes.Success;
+            public BridgeCreateClientResult CreateClient(string appId, string dataPath, int year, char module, string clientId, string taxType, string? firstName, string? lastName, string? emailId)
+            {
+                Creates++;
+                return new BridgeCreateClientResult(StatusCodes.Success, clientId);
+            }
         }
     }
 }

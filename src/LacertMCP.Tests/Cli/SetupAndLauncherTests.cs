@@ -292,18 +292,18 @@ namespace LacertMCP.Tests.Cli
         [Fact]
         public void Launcher_FromAnOlderInstaller_GetsTheTaxYear_AndAWorkingDirectory()
         {
-            var patched = LauncherPatch.Apply(OldLauncher, 2025, @"C:\Users\op\AppData\Local\LacertMCP", out var changes);
+            var patched = LacertMCP.Server.Startup.LauncherPatch.Apply(OldLauncher, 2025, @"C:\Users\op\AppData\Local\LacertMCP", out var changes);
 
             Assert.Equal(2, changes.Count);
             var lines = patched.Split(new[] { "\r\n" }, StringSplitOptions.None);
             Assert.Equal("sh.CurrentDirectory = \"C:\\Users\\op\\AppData\\Local\\LacertMCP\"", lines[3]);
             Assert.Contains("env(\"LACERTE_DEFAULT_TAX_YEAR\") = \"2025\"", lines);
             Assert.True(Array.IndexOf(lines, "env(\"LACERTE_DEFAULT_TAX_YEAR\") = \"2025\"") < Array.IndexOf(lines, "fastExits = 0"));
-            Assert.Equal("2025", LauncherPatch.EnvValues(patched)["LACERTE_DEFAULT_TAX_YEAR"]);
-            Assert.Equal(@"C:\Lacerte", LauncherPatch.EnvValues(patched)["LACERTE_DATA_ROOT"]);
+            Assert.Equal("2025", LacertMCP.Server.Startup.LauncherPatch.EnvValues(patched)["LACERTE_DEFAULT_TAX_YEAR"]);
+            Assert.Equal(@"C:\Lacerte", LacertMCP.Server.Startup.LauncherPatch.EnvValues(patched)["LACERTE_DATA_ROOT"]);
 
             // A second pass has nothing left to add.
-            Assert.Equal(patched, LauncherPatch.Apply(patched, 2025, @"C:\Users\op\AppData\Local\LacertMCP", out var again));
+            Assert.Equal(patched, LacertMCP.Server.Startup.LauncherPatch.Apply(patched, 2025, @"C:\Users\op\AppData\Local\LacertMCP", out var again));
             Assert.Empty(again);
         }
 
@@ -311,12 +311,12 @@ namespace LacertMCP.Tests.Cli
         public void Launcher_AYearSomeoneSet_IsNeverChanged_AndSimulationGetsNoYear()
         {
             var pinned = OldLauncher.Replace("fastExits = 0", "env(\"LACERTE_DEFAULT_TAX_YEAR\") = \"2024\"\r\nfastExits = 0");
-            var patched = LauncherPatch.Apply(pinned, 2025, null, out var changes);
+            var patched = LacertMCP.Server.Startup.LauncherPatch.Apply(pinned, 2025, null, out var changes);
             Assert.Empty(changes);
             Assert.Equal(pinned, patched);
 
             var sim = OldLauncher.Replace("env(\"LACERTE_LIVE\") = \"1\"", "env(\"LACERTE_SIMULATION\") = \"1\"");
-            LauncherPatch.Apply(sim, 2025, null, out var simChanges);
+            LacertMCP.Server.Startup.LauncherPatch.Apply(sim, 2025, null, out var simChanges);
             Assert.Empty(simChanges);
         }
 
@@ -324,7 +324,7 @@ namespace LacertMCP.Tests.Cli
         public void Launcher_ThatIsNotOurs_IsLeftAlone()
         {
             const string other = "MsgBox \"hello\"\r\n";
-            Assert.Equal(other, LauncherPatch.Apply(other, 2025, @"C:\x", out var changes));
+            Assert.Equal(other, LacertMCP.Server.Startup.LauncherPatch.Apply(other, 2025, @"C:\x", out var changes));
             Assert.Empty(changes);
         }
 
@@ -334,7 +334,7 @@ namespace LacertMCP.Tests.Cli
             var path = Path.Combine(_dir, "LacertMCP.vbs");
             File.WriteAllText(path, OldLauncher, Encoding.Unicode);
 
-            var changes = LauncherPatch.ApplyToFile(path, 2025, _dir, out var error);
+            var changes = LacertMCP.Server.Startup.LauncherPatch.ApplyToFile(path, 2025, _dir, out var error);
 
             Assert.Null(error);
             Assert.Equal(2, changes.Count);
@@ -344,7 +344,7 @@ namespace LacertMCP.Tests.Cli
             // The updater still recognises it as this install's launcher.
             Assert.Equal(8767, LauncherService.Parse(path, File.ReadAllText(path), @"C:\Users\op\AppData\Local\LacertMCP\server")!.Port);
 
-            Assert.Empty(LauncherPatch.ApplyToFile(Path.Combine(_dir, "missing.vbs"), 2025, _dir, out var missing));
+            Assert.Empty(LacertMCP.Server.Startup.LauncherPatch.ApplyToFile(Path.Combine(_dir, "missing.vbs"), 2025, _dir, out var missing));
             Assert.NotNull(missing);
         }
 

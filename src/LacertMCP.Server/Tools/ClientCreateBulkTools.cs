@@ -126,7 +126,7 @@ namespace LacertMCP.Server.Tools
         }
 
         [McpServerTool]
-        [Description("Bulk-create N clients in the active datapath/taxYear/module from one MCP call — the canonical tool for REQUIREMENTS.md #3 (bootstrap clients from a CSV roster) instead of looping lacerte_client_create per row. Each entry mirrors the single-create args ({clientId, taxType, firstName, lastName, emailId} — all required) and runs the identical validation + TaxType canonicalization before hitting the session chokepoint (registration gate, read-only rejection, dry-run undo, and idempotency cache all still apply per row). Aggregates per-row outcomes into {requestedCount, processedCount, succeededCount, failedCount, skippedCount, stoppedEarly, rows[]}. Default continueOnError=false stops at the first failure and marks the remainder skipped; pass continueOnError=true to collect every row's status (e.g. to surface ALL duplicate clientIds in one pass). dryRun=true validates and simulates every row then rolls back: dry-run rows report wouldCreate=true with clientNumber=null (a dry run cannot mint a real ClientNumber — both sim and live agree per R6-22). When idempotencyKey is supplied it acts as a prefix — each row uses '{prefix}-{index}-{clientId}' (POSITIONAL: a retry must resubmit the same entries[] in the same order) so resubmitting the same batch replays already-created rows from cache with their original clientNumbers instead of minting duplicates. entries.Length is capped at 100 by default (creates are heavier than field writes; override via LACERTE_BULK_CREATE_MAX env var); larger batches throw 9020 BulkBatchTooLarge before any row runs. An entries[] that repeats a clientId (case-insensitive) is rejected with 9017 InvalidArgument (context.duplicates lists each index) before any row runs, in dry-run and commit alike. Honors MCP cancellation between rows: a cancelled call stops early and returns a partial envelope with stoppedEarly=true and processedCount.")]
+        [Description("Bulk-create N clients in the active datapath/taxYear/module from one MCP call — the canonical tool for REQUIREMENTS.md #3 (bootstrap clients from a CSV roster) instead of looping lacerte_client_create per row. Each entry mirrors the single-create args ({clientId, taxType, firstName, lastName, emailId} — all required) and runs the identical validation + TaxType canonicalization before hitting the session chokepoint (registration gate, read-only rejection, dry-run undo, and idempotency cache all still apply per row). Aggregates per-row outcomes into {requestedCount, processedCount, succeededCount, failedCount, skippedCount, stoppedEarly, rows[]}. Default continueOnError=false stops at the first failure and marks the remainder skipped; pass continueOnError=true to collect every row's status (e.g. to surface ALL duplicate clientIds in one pass). dryRun=true validates and simulates every row then rolls back: dry-run rows report wouldCreate=true with clientNumber=null (a dry run cannot mint a real ClientNumber — both sim and live agree per R6-22). When idempotencyKey is supplied it acts as a prefix — each row uses '{prefix}-{index}-{clientId}' (POSITIONAL: a retry must resubmit the same entries[] in the same order) so resubmitting the same batch replays already-created rows from cache with their original clientNumbers instead of minting duplicates. entries.Length is capped at 100 by default (creates are heavier than field writes; override via LACERTE_BULK_CREATE_MAX env var); larger batches throw 9020 BulkBatchTooLarge before any row runs. An entries[] that repeats a clientId (case-insensitive) is rejected with 9017 InvalidArgument (context.duplicates lists each index) before any row runs, in dry-run and commit alike. Honors MCP cancellation between rows: a cancelled call stops early and returns a partial envelope with stoppedEarly=true and processedCount. In LIVE mode a real batch is refused before any row with 9025 ClientCreateDisabled unless the server runs with LACERTE_ALLOW_SDK_CREATE=1 (dry runs and simulation always run). Created rows are never reported as verified: each carries confirmedInLacerte=false, a warning and `checks`, and the envelope a `warning`; the operator must check each client in Lacerte before any write.")]
         public Task<string> LacerteClientCreateBulk(
             [Description("Array of per-row creates. Each entry: {clientId, taxType, firstName, lastName, emailId} — all five required, mirroring lacerte_client_create. Empty array returns a no-op envelope with requestedCount=0. Capped at 100 entries by default (override via LACERTE_BULK_CREATE_MAX env var); exceeding the cap throws 9020 BulkBatchTooLarge before any row runs.")] BulkCreateEntry[] entries,
             [Description("If true, validate + simulate every create then roll back without persisting. Each dry-run row reports wouldCreate=true and clientNumber=null — a dry run cannot mint a real ClientNumber, so never treat a dry-run row as having allocated one.")] bool dryRun = false,
@@ -170,6 +170,15 @@ namespace LacertMCP.Server.Tools
                 }
 
                 entries ??= Array.Empty<BulkCreateEntry>();
+
+                // Live SDK creates are off by default (9025): refuse the whole batch
+                // before any row, rather than failing up to 100 rows one by one.
+                // Each create the SDK made on TY2025 left a record Lacerte can't
+                // show and nothing can remove. Dry runs and simulation still run.
+                if (!dryRun && entries.Length > 0)
+                {
+                    _session.RequireSdkCreateAllowed("ClientCreateBulk", entries.Length);
+                }
 
                 // -----------------------------------------------------------
                 // Blast-radius brake (P17-008 pattern). Fail-CLOSED at the
@@ -414,22 +423,15 @@ namespace LacertMCP.Server.Tools
                     }
                 }
 
-                // A create the SDK reported as Success is not reported as a bare
-                // success (first real-data run: such a client was in DATA1 but not
-                // in Lacerte). Each created row says what could be confirmed. Done
-                // after the batch so the driver's table list is read once, when
-                // every client of the batch exists.
-                int unverifiedCount = 0;
+                // A create is never reported as verified (see lacerte_client_create:
+                // ZZTEST2 passed every ODBC check and Lacerte did not show it). Each
+                // created row carries the checks and a warning; the batch carries
+                // one warning. Done after the batch so the driver's table list is
+                // read once, when every client of the batch exists.
                 for (int c = 0; c < created.Count; c++)
                 {
                     var made = created[c];
                     var check = await _session.CheckCreatedClient(made.ClientId, made.Number, CancellationToken.None, freshTableList: c == 0).ConfigureAwait(false);
-                    if (!check.Complete) unverifiedCount++;
-                    string? warning = check.Complete ? null
-                        : check.NotChecked.Count == 0
-                            ? "Created as an incomplete record; it may not be visible in Lacerte: " + check.Missing() + ". Do not write to this client."
-                            : "Created, but not confirmed: " + string.Join("; ", check.NotChecked) + " could not be checked"
-                              + (check.Missing().Length > 0 ? "; " + check.Missing() : string.Empty) + ".";
                     rows[made.Row] = new
                     {
                         index = made.Index,
@@ -439,12 +441,19 @@ namespace LacertMCP.Server.Tools
                         statusName = made.StatusName,
                         clientNumber = check.ClientNumber ?? made.Number,
                         wouldCreate = false,
-                        verified = check.Complete,
-                        warning,
+                        confirmedInLacerte = false,
+                        warning = check.Warning(made.ClientId, brief: true),
+                        checks = new
+                        {
+                            inRoster = check.InRoster,
+                            hasStatusRow = check.HasStatusRow,
+                            hasDetailTables = check.HasDetailTables,
+                            notChecked = check.NotChecked,
+                        },
                     };
                 }
-                string? verificationWarning = unverifiedCount == 0 ? null
-                    : unverifiedCount + " created client(s) could not be confirmed as complete (see each row's warning). Ask the operator to look for them in Lacerte before writing to them. Do not re-run those rows (DuplicateClient).";
+                string? warning = created.Count == 0 ? null
+                    : created.Count + " client(s) created; none is confirmed visible in Lacerte. The operator must check that Lacerte lists and opens each one before any write to it. The `checks` on each row cannot confirm it. Do not re-run those rows (DuplicateClient).";
 
                 object? firstFailure = null;
                 if (firstFailureIndex.HasValue)
@@ -483,8 +492,8 @@ namespace LacertMCP.Server.Tools
                     succeededCount,
                     failedCount,
                     skippedCount,
-                    unverifiedCount,
-                    verificationWarning,
+                    createdCount = created.Count,
+                    warning,
                     stoppedEarly,
                     firstFailureIndex,
                     firstFailure,

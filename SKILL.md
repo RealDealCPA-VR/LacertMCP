@@ -6,7 +6,7 @@ description: |
 
 # Lacerte MCP — operator skill
 
-You drive Intuit Lacerte tax software through a stdio MCP server exposing 53 tools, all named `lacerte_*`. This skill grounds you in the conventions, the catalog, the error space, and the recovery recipes so you can use the surface deterministically without trial and error.
+You drive Intuit Lacerte tax software through a stdio MCP server exposing 54 tools, all named `lacerte_*`. This skill grounds you in the conventions, the catalog, the error space, and the recovery recipes so you can use the surface deterministically without trial and error.
 
 ---
 
@@ -148,7 +148,7 @@ Error:
 
 ---
 
-## Tool catalog (53 tools)
+## Tool catalog (54 tools)
 
 Format: `lacerte_<name>(args) → return shape — purpose`.
 
@@ -161,11 +161,12 @@ Format: `lacerte_<name>(args) → return shape — purpose`.
 - `lacerte_list_datapaths() → { root, rootExists, count, rows: [{ path, taxYear, module, moduleName }], datapaths, hint? }` — discover `{YY}Tax\{Module}Data` under `LACERTE_DATA_ROOT` (default `C:\Lacerte`). `hint` non-null when scan returns zero rows.
 - `lacerte_health() → { mode, status, heartbeatPath?, heartbeatSeconds? }` — reachability probe.
 
-### Read (14 tools)
+### Read (15 tools)
 
 - `lacerte_client_list(nameFilter?: string, limit?: int, offset?: int) → { rows, total, limit, offset, hasMore, nextOffset, count, clients }` — list clients in active context. `nameFilter` is case-insensitive SUBSTRING against C1_1 AND C1_2 (Individual) or C1_1 only (entity). Prefer `lacerte_client_find` for name resolution.
 - `lacerte_client_read(clientNumber: string) → { clientNumber, found, client, hint? }` — read one DATA1 row. Envelope is never null; check `found` (not the top-level result).
 - `lacerte_client_find(name: string, limit?: int) → { matches: [{ clientNumber, clientId, firstName, lastName, email }], total, truncated, didYouMean? }` — resolve a name to ClientNumber(s). Multi-word input (`"John Smith"`, `"Smith, John"`) matches when every word appears in the first or last name. Call BEFORE `lacerte_client_read` / `lacerte_field_write` when the operator gave you a name instead of a ClientNumber. `didYouMean` carries up to 3 Levenshtein-closest names on a 0-match query.
+- `lacerte_client_check(clientNumber: string, sampleSize?: int = 20) → { clientNumber, found, finding, summary, sampleSize, tables: [{ table, name, clientHasRows, sampledWithRows, sampledUnreadable, columnsCompared, emptyHereFilledElsewhere: [{ column, filledIn, of }], notChecked }] }` — read-only. Compares the client's DATA1 row and DATA5 rows with up to 50 other clients and lists columns filled for at least 90% of them but empty here. `finding`: `gaps` (probably a record Lacerte has not set up: do not write to it), `nothing found` (does NOT prove Lacerte shows the client), `not compared`. Column names and counts only. Use it on a client created through the SDK or one the operator can't see in Lacerte.
 - `lacerte_client_query(fieldName: string, op: string, value: string = "", table: int = 1, limit: int = 100, offset: int = 0) → { filter: { table, fieldName, op, value }, rows, total, limit, offset, returnedCount, hasMore, nextOffset }` — SERVER-SIDE filtered search over one DATA1..DATA7 table ("all clients missing an email"). Ops (case-insensitive): `eq` / `ne` / `contains` / `startsWith` (OrdinalIgnoreCase string compare) and `empty` / `notEmpty` (value ignored; empty = missing OR null OR `""`). `fieldName` must match row keys verbatim (`C1_3`, or injected meta keys `clientNumber` / `clientId` / `subClientId` / `stateAbbrev`). `total` is the MATCHED count; pagination applies to the filtered set. Prefer this over paging `lacerte_client_list` through your context window when you need a field-predicate subset.
 - `lacerte_client_summary(clientNumber: string, includeDetail: bool = false) → { summaryVersion, clientNumber, found, context, identity, counts, states, statesTruncated, flags, efStatus, cursors }` — one-call snapshot replacing 5-7 round-trips. Identity field set is FIXED per module.
 - `lacerte_export_client(clientNumber: string) → { uri: "lacerte://client/{clientNumber}", clientNumber, found, context: { dataPath, taxYear, module }, client, hint? }` — portable resource-style envelope with context echo. The context echo pins the (datapath, year, module) the row was resolved against.
@@ -188,8 +189,8 @@ Format: `lacerte_<name>(args) → return shape — purpose`.
 
 ### Create (2 tools)
 
-- `lacerte_client_create(clientId: string, taxType: string, firstName: string, lastName: string, emailId: string, dryRun: bool = false, idempotencyKey?: string) → { statusCode, statusName, clientNumber, clientId, dryRun }` — create new client. `clientId` ≤8 alphanumeric, normalized to uppercase. `taxType` must match the active module (e.g. `"Individual"` or `"1040"` for module I); accepted aliases canonicalize to the spec ReturnType. firstName/lastName/emailId all required per spec §4.
-- `lacerte_client_create_bulk(entries: [{ clientId, taxType, firstName, lastName, emailId }], dryRun: bool = false, continueOnError: bool = false, idempotencyKey?: string) → { requestedCount, processedCount, succeededCount, failedCount, skippedCount, stoppedEarly, rows[] }` — bulk-create N clients in one call (CSV-roster bootstrap). Each entry runs the identical single-create validation + TaxType canonicalization. Capped at 100 entries by default (creates are heavier than field writes; override `LACERTE_BULK_CREATE_MAX`). Per-row key shape: `{prefix}-{index}-{clientId}` (POSITIONAL) — a batch retry replays already-created rows from cache with their original clientNumbers instead of minting duplicates. Dry-run rows report `wouldCreate=true` with `clientNumber=null` (a dry run cannot mint a real ClientNumber).
+- `lacerte_client_create(clientId: string, taxType: string, firstName: string, lastName: string, emailId: string, dryRun: bool = false, idempotencyKey?: string) → { statusCode, statusName, clientNumber, clientId, dryRun, confirmedInLacerte: false, warning, checks }` — create new client. **Live: refused with 9025 ClientCreateDisabled unless the server runs with `LACERTE_ALLOW_SDK_CREATE=1`** (on TY2025 SDK-created clients did not show in Lacerte and cannot be removed); then ask the operator to create the client in Lacerte by hand and use `lacerte_client_find`. A real create is never confirmed: show the operator the `warning` and wait until they confirm Lacerte lists and opens the client before any write; never re-run a create that succeeded (DuplicateClient). `clientId` ≤8 alphanumeric, normalized to uppercase. `taxType` must match the active module (e.g. `"Individual"` or `"1040"` for module I); accepted aliases canonicalize to the spec ReturnType. firstName/lastName/emailId all required per spec §4.
+- `lacerte_client_create_bulk(entries: [{ clientId, taxType, firstName, lastName, emailId }], dryRun: bool = false, continueOnError: bool = false, idempotencyKey?: string) → { requestedCount, processedCount, succeededCount, failedCount, skippedCount, stoppedEarly, rows[] }` — bulk-create N clients in one call (CSV-roster bootstrap). Each entry runs the identical single-create validation + TaxType canonicalization. Capped at 100 entries by default (creates are heavier than field writes; override `LACERTE_BULK_CREATE_MAX`). Per-row key shape: `{prefix}-{index}-{clientId}` (POSITIONAL) — a batch retry replays already-created rows from cache with their original clientNumbers instead of minting duplicates. Dry-run rows report `wouldCreate=true` with `clientNumber=null` (a dry run cannot mint a real ClientNumber). Live: refused with 9025 before any row unless `LACERTE_ALLOW_SDK_CREATE=1`; created rows carry `confirmedInLacerte: false` and a `warning`, plus `createdCount` and a `warning` on the envelope.
 
 ### Discovery & schema (5 tools)
 

@@ -408,6 +408,7 @@ namespace LacertMCP.Tests.Session
         {
             var fake = new ScriptedBridge { CreateClientNumber = null };
             using var mgr = NewLiveManagerWithFake(fake);
+            mgr.SdkCreateAllowed = true;   // live SDK creates are off by default (9025)
             mgr.SetRegisteredForTest(true);
             mgr.SetContext(@"C:\Lacerte\24data", 2024, 'I');
             var json = await new CreateClientTools(mgr).LacerteClientCreate(
@@ -417,9 +418,11 @@ namespace LacertMCP.Tests.Session
             Assert.Equal(StatusCodes.Success, result.GetProperty("statusCode").GetInt32());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("clientNumber").ValueKind);
             // No ODBC driver here, so nothing about the new client can be read back:
-            // the create is reported as made but NOT confirmed, never as a bare success.
-            Assert.False(result.GetProperty("verified").GetBoolean());
-            Assert.Contains("not confirmed", result.GetProperty("warning").GetString());
+            // the create is reported as made but NOT confirmed, never as verified.
+            Assert.False(result.GetProperty("confirmedInLacerte").GetBoolean());
+            Assert.False(result.TryGetProperty("verified", out _));
+            Assert.Contains("not confirmed visible in Lacerte", result.GetProperty("warning").GetString());
+            Assert.Contains("Not checked: roster", result.GetProperty("warning").GetString());
             Assert.Contains("Do not re-run the create", result.GetProperty("warning").GetString());
             Assert.Contains("could not be read back", result.GetProperty("clientNumberHint").GetString());
         }

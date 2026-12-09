@@ -819,3 +819,24 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - Falling back from a missing per-client table to a shared table. A driver that answers a missing table with no rows would turn "this client's table is missing" into "0 rows".
 
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: that the driver's `GetSchema("Tables")` list is usable in-process; the table names for TY2021 to TY2024; the entity email column; whether a second `Register` call works while an earlier one hangs; whether `login` with a live ticket extends it; the name form of the ClientDataAccess component (the probe tries `.2025` and `.25`); what table name the SDK expects for field writes to tables 2 to 4.
+
+## 2026-12-09 — Round 4: live SDK creates off by default; a create is never "verified"; `lacerte_client_check`
+
+**Context:** `ZZTEST2` was created on the office PC with v0.2.13's checks. It passed all three (client-list row, status row, per-client detail tables) and Lacerte 2025 still did not show it. So no ODBC existence check can tell an SDK skeleton from a real client, and `verified: true` said more than the server knows. Each create leaves a record nobody can remove (the SDK has no delete), and the bulk tool can leave 100. Also from that run: `/healthz` checked a 2026 component (its first check ran before sign-in and the success was kept for good); the Startup launcher was never patched (the patch runs in the updater, and the updates so far were run by older CLIs); a missing per-client table said `DBNotSupported`, which reads like an unsupported module.
+
+**Chosen:**
+
+- **Creates off in live.** A real `lacerte_client_create` / `lacerte_client_create_bulk` is refused with `9025 ClientCreateDisabled` (bulk: before any row) unless the server runs with `LACERTE_ALLOW_SDK_CREATE=1`, exactly `1`. Dry runs and simulation are unchanged, so the two modes still answer alike on the happy path (simulation has no skeleton problem). The operator creates clients in Lacerte by hand; the test client for the PC runs is `ZZTEST3`, made by hand. Approved by the operator in the round-4 plan.
+- **Never "verified".** When creates are allowed, the result is `confirmedInLacerte: false` with a warning that starts "Created; not confirmed visible in Lacerte. The operator must check…", plus the `checks` (they can still find a problem). Same in both modes. `verified` and `verification` are gone from the create results; bulk reports `createdCount` and an envelope `warning`.
+- **`lacerte_client_check` (read-only).** Compares a client's DATA1 row and DATA5 rows with up to 20 other clients spread over the roster, and lists columns filled for at least 90% of them but empty for this one, plus "no status rows". Column names and counts only. "nothing found" keeps the step-1 wording: it does not prove Lacerte shows the client. 90% rather than 100% so one other skeleton in the sample (the PC has two) can't hide every gap.
+- **Health check year.** `/healthz` probes the component for `SignInTaxYear`: the year signed in to, else the sign-in rule (`TaxYearDefault`). The result is kept per year; a failure is re-checked after 30 s; a new year is always checked.
+- **Launcher.** The always-on server patches its own Startup launcher when it starts (only a launcher that starts this exe), so it no longer depends on which CLI ran the update. When it can't write the file it records why in `%APPDATA%\lacerte-mcp\launcher-patch.txt`; doctor's new "Startup launcher" row shows what is missing and that reason. `LauncherPatch` moved from the CLI to the server (`Startup/`), which the CLI already references.
+- **`TableNotFound (9205)`** for every `LiveTables.Missing` case (per-client and shared tables), with the same context (`table`, `tablesTried`, `reason`, `clientNumber`). The whole-firm walk skips it as it skipped `DBNotSupported`.
+
+**Rejected:**
+
+- Reading `PTDATAI25.db` from the server as the real check. It ties the server to an undocumented file Lacerte holds open, for one year and one module.
+- One more experimental create (`ZZTEST4`) with SocialSecurity, DisplayName or MultiYearGUID set. It might settle the question, but a failure is another permanent skeleton. Waiting for Intuit (`docs/plans/intuit-question-create-client.md`, now with the `ZZTEST2` result and those questions).
+- A strict 100% rule in `lacerte_client_check`. With `ZZTEST1` in the sample, `ZZTEST2` would show no gaps.
+
+**Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: whether the columns that differ between a skeleton and a real client are visible over ODBC at all (if not, `lacerte_client_check` says "nothing found" for `ZZTEST1`/`ZZTEST2`); that the server can write the launcher on the PC; the component name form for 2025.

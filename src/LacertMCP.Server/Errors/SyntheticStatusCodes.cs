@@ -172,6 +172,13 @@ namespace LacertMCP.Server.Errors
         // {proposalId, status, version, reason}.
         public const int ProposalConflict = 9024;
 
+        // 9025 — a real (non-dry-run) client create in LIVE mode while
+        // LACERTE_ALLOW_SDK_CREATE is not "1". On TY2025 every SDK create seen so
+        // far left a record Lacerte neither lists nor opens and that nothing can
+        // remove (ZZTEST1, ZZTEST2), so live creates are off by default. Dry runs
+        // and simulation still work. Context carries {op, reason, enableWith}.
+        public const int ClientCreateDisabled = 9025;
+
         // ---- 9100–9199: auth lifecycle ----
         // 9101 reserved for the architecture-doc cross-reference (re-auth surfacing path).
         // 9102 idempotency-conflict per session manager design in Todo.md task #31.
@@ -207,6 +214,12 @@ namespace LacertMCP.Server.Errors
         // not been restarted, so the server's PATH lacked the SDK folder. It used
         // to surface as DBNotSupported ("no such table") after minutes.
         public const int DataDriverNotLoaded = 9204;
+        // A DATA2–DATA7 read found none of the tables this year's data could hold
+        // the rows in (TY21+: one table per client, e.g. [ZZTEST1-Detail-SubClientInfo]).
+        // Until 2026-12 this was DBNotSupported, which reads as "this kind of
+        // table isn't supported" rather than "this client has no such table".
+        // Context carries {table, tablesTried, reason, clientNumber?}.
+        public const int TableNotFound = 9205;
 
         /// <summary>
         /// Synthetic code → <see cref="StatusInfo"/> table. Mirrors agent 05 §6 columns
@@ -341,6 +354,12 @@ namespace LacertMCP.Server.Errors
                 "The proposal is not in a state that allows this step, the version you passed is out of date, or its approval no longer matches its content. See context.status, context.version and context.reason.",
                 "Read the proposal with lacerte_proposal_get to see its current status and version. Agents edit only Draft / ReturnedForChanges proposals; only a person approves (control page or `lacerte-mcp proposal approve`); commit only an Approved proposal whose content hasn't changed since approval."),
 
+            [ClientCreateDisabled] = new StatusInfo(
+                "ClientCreateDisabled",
+                Severity.Error,
+                "Creating clients through the Lacerte SDK is turned off on this server. On Lacerte 2025 every SDK create seen so far left a record that Lacerte does not list or open, and the SDK cannot remove it. Nothing was created; dry runs still work.",
+                "Ask the operator to create the client in Lacerte by hand, then find it with lacerte_client_find. Do not retry the create. The operator can turn SDK creates back on with LACERTE_ALLOW_SDK_CREATE=1 (and a server restart), but only once Intuit has said how a created client becomes usable."),
+
             [ReAuthRequired] = new StatusInfo(
                 "ReAuthRequired",
                 Severity.Error,
@@ -380,6 +399,12 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "The Lacerte ODBC driver could not load Lacerte's client-data component in the server, so nothing can be read. This is not a missing table or client.",
                 "Ask the operator to restart Windows on the Lacerte PC (needed once after installing the Lacerte SDK: the installer adds its folder to PATH and running programs don't see it until a restart), then run `lacerte-mcp doctor`. Do not retry before that; the answer will be the same."),
+
+            [TableNotFound] = new StatusInfo(
+                "TableNotFound",
+                Severity.Error,
+                "The table this read needs does not exist in this year's data (see context.tablesTried). It is an error, not an empty result: a client Lacerte has fully set up has these tables.",
+                "Check the client number with lacerte_client_find. If it is right, the client may be one Lacerte has not set up (for example a client created through the SDK): ask the operator whether Lacerte lists and opens it. lacerte_client_check compares its records with other clients'."),
 
             [InternalServerError] = new StatusInfo(
                 "InternalServerError",

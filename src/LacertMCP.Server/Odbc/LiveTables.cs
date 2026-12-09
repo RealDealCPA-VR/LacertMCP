@@ -97,7 +97,8 @@ namespace LacertMCP.Server.Odbc
         /// <summary>
         /// Reads from the first candidate that exists. A table the driver
         /// reports as missing (<see cref="StatusCodes.DBNotSupported"/>) moves
-        /// to the next; when none exists the read FAILS, naming every table
+        /// to the next; when none exists the read FAILS with
+        /// <see cref="SyntheticStatusCodes.TableNotFound"/>, naming every table
         /// tried. It never answers "no rows" for a table that isn't there.
         /// </summary>
         /// <param name="query">Runs one SQL statement.</param>
@@ -139,9 +140,11 @@ namespace LacertMCP.Server.Odbc
                     + (client != null ? "; a client Lacerte has fully set up has these tables." : "."),
             };
             if (client != null) ctx["clientNumber"] = client;
+            // Its own status since 2026-12 (was DBNotSupported, which reads as
+            // "not supported" rather than "this table is not there").
             return inner == null
-                ? new LacerteSDKError(StatusCodes.DBNotSupported, ctx)
-                : new LacerteSDKError(StatusCodes.DBNotSupported, ctx, inner);
+                ? new LacerteSDKError(SyntheticStatusCodes.TableNotFound, ctx)
+                : new LacerteSDKError(SyntheticStatusCodes.TableNotFound, ctx, inner);
         }
     }
 }

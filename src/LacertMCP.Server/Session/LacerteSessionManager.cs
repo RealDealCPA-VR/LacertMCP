@@ -131,6 +131,23 @@ namespace LacertMCP.Server.Session
         /// </summary>
         public TaxYearSignIn? LastSignIn { get; private set; }
 
+        /// <summary>
+        /// The tax year Lacerte is signed in for: the last sign-in's year, or,
+        /// before any sign-in has finished, the year the next one will ask for
+        /// (the same <see cref="TaxYearDefault"/> rule as <see cref="Register"/>
+        /// and the CLI). The health check uses it to pick the year's data
+        /// component; with no year it used to pick the newest registered one
+        /// (2026 on the PC, where only 2024 and 2025 are installed).
+        /// </summary>
+        public int SignInTaxYear(DateTime utcNow)
+        {
+            var last = LastSignIn;
+            if (last != null) return last.Year;
+            return TaxYearDefault.Resolve(
+                Context?.Year, "the active session context",
+                _defaultTaxYear?.ToString(CultureInfo.InvariantCulture), _dataRoot, utcNow).Year;
+        }
+
         // P15-030 — populated when mode resolution suppressed an operator's
         // preference (both LACERTE_LIVE=1 + LACERTE_SIMULATION=1, OR
         // LACERTE_LIVE=1 off-Windows). Null when the resolution was
@@ -398,6 +415,8 @@ namespace LacertMCP.Server.Session
             _appName = TryGet(resolved, "LACERTE_APP_NAME");
             // FP-2 — LACERTE_LIVE_DETAIL_WRITES + backup directory.
             InitLiveDetailWriteSettings(resolved);
+            // LACERTE_ALLOW_SDK_CREATE — live SDK creates are off unless exactly "1".
+            SdkCreateAllowed = string.Equals(TryGet(resolved, SdkCreateEnvVar), "1", StringComparison.Ordinal);
             // Proposal approval model — LACERTE_REQUIRE_APPROVAL=1 makes the
             // direct write tools refuse real writes (only an approved
             // proposal's commit writes). Default off.
@@ -515,6 +534,8 @@ namespace LacertMCP.Server.Session
             _dataRoot = TryGet(resolved, TaxYearDefault.DataRootEnvVar);
             _defaultTaxYear = TaxYearDefault.Parse(TryGet(resolved, TaxYearDefault.EnvVar), DateTime.UtcNow);
             InitLiveDetailWriteSettings(resolved);
+            // LACERTE_ALLOW_SDK_CREATE — live SDK creates are off unless exactly "1".
+            SdkCreateAllowed = string.Equals(TryGet(resolved, SdkCreateEnvVar), "1", StringComparison.Ordinal);
             _bridge = bridge;
             _sim = null;
 
@@ -2220,6 +2241,10 @@ namespace LacertMCP.Server.Session
             // (here) + SimulateCreateClient's full TAPIStatus gate chain.
             RejectIfReadOnly(ctx, "CreateClient");
             if (args == null) throw new ArgumentNullException(nameof(args));
+            // Live SDK creates are off by default (9025): on TY2025 every one seen
+            // so far left a record Lacerte can't show and nothing can remove.
+            // Dry runs and simulation are not affected.
+            if (!dryRun) RequireSdkCreateAllowed("CreateClient");
             // R7-12 — bridge free-text rules (50-char name caps, control
             // chars) in BOTH modes; previously live-only.
             BridgeInputValidation.ValidateCreateClientText(

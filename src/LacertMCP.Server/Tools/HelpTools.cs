@@ -202,6 +202,7 @@ namespace LacertMCP.Server.Tools
                 "lacerte_client_list",
                 "lacerte_client_read",
                 "lacerte_client_find",
+                "lacerte_client_check",
                 "lacerte_client_query",
                 "lacerte_client_create",
                 "lacerte_client_create_bulk",
@@ -317,7 +318,7 @@ namespace LacertMCP.Server.Tools
                 name = "LACERTE_DATA_PATH",
                 required = "advisory",
                 defaultValue = "unset",
-                purpose = "Quoted in ODBC-error remediations. NOT auto-applied to session context — every session must still call lacerte_set_context.",
+                purpose = "Quoted in error remediations; NOT applied to the context (call lacerte_set_context).",
             },
             new
             {
@@ -345,14 +346,14 @@ namespace LacertMCP.Server.Tools
                 name = "LACERTE_HEARTBEAT_SECONDS",
                 required = "optional",
                 defaultValue = "30",
-                purpose = "Heartbeat JSON write cadence to %TEMP%/lacerte-mcp-heartbeat-{pid}.json. 0, negative, or unparseable disables; clamped to 86400 max.",
+                purpose = "Seconds between heartbeat files in %TEMP%; 0 disables.",
             },
             new
             {
                 name = "LACERTE_DATA_ROOT",
                 required = "optional",
                 defaultValue = "C:\\Lacerte",
-                purpose = "Root scanned by lacerte_list_datapaths when discovering {YY}Tax\\{Module}Data folders.",
+                purpose = "Lacerte root: install years, and lacerte_list_datapaths.",
             },
             new
             {
@@ -360,6 +361,13 @@ namespace LacertMCP.Server.Tools
                 required = "optional",
                 defaultValue = "off",
                 purpose = "1 enables live detail-row writes (dictionary-mapped Series/Code only). Off until verified on the Lacerte PC.",
+            },
+            new
+            {
+                name = "LACERTE_ALLOW_SDK_CREATE",
+                required = "optional",
+                defaultValue = "off",
+                purpose = "1 allows live client creates (else 9025).",
             },
             new
             {

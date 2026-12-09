@@ -37,7 +37,7 @@ namespace LacertMCP.Cli.Commands
             public Action<ServiceInfo> StartService { get; set; } = service => new LauncherService().Start(service);
             public Func<int, HealthzAnswer> Health { get; set; } = port => ServerHealth.Get(port);
             public Func<int, (bool Answered, bool Ok, string? Message)> Reconnect { get; set; } = port => ServerHealth.Reconnect(port);
-            public Func<string, int?, string?, List<string>> PatchLauncher { get; set; } = (path, year, dir) => LauncherPatch.ApplyToFile(path, year, dir, out _);
+            public Func<string, int?, string?, List<string>> PatchLauncher { get; set; } = (path, year, dir) => LacertMCP.Server.Startup.LauncherPatch.ApplyToFile(path, year, dir, out _);
             public Action<TimeSpan> Sleep { get; set; } = Thread.Sleep;
             public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
             /// <summary>How long the server gets to start answering at all.</summary>

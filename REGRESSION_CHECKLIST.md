@@ -214,8 +214,20 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] The wire log (with `LACERTE_DEBUG_WIRE=1`) is written under `%LOCALAPPDATA%\LacertMCP\logs`, not `C:\WINDOWS\system32\logs`.
 - [ ] `lacerte_client_find("<last name>")` finds Individual clients; `firstName` / `lastName` / `email` are filled from `C1_2` / `C1_4` / `C1_57`.
 - [ ] `lacerte_subclient_read` returns a client's dependents (TY2025, from `<ClientNumber>-Detail-SubClientInfo`).
-- [ ] State reads for a client return its rows; for a client with no state table the answer is a `DBNotSupported` error that lists `tablesTried`, never 0 rows.
+- [ ] State reads for a client return its rows; for a client with no state table the answer is an error that lists `tablesTried` (`TableNotFound (9205)` since v0.2.14, `DBNotSupported` before), never 0 rows.
 - [ ] The same three reads on TY2024 (per-client or shared tables: record which).
-- [ ] `lacerte_client_create` with client ID `ZZTEST2`: record `verified`, `verification` and `warning`, then whether Lacerte 2025 lists and opens the client. A skeleton record must come back with `verified: false` and the "incomplete record" warning.
+- ~~`lacerte_client_create` with client ID `ZZTEST2`~~: done on the office PC. All three ODBC checks passed and Lacerte 2025 did not show the client, so the checks cannot confirm a create. Replaced by the round-4 items below (SDK creates off, `lacerte_client_check`, test client `ZZTEST3` made by hand).
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
+
+### Round-4 live items (v0.2.14; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] Right after `lacerte-mcp update` (before any restart), doctor's "Startup launcher" row is green ("up to date: sign-in tax year 2025, working folder set") and there is no `%APPDATA%\lacerte-mcp\launcher-patch.txt`. If the server could not write the launcher, the row is yellow and shows the reason it recorded.
+- [ ] After a Windows restart, `/healthz`'s "Lacerte data access" check names the 2025 component (`ClientDataAccess.ClientDataAccess.2025` or `.25`), not 2026, and doctor's row names the same one.
+- [ ] A real `lacerte_client_create` (client ID `ZZGATE1`, a 60-character first name, so nothing can be created even if the refusal failed) returns `9025 ClientCreateDisabled`. A dry run of the same create still returns Success.
+- [ ] `lacerte_subclient_read` for `ZZTEST1` returns `TableNotFound (9205)` with `tablesTried`, not `DBNotSupported` and not 0 rows.
+- [ ] OPERATOR creates `ZZTEST3` in Lacerte 2025 Individual by hand; `lacerte_client_find("McpClient")` finds it.
+- [ ] `lacerte_client_check`: `ZZTEST3` gives "nothing found"; `ZZTEST1` and `ZZTEST2` give "gaps". If they give "nothing found" too, record it: ODBC does not show the difference, and a create stays unconfirmable.
+- [ ] Field write (brief Stage 4), map-diff and detail write (Stage 5) run against `ZZTEST3`.

@@ -423,6 +423,12 @@ namespace LacertMCP.Cli.Commands
                 var alwaysOn = ProbeAlwaysOnServer();
                 if (alwaysOn != null) results.Add(alwaysOn);
 
+                // 5d'. Its Startup launcher: does it have what a current installer
+                //      writes (sign-in tax year, working folder)? The server adds
+                //      them itself when it starts and records why it couldn't.
+                var launcherRow = ProbeStartupLauncher();
+                if (launcherRow != null) results.Add(launcherRow);
+
                 // 5e. Which tax year sign-in asks Lacerte for, and whether that
                 //     year's Lacerte is installed (register / login / the server
                 //     share one rule: TaxYearDefault).
@@ -1002,6 +1008,70 @@ namespace LacertMCP.Cli.Commands
                     detail += "; a newer Lacerte (" + installed[0] + ") is installed: re-run install-http.ps1 to move the server to it, or pass -DefaultTaxYear " + choice.Year + " to stay";
                 }
                 return new ProbeResult(Name, ProbeStatus.Pass, detail);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// For an <c>install-http.ps1</c> install: is the Startup launcher up to
+        /// date (the sign-in tax year and a working folder, which installers
+        /// before v0.2.12 did not write)? Says what is missing and, when the
+        /// server tried and failed to add it, why. Null when there is no
+        /// install.json or no launcher (the "Always-on server" row covers that).
+        /// </summary>
+        public static ProbeResult? ProbeStartupLauncher(string installJsonPath, string launcherPath, string serverDir, Func<string?> readServerStatus)
+        {
+            const string Name = "Startup launcher";
+            if (string.IsNullOrEmpty(installJsonPath) || !File.Exists(installJsonPath)) return null;
+            if (string.IsNullOrEmpty(launcherPath) || !File.Exists(launcherPath)) return null;
+            string text;
+            try
+            {
+                text = File.ReadAllText(launcherPath);
+            }
+            catch (Exception ex)
+            {
+                return new ProbeResult(Name, ProbeStatus.Warn, "could not be read (" + launcherPath + "): " + ex.Message,
+                    "Re-run install-http.ps1 as Administrator to write it again.");
+            }
+            var serverExe = Path.Combine(serverDir, LacertMCP.Server.Startup.LauncherPatch.ServerExeName);
+            if (!LacertMCP.Server.Startup.LauncherPatch.Launches(text, serverExe))
+            {
+                return new ProbeResult(Name, ProbeStatus.Warn, launcherPath + " does not start this install's server (" + serverExe + ")",
+                    "Re-run install-http.ps1 from this install's release as Administrator.");
+            }
+            var installRoot = Path.GetDirectoryName(Path.GetFullPath(installJsonPath));
+            var missing = LacertMCP.Server.Startup.LauncherPatch.MissingLines(text, installRoot);
+            string? recorded = null;
+            try { recorded = readServerStatus(); } catch (Exception) { recorded = null; }
+            if (missing.Count == 0)
+            {
+                var env = LacertMCP.Server.Startup.LauncherPatch.EnvValues(text);
+                var year = env.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.EnvVar, out var y) && !string.IsNullOrWhiteSpace(y) ? "sign-in tax year " + y : "no sign-in tax year (the server finds it)";
+                return new ProbeResult(Name, ProbeStatus.Pass, "up to date: " + year + ", working folder set (" + launcherPath + ")");
+            }
+            var detail = "missing " + string.Join(" and ", missing) + " (" + launcherPath + ")";
+            if (!string.IsNullOrWhiteSpace(recorded))
+            {
+                var oneLine = string.Join(" | ", recorded!.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+                return new ProbeResult(Name, ProbeStatus.Warn, detail + ". The server recorded why it could not add them: " + oneLine,
+                    "Run `lacerte-mcp setup` in a normal PowerShell (it adds them too). If that cannot write the file either, something on this PC blocks changes to it (security software?): re-run install-http.ps1 as Administrator.");
+            }
+            return new ProbeResult(Name, ProbeStatus.Warn, detail + ". The server adds them itself the next time it starts.",
+                "Run `lacerte-mcp setup` to add them now. The running server does not need them: it finds its tax year and working folder by itself; they matter from the next Windows sign-in.");
+        }
+
+        private static ProbeResult? ProbeStartupLauncher()
+        {
+            try
+            {
+                var installJson = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "install.json"));
+                var serverDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "server"));
+                return ProbeStartupLauncher(installJson, LacertMCP.Server.Startup.LauncherPatch.DefaultLauncherPath(), serverDir,
+                    () => LacertMCP.Server.Startup.LauncherPatch.ReadStatus(LacertMCP.Server.Startup.LauncherPatch.DefaultStatusPath));
             }
             catch (Exception)
             {

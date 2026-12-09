@@ -397,6 +397,78 @@ namespace LacertMCP.Server.Tools
             return $"No client name contains '{query}'. Closest matches: {string.Join(", ", ranked)}. If one of these is what you meant, re-call lacerte_client_find with that string.";
         }
 
+        // ---------------------------------------------------------------
+        // lacerte_client_check — is this client's record like everyone
+        // else's? On TY2025 an SDK-created client passed every existence
+        // check and Lacerte still did not show it; its records were nearly
+        // empty. This compares columns (names only) with a sample.
+        // ---------------------------------------------------------------
+
+        [McpServerTool]
+        [Description("Read-only. Compares one client's client-list row (DATA1) and status rows (DATA5) with those of a sample of other clients in the active context, and lists the COLUMNS that are filled for (nearly) every sampled client (at least 90%) but empty for this one, plus whether the client has no status rows at all. Use it on a client the operator cannot see in Lacerte, or one created through the SDK, before any write. Column names and counts only: no value and no other client's number is returned. finding is 'gaps' (probably a record Lacerte has not set up: do not write to it), 'nothing found' (which does NOT prove Lacerte shows the client: the columns Lacerte needs may not be visible over ODBC), or 'not compared' (too few other clients). Returns {clientNumber, found, finding, summary, sampleSize, tables:[{table, name, clientHasRows, sampledWithRows, columnsCompared, emptyHereFilledElsewhere:[{column, filledIn, of}], notChecked}]}.")]
+        public Task<string> LacerteClientCheck(
+            [Description("The ClientNumber to check (as lacerte_client_find returns it, e.g. ZZTEST1).")] string clientNumber,
+            [Description("How many other clients to compare with, spread over the client list. Default 20, 1 to 50.")] int? sampleSize = null,
+            CancellationToken cancellationToken = default)
+            => WrapToolHandler.Run(async () =>
+            {
+                var check = await _session.CheckClientRecords(clientNumber, sampleSize ?? LacerteSessionManager.ClientCheckDefaultSample, cancellationToken).ConfigureAwait(false);
+                if (check == null)
+                {
+                    return (object)new
+                    {
+                        clientNumber,
+                        found = false,
+                        hint = $"ClientNumber '{clientNumber}' is not in the client list of the active (datapath, year, module). Resolve it with lacerte_client_find.",
+                    };
+                }
+
+                string finding;
+                string summary;
+                if (check.FoundGaps)
+                {
+                    var gaps = check.Tables.Sum(t => t.EmptyHereFilledElsewhere.Count);
+                    var noRows = check.Tables.Where(LacertMCP.Server.Session.ClientRecordCheck.MissingRows).Select(t => t.Name).ToList();
+                    finding = "gaps";
+                    summary = check.ClientNumber + "'s records differ from the other clients': "
+                        + (gaps > 0 ? gaps + " column(s) are empty here but filled for (nearly) every sampled client" : string.Empty)
+                        + (gaps > 0 && noRows.Count > 0 ? "; " : string.Empty)
+                        + (noRows.Count > 0 ? "it has no rows in " + string.Join(" or ", noRows) + ", while the sampled clients do" : string.Empty)
+                        + ". It is probably a record Lacerte has not set up. Do not write to it; ask the operator whether Lacerte lists and opens it.";
+                }
+                else if (check.NothingCompared)
+                {
+                    finding = "not compared";
+                    summary = "Nothing could be compared (" + string.Join("; ", check.Tables.Select(t => t.Name + ": " + t.NotChecked)) + ").";
+                }
+                else
+                {
+                    finding = "nothing found";
+                    summary = "Nothing found: every column that is filled for the sampled clients is filled for " + check.ClientNumber
+                        + " too. That does not prove Lacerte shows the client (the columns Lacerte needs may not be visible over ODBC); only the operator looking in Lacerte can confirm it.";
+                }
+
+                return (object)new
+                {
+                    clientNumber = check.ClientNumber,
+                    found = true,
+                    finding,
+                    summary,
+                    sampleSize = check.SampleSize,
+                    tables = check.Tables.Select(t => new
+                    {
+                        table = t.Table,
+                        name = t.Name,
+                        clientHasRows = t.ClientHasRows,
+                        sampledWithRows = t.SampledWithRows,
+                        sampledUnreadable = t.SampledUnreadable,
+                        columnsCompared = t.ColumnsCompared,
+                        emptyHereFilledElsewhere = t.EmptyHereFilledElsewhere.Select(g => new { column = g.Column, filledIn = g.FilledIn, of = g.Of }).ToList(),
+                        notChecked = t.NotChecked,
+                    }).ToList(),
+                };
+            });
+
         // Iterative Levenshtein with two-row optimization. Sized for the
         // typical Lacerte roster (hundreds of clients, names <= 32 chars),
         // not for high-frequency hot-path use.

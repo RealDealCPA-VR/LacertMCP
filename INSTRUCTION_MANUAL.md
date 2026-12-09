@@ -333,7 +333,7 @@ To switch from live to sim mode, drop `LACERTE_LIVE` + `LACERTE_DATA_PATH` and a
 
 ## 7. Tool catalog
 
-The server registers 53 MCP tools (the authoritative categorization is `HelpTools.ToolsByCategory()`, kept in lock-step with the registered surface by a bidirectional parity test — `lacerte_help(topic: "tools")` reports the same 53). Each tool method is decorated with `[McpServerTool]` and lives under `src/LacertMCP.Server/Tools/` (plus `Prompts/PromptsCatalogTool.cs` for `lacerte_prompts`). The exact tool name on the wire is the snake_case form of the C# method name (e.g. `LacerteClientList` → `lacerte_client_list`). Discovery happens via `WithToolsFromAssembly()` in `Program.cs`.
+The server registers 54 MCP tools (the authoritative categorization is `HelpTools.ToolsByCategory()`, kept in lock-step with the registered surface by a bidirectional parity test — `lacerte_help(topic: "tools")` reports the same 53). Each tool method is decorated with `[McpServerTool]` and lives under `src/LacertMCP.Server/Tools/` (plus `Prompts/PromptsCatalogTool.cs` for `lacerte_prompts`). The exact tool name on the wire is the snake_case form of the C# method name (e.g. `LacerteClientList` → `lacerte_client_list`). Discovery happens via `WithToolsFromAssembly()` in `Program.cs`.
 
 Every tool returns one of two JSON envelope shapes (see `Errors/WrapToolHandler.cs`):
 
@@ -430,6 +430,19 @@ Resolves a plain-English client name to ClientNumber(s) in the active context. R
 - Required: `name: string` (non-empty).
 - Optional: `limit: int? = 20` (max 100, positive only).
 - Response: `{ matches: [{ clientNumber, clientId, firstName, lastName, email }], total, truncated, didYouMean? }`.
+
+#### `lacerte_client_check`
+
+Read-only. Compares one client's client-list row (DATA1) and status rows (DATA5) with those of a sample of other clients in the active context, and lists the columns that are filled for (nearly) every sampled client but empty for this one. Use it on a client the operator cannot see in Lacerte, or one created through the SDK, before any write. Added in v0.2.14 because a client the SDK created on TY2025 passed every existence check and Lacerte did not show it.
+
+- Required: `clientNumber: string`.
+- Optional: `sampleSize: int? = 20` (1..50; out of range is `9017 InvalidArgument`). The sample is spread over the whole client list, not the first N.
+- Response (client not in the client list): `{ clientNumber, found: false, hint }`.
+- Response: `{ clientNumber, found: true, finding, summary, sampleSize, tables: [{ table, name, clientHasRows, sampledWithRows, sampledUnreadable, columnsCompared, emptyHereFilledElsewhere: [{ column, filledIn, of }], notChecked }] }`.
+  - `finding: "gaps"`: a column at least 90% of the sampled clients have filled is empty here, or the client has no status rows while the sampled clients do. Probably a record Lacerte has not set up: do not write to it; ask the operator to look in Lacerte.
+  - `finding: "nothing found"`: no such column. This does **not** prove Lacerte shows the client: the columns Lacerte needs may not be visible over ODBC.
+  - `finding: "not compared"`: fewer than 3 other clients with rows in either table.
+- Column names and counts only: no value and no other client's number is returned. Empty means null or blank text; `0` and `false` count as filled. The 90% threshold (not 100%) keeps one other skeleton in the sample from hiding every gap.
 
 #### `lacerte_client_query`
 
@@ -571,13 +584,14 @@ Creates a new client in the active datapath/taxYear/module. Wraps `LacerteSessio
 
 - Required: `clientId: string` (≤ 8 chars, alphanumeric `^[A-Z0-9]+$`; lowercase accepted and normalized to uppercase), `taxType: string` (must match the active module — e.g. `"Individual"` or `"1040"` for I; the tool canonicalizes operator-aliased values to the spec strings before calling the SDK), `firstName: string`, `lastName: string`, `emailId: string`.
 - Optional: `dryRun: bool = false`, `idempotencyKey: string?`.
+- Live: a real create is refused with `9025 ClientCreateDisabled` (nothing reaches Lacerte) unless the server runs with `LACERTE_ALLOW_SDK_CREATE=1`. On TY2025 the clients the SDK created (`ZZTEST1`, `ZZTEST2`) did not show in Lacerte and cannot be removed. Dry runs and simulation are not affected. Ask the operator to create the client in Lacerte by hand, then use `lacerte_client_find`.
 - Response (dry run): `{ statusCode, statusName, clientNumber: null, clientId, dryRun: true }`.
-- Response (real create): `{ statusCode, statusName, clientNumber, clientId, dryRun: false, verified, verification: { inRoster, hasStatusRow, hasDetailTables, notChecked[] }, warning, note, clientNumberHint }`.
-  - `verified: true`: the client is in the client list (DATA1), has a status row (DATA5) and its detail tables exist. `note` still asks the operator to confirm it opens in Lacerte before the first write.
-  - `verified: false` with `warning` starting "Created as an incomplete record": the SDK's create went through but left a record Lacerte may not show (first real-data run, TY2025). Do not write to it; ask the operator to look in Lacerte; do not re-run the create (`DuplicateClient`). See README Troubleshooting, "A created client does not appear in Lacerte".
-  - `verified: false` with `warning` starting "Created, but not confirmed": one of the checks could not be read (`verification.notChecked`).
+- Response (real create): `{ statusCode, statusName, clientNumber, clientId, dryRun: false, confirmedInLacerte: false, warning, checks: { inRoster, hasStatusRow, hasDetailTables, notChecked[] }, clientNumberHint }`.
+  - A real create is never reported as verified. `warning` always starts "Created; not confirmed visible in Lacerte. The operator must check that Lacerte lists and opens {clientId} before any write to it." It adds "The checks also found a problem: …" when a check failed, and "Not checked: …" when one could not be read.
+  - `checks` is what the ODBC driver shows: the client is in the client list (DATA1), has a status row (DATA5), and its detail tables exist. These can find a problem but cannot confirm the client: `ZZTEST2` passed all three and Lacerte did not show it. `lacerte_client_check` compares the client's records with other clients'.
+  - Do not write to the client until the operator confirms it in Lacerte, and do not re-run the create (`DuplicateClient`). See README Troubleshooting, "A created client does not appear in Lacerte".
   - `clientNumber` is read from the client list when the SDK does not return it (on real data it equals the `clientId`).
-- `lacerte_client_create_bulk` reports the same per row (`verified`, `warning`) plus `unverifiedCount` and `verificationWarning` on the envelope.
+- `lacerte_client_create_bulk` is refused the same way (9025, before any row). When allowed it reports the same per row (`confirmedInLacerte: false`, `warning`, `checks`) plus `createdCount` and a `warning` on the envelope.
 
 Validation order:
 1. `clientId` non-empty and ≤ 8 chars (synthetic `9002 ClientIDTooLong` otherwise).
@@ -987,6 +1001,8 @@ Setup verification across OS / runtime, install, config, and identity probes. Ca
 
 On an `install-http.ps1` install doctor adds an **Always-on server** row: whether the server is answering at `http://localhost:<port>/healthz` and which mode `install.json` sets for it (with how to start it when it is not). The "Operating mode" row is the mode of the console you ran doctor in, not the server's. If the server is running but Windows refuses its address, the row is red and shows what the server recorded in `%APPDATA%\lacerte-mcp\startup-error.txt` (Windows error code, message, addresses tried); the server keeps running and retries every 30 seconds instead of exiting.
 
+It also adds a **Startup launcher** row: whether the Startup-folder `LacertMCP.vbs` has the sign-in tax year (`LACERTE_DEFAULT_TAX_YEAR`) and a working folder. Green: "up to date". Yellow: what is missing; the always-on server adds both itself when it starts (since v0.2.14; they are used from the next Windows sign-in), and when it cannot write the file it records why in `%APPDATA%\lacerte-mcp\launcher-patch.txt`, which the row shows. Fix: `lacerte-mcp setup`; if that cannot write the file either, re-run `install-http.ps1` as Administrator. Yellow also when the launcher starts another copy of the server.
+
 Exit-code contract:
 - **0** — every probe green, no warnings.
 - **1** — at least one probe failed (e.g. fresh checkout with no AppID; ODBC DSN missing).
@@ -1110,6 +1126,7 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_IDEMPOTENCY_PERSIST_PATH` | optional | `%APPDATA%/lacerte-mcp/idempotency-cache.json` | Override the persistence path. |
 | `LACERTE_SIM_EXPIRED` | testing only | unset | `1` simulates an expired 24h auth session. |
 | `LACERTE_LIVE_DETAIL_WRITES` | optional | unset (off) | `1` enables live detail-row writes through the Lacerte ODBC driver (separate worker process, per-client snapshot before the first write, read-back after each). Leave off until the REGRESSION_CHECKLIST "FP-2 live items" pass on the Lacerte PC; while off, live detail writes return 9202. |
+| `LACERTE_ALLOW_SDK_CREATE` | optional | unset (off) | `1` allows real live client creates. Off: `lacerte_client_create` and `lacerte_client_create_bulk` are refused with 9025 ClientCreateDisabled (dry runs and simulation still work), because on TY2025 the clients the SDK created did not show in Lacerte and cannot be removed. Only the exact string `1` turns it on. |
 | `LACERTE_REQUIRE_APPROVAL` | optional | unset (off) | `1` refuses real writes from `lacerte_field_write`, `lacerte_update_return`, `lacerte_detail_write` and their bulk forms (9023; dry runs still work): data reaches a return only through an approved proposal. Set by `install-http.ps1 -RequireApproval`. |
 | `LACERTE_DETAIL_SNAPSHOT_DIR` | optional | `%APPDATA%\lacerte-mcp\detail-snapshots` | Absolute folder for pre-write detail-row snapshots (taxpayer data; not cleaned up automatically). |
 | `LACERTE_MCP_FORCE_FILE_STORE` | testing / dev | unset | `1` bypasses Windows Credential Manager and uses the file-based AppID store at `%APPDATA%\lacerte-mcp\config.json` (auto-on off-Windows). |
@@ -1318,6 +1335,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9021 | BulkBatchCountMismatch | preflight | `expectedCount` does not match `entries.Length`. | Inspect `context.expected/actual`; fix entries or update assertion. |
 | 9023 | ApprovalRequired | preflight | A direct write tool was called for a real write while `LACERTE_REQUIRE_APPROVAL=1`. | Put the entry in a proposal (`lacerte_proposal_*`); a person approves it, then `lacerte_proposal_commit`. |
 | 9024 | ProposalConflict | preflight | The proposal's status or version doesn't allow that step (editing a submitted proposal, committing one that isn't approved or changed after approval, a stale `--version`). | `lacerte_proposal_get` to see `status` and `state.blockers`; follow them. |
+| 9025 | ClientCreateDisabled | preflight | A real live `lacerte_client_create` / `lacerte_client_create_bulk` while the server runs without `LACERTE_ALLOW_SDK_CREATE=1`. Nothing reached Lacerte. On TY2025 the clients the SDK created did not show in Lacerte and cannot be removed. | Ask the operator to create the client in Lacerte by hand, then `lacerte_client_find`. Do not retry. Set `LACERTE_ALLOW_SDK_CREATE=1` (and restart) only once Intuit says how to create a usable client. |
 | 9101 | ReAuthRequired | auth | 24h Intuit auth ticket expired (reactive detection — NotSignedIn slipped past the proactive probe). | Run `lacerte-mcp login`. |
 | 9102 | IdempotencyConflict | auth | Same idempotency key reused with a different payload fingerprint — different args, a flipped `dryRun`, or a `lacerte_set_context` switch of dataPath/taxYear/module (the context triple is part of the fingerprint). | Pick a fresh key (e.g. the `-preview`/commit prefix convention), or replay the original payload byte-for-byte in the original context. |
 | 9103 | InvalidAppId | auth | Supplied AppID failed bridge-boundary shape check. | Re-run `lacerte-mcp unregister` then `lacerte-mcp register`; or fix the `LACERTE_APPID` env var. |
@@ -1325,6 +1343,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9202 | SimulationOnly | bridge | Op available in simulation mode only; its live path is not wired yet (pre-TY21 row-number writes; detail-row writes, which the SDK performs only via its ODBC driver). | Run in simulation mode, or do the step in Lacerte; `context.reason` names the gap. |
 | 9203 | InternalServerError | bridge | MCP server raised an unexpected exception — not an SDK error. | Capture `exceptionType` from context. Enable `LACERTE_DEBUG_WIRE=1`, reproduce, file an issue with the log block. |
 | 9204 | DataDriverNotLoaded | bridge | The Lacerte ODBC driver could not load Lacerte's client-data component in the server (`[CLIDSI] (90) … COM class factory … 8007007e`). Not a missing table or client. | Restart Windows on the Lacerte PC (needed once after installing the Lacerte SDK), then `lacerte-mcp doctor`. Retrying before that gives the same answer. |
+| 9205 | TableNotFound | bridge | A table the read needs does not exist for this client (for example a client with no per-client detail tables, `<ClientNumber>-Detail-SubClientInfo` and so on). An error, not an empty result; `context` has `table`, `tablesTried`, `reason`, `clientNumber`. Was `DBNotSupported` before v0.2.14. | Check the client with `lacerte_client_find` and `lacerte_client_check`: a client the SDK created may have no tables. If Lacerte shows and opens the client, report `tablesTried`. |
 
 ### "When you see X, do Y" mapping
 

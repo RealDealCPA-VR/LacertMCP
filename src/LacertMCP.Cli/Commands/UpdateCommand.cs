@@ -552,7 +552,7 @@ namespace LacertMCP.Cli.Commands
 
         /// <summary>
         /// Adds the lines a current installer writes to an older Startup launcher
-        /// (see <see cref="LauncherPatch"/>). The year is the newest Lacerte
+        /// (see <see cref="LacertMCP.Server.Startup.LauncherPatch"/>). The year is the newest Lacerte
         /// installed under the launcher's own data root. Never throws.
         /// </summary>
         internal static List<string> PatchLauncher(ServiceInfo service, InstallInfo install)
@@ -560,11 +560,11 @@ namespace LacertMCP.Cli.Commands
             try
             {
                 if (!File.Exists(service.LauncherPath)) return new List<string>();
-                var env = LauncherPatch.EnvValues(File.ReadAllText(service.LauncherPath));
+                var env = LacertMCP.Server.Startup.LauncherPatch.EnvValues(File.ReadAllText(service.LauncherPath));
                 env.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar, out var dataRoot);
                 var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYears(
                     LacertMCP.Server.Session.TaxYearDefault.DataRoot(dataRoot));
-                return LauncherPatch.ApplyToFile(service.LauncherPath, installed.Count > 0 ? installed[0] : (int?)null, install.Root, out _);
+                return LacertMCP.Server.Startup.LauncherPatch.ApplyToFile(service.LauncherPath, installed.Count > 0 ? installed[0] : (int?)null, install.Root, out _);
             }
             catch (Exception)
             {

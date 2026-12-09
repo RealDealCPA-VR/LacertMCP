@@ -209,6 +209,7 @@ namespace LacertMCP.Tests.Bridge
                 CreateClientResult = new BridgeCreateClientResult(StatusCodes.Success, "999"),
             };
             using var mgr = NewLiveManagerWithFake(fake);
+            mgr.SdkCreateAllowed = true;   // live SDK creates are off by default (9025)
             mgr.SetContext(@"C:\Lacerte\24data", 2024, 'I');
 
             var args = new CreateClientArgs("NEW01", "Individual", "Jane", "Doe", "jane@example.com");

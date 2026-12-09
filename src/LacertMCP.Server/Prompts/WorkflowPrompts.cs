@@ -61,6 +61,8 @@ Step 3 — Create the client record
   • Pick a `taxType` that matches the module (e.g. ""1040"" for I, ""1120"" for C, ""1065"" for P).
   • Call `lacerte_client_create` with `{{ clientId, taxType, firstName, lastName, emailId }}`.
   • If status is `DuplicateClient`, ask the operator for a different clientId and retry.
+  • If it returns `ClientCreateDisabled` (9025), the server does not create clients through the SDK: ask the operator to create the client in Lacerte by hand, then find it with `lacerte_client_find` and use its `clientNumber`.
+  • A created client is never confirmed (`confirmedInLacerte: false`): show the operator the `warning` and wait until they confirm Lacerte lists and opens the client before any write.
   • Note the returned `clientNumber` — every subsequent write needs it.
 
 Step 4 — Seed core address / phone fields (if collected during intake)
@@ -315,6 +317,8 @@ Step 4 — Per-row create (stop-on-first-error by default)
       - capture the returned `clientNumber`;
       - then loop the seedFields dict, calling `lacerte_field_write` for each `{{ table: 1, clientNumber, field, value, idempotencyKey: \""csv-intake-<batchId>-<clientId>-<field>\"" }}`.
   • On `DuplicateClient` (statusName from the error envelope, statusCode 12) STOP unless the operator explicitly said \""skip duplicates\""; on any other non-Success statusCode, STOP and surface the structured `userMessage` + `remediation`.
+  • On `ClientCreateDisabled` (9025) STOP before any row: the server does not create clients through the SDK. The operator creates them in Lacerte by hand; then resolve each with `lacerte_client_find`.
+  • Created clients are never confirmed (`confirmedInLacerte: false`): do not seed fields until the operator confirms Lacerte lists and opens them.
 
 Step 5 — Verify a 3-row sample
   • Pick 3 random successful `clientNumber`s from the batch.

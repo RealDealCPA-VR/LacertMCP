@@ -1,26 +1,27 @@
-# Resume prompt for the agent on the Lacerte PC (after the first real-data run on v0.2.12, 2026-12-09)
+# Resume prompt for the agent on the Lacerte PC (round 4: v0.2.14, test client ZZTEST3 made by hand)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed.
 
 ---
 
-Your round-3 fix brief is built into v0.2.13. I'm the operator and I'm at the keyboard.
+Your round-4 fix brief is built into v0.2.14. I'm the operator and I'm at the keyboard.
 
-**What changed in v0.2.13.** None of it has run against a real Lacerte; this run is the first check.
+**What changed in v0.2.14.** None of it has run against a real Lacerte; this run is the first check.
 
-- **Created clients are checked.** `lacerte_client_create` no longer returns a bare success. A real create comes back with `verified`, `verification` (`inRoster`, `hasStatusRow`, `hasDetailTables`) and, when the record is incomplete, a `warning` that starts "Created as an incomplete record". The server does not try to complete the record and never writes Lacerte's data files.
-- **Table names.** Subclient and state reads for TY21+ use the per-client tables (`<ClientNumber>-Detail-SubClientInfo`, `-Detail-ClientStateInfo`, `-Detail-SubClientStateInfo`); `DATA6-Tax Info` is read for table 6. A table that does not exist is an error (`DBNotSupported` with `tablesTried`), never 0 rows.
-- **Individual names.** First name `C1_2`, last name `C1_4`, email `C1_57`; `lacerte_client_find` also matches `C1_22` and `C1_37`. Entity modules still use `C1_1`.
-- **Sign-in.** The server waits 60 seconds for a sign-in, then says "No live Intuit sign-in: run `lacerte-mcp login`" in `/healthz`, on the control page and in `activity.jsonl`. It then opens the sign-in on the desktop by itself (at most every 30 minutes), and reconnects when `login` finishes. New command: `lacerte-mcp setup`.
-- **After the SDK install.** The driver error `[CLIDSI] (90) … 8007007e` is now `DataDriverNotLoaded (9204)` with "restart Windows". Doctor and `/healthz` have a "Lacerte data access" row.
-- **Doctor** says "running, not ready: <check>" when the server answers 503. The wire log no longer goes to `C:\WINDOWS\system32\logs`. `lacerte_field_access_map` names a missing argument.
+- **No more creates through the SDK.** `ZZTEST1` and `ZZTEST2` showed that a client created through the SDK on TY2025 passes every check the server can make over ODBC and still does not show in Lacerte, and nothing can remove it. So a real `lacerte_client_create` or `lacerte_client_create_bulk` is now refused with `9025 ClientCreateDisabled` unless the server runs with `LACERTE_ALLOW_SDK_CREATE=1` (it does not, and must not, on this PC). Dry runs still work. Even when allowed, a create is never called verified: it returns `confirmedInLacerte: false` and a warning that the operator must check Lacerte before any write.
+- **New read-only tool `lacerte_client_check`.** It compares one client's client-list row and status rows with those of up to 20 other clients and lists the columns that are filled for (nearly) all of them but empty for this one. Column names and counts only: no values, no other client's number.
+- **The test client is made by hand.** `ZZTEST3`, created in Lacerte by the operator, is the test client for this run and for the brief's Stage 4 onward.
+- **`/healthz` checks the sign-in year.** The "Lacerte data access" check uses the sign-in year rule before the first sign-in (it checked a 2026 component before), and checks again when the year changes.
+- **The server patches its own Startup launcher** when it starts (the sign-in tax year and the working folder). Doctor has a new "Startup launcher" row that says what is missing, or why the server could not write it.
+- **A per-client table that does not exist** is now `TableNotFound (9205)` instead of `DBNotSupported`, with the same context (`table`, `tablesTried`, `reason`, `clientNumber`).
 
 **The rules have not changed.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. In short:
 
-- Write only to the test client. **The test client for this run is `ZZTEST2`**, wherever the brief says `ZZTEST1`. Do not reuse the ID `ZZTEST1`: that skeleton record is still there and a create would fail with DuplicateClient. Never write to, rename or delete a real client's return.
+- Write only to the test client, `ZZTEST3`. Never write to `ZZTEST1` or `ZZTEST2` (SDK records Lacerte does not show), and never write to, rename or delete a real client's return.
 - No real client's name, SSN, EIN, address, amount or client number goes into the report, or into anything that leaves this PC. Don't commit, push or open an issue.
-- Never set, reset, ask for or type the approval PIN. Don't run the installer with `-RequireApproval`; leave `-LiveDetailWrites` off.
-- Never write to Lacerte's data files directly (`PTDATAI25.db` or any other). Reading them to compare is fine.
+- Never set, reset, ask for or type the approval PIN. Don't run the installer with `-RequireApproval`; leave `-LiveDetailWrites` off until the brief's Stage 5 says otherwise.
+- Never set `LACERTE_ALLOW_SDK_CREATE`. Never call `lacerte_client_create` or `lacerte_client_create_bulk` without `dryRun: true`, except the one call in step 8, which cannot create anything.
+- Never write to Lacerte's data files directly (`PTDATAI25.db` or any other), and never edit them to remove or repair `ZZTEST1` or `ZZTEST2`. Reading them to compare is fine.
 - Don't change code or work around a failure. Stop at every OPERATOR step and wait for me.
 
 **Steps.**
@@ -31,42 +32,46 @@ Your round-3 fix brief is built into v0.2.13. I'm the operator and I'm at the ke
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   Record the whole output and the exit code. If it says there is nothing newer than v0.2.12, stop and tell me: the release isn't out yet.
+   Record the whole output and the exit code. If it says there is nothing newer than v0.2.13, stop and tell me: the release isn't out yet.
 
-2. OPERATOR restarts Windows and signs in again. (The SDK was installed since the last restart only if I say so; restart anyway, so the next steps test a clean logon.) After the restart, wait 90 seconds and touch nothing.
+2. Wait 30 seconds, then run `doctor` and record the "Startup launcher" row in full, and whether `%APPDATA%\lacerte-mcp\launcher-patch.txt` exists (if it does, its whole text). Expected: the row is green, "up to date: sign-in tax year 2025, working folder set". If it is yellow, record its detail and remediation, then run `setup` once (step 5's command), record its output, and run `doctor` again.
 
-3. Without running any other command first, record:
+3. OPERATOR restarts Windows and signs in again. After the restart, wait 90 seconds and touch nothing.
 
-   - `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz`: the status and the JSON (names removed).
-   - If the status is 503: which check is `bad`, and its `summary` and `fix`. Did an Intuit sign-in window open on the desktop by itself? If one is open, OPERATOR finishes it; wait 60 seconds and record `/healthz` again. Expected: 200 without pressing Reconnect.
+4. Without running any other command first, record:
+
+   - `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz`: the status and the JSON (names removed). Expected: 200. The "Lacerte data access" check names the component it loaded: record that name exactly. Expected: the 2025 component (a name ending in `.2025` or `.25`), not 2026.
+   - If the status is 503: which check is `bad`, and its `summary` and `fix`. Did an Intuit sign-in window open on the desktop by itself? If one is open, OPERATOR finishes it; wait 60 seconds and record `/healthz` again.
    - The last 15 lines of `%APPDATA%\lacerte-mcp\activity.jsonl` (names removed).
 
-4. Run `setup` and record the output and the exit code. Expected: it ends with `Ready` and exit 0.
+5. Run `setup` and `doctor`, and record both outputs and exit codes. Expected: `setup` ends with `Ready` and exit 0; doctor has no red row, "Startup launcher" is green, and "Lacerte data access" names the same 2025 component as step 4.
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" setup
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" doctor
    ```
-
-5. Run `doctor` and record the full output and exit code. Expected: no red row. "Lacerte data access" is green and names a component (record the name exactly: its year form is something the developer could not check). If that row is missing, record that.
 
 6. Reads, module I, tax year 2025 (record shapes and counts only, no client data):
 
+   - `lacerte_subclient_read` for `ZZTEST1`. Expected: an error `TableNotFound` (9205), not `DBNotSupported` and not 0 rows. Record the full error (it holds only table names and `ZZTEST1`).
+   - `lacerte_subclient_read` for `ZZTEST2`: record the result (row count, or the full error).
    - `lacerte_client_find` with the last name of a client I give you. Expected: found, with `firstName`, `lastName` and `email` filled.
-   - `lacerte_subclient_read` for a client I give you that has dependents. Expected: its dependents. Record the row count and the column names.
-   - `lacerte_state_read` for a client with a state return, and `lacerte_table_read(table: 4)` for the same client. Record row counts and column names.
-   - `lacerte_subclient_read` for `ZZTEST1` (the skeleton). Expected: an error `DBNotSupported` whose context lists `tablesTried`, not 0 rows. Record the full error.
-   - `lacerte_table_read(table: 6)` for one client: row count and column names.
-   - Repeat the subclient and state reads once on tax year 2024, and record which table names answered (`LACERTE_DEBUG_WIRE=1` is not needed: an error lists `tablesTried`; a success means one of the candidate names exists).
 
-7. `lacerte_field_access_map` with only `module: "I"`. Expected: an error that names `table` and `taxYear` as missing. Then the full call for module I, table 1, 2025; record the `ReadWrite` fields.
+7. OPERATOR creates the test client in Lacerte 2025, Individual module, by hand: client number `ZZTEST3`, first name `Test`, last name `McpClient`, nothing else; then closes it. If `ZZTEST3` already exists and opens, use it as it is and record that. Record anything Lacerte asked for during the create.
 
-8. Create the test client: `lacerte_client_create` with client ID `ZZTEST2`, tax type Individual, first name `Test`, last name `McpClient`, a placeholder email. First `dryRun: true`, then for real. Record both responses in full.
+8. The create refusal. Call `lacerte_client_create` once for real (no `dryRun`): client ID `ZZGATE1`, tax type Individual, first name of 60 letters `X`, last name `Gate`, a placeholder email. Expected: `9025 ClientCreateDisabled`. This call cannot create anything: the refusal comes first, and a 60-character first name is rejected before anything reaches Lacerte. Then the same call with `dryRun: true` and a first name `Test`: expected `statusName: "Success"` with `dryRun: true` (a dry run creates nothing). Record both responses in full. If the first call returns anything but 9025, record it and stop.
 
-9. OPERATOR looks in Lacerte 2025: is `ZZTEST2` in the client list, and does it open? Record the answer next to the tool's `verified` and `warning`.
+9. `lacerte_client_find` with last name `McpClient`. Record which of `ZZTEST1`, `ZZTEST2`, `ZZTEST3` come back.
 
-   - **Listed and opens:** `ZZTEST2` is the test client. Go to step 10.
-   - **Not listed:** that is the known SDK behaviour; the tool should have said `verified: false` with the "incomplete record" warning (record whether it did). Do not write to `ZZTEST2`. OPERATOR creates a new Individual client in Lacerte by hand, client number `ZZTEST3`, name Test McpClient, and closes it. `ZZTEST3` is the test client from here on. Record that this happened.
+10. `lacerte_client_check` for `ZZTEST3`, then `ZZTEST1`, then `ZZTEST2`. Record each response in full: it holds column names and counts only. Expected:
 
-10. Continue with the brief at Stage 4 item 3 (`lacerte_field_access_map`), then item 4: `lacerte_field_write` to `C1_G13` on the test client, `dryRun: true` first, then for real. Expected: `verified: true`. Then carry on with the brief in order.
+    - `ZZTEST3`: `finding: "nothing found"`.
+    - `ZZTEST1` and `ZZTEST2`: `finding: "gaps"`, with columns listed under `emptyHereFilledElsewhere`, or a status table with `clientHasRows: false`.
+    - If `ZZTEST1` and `ZZTEST2` also come back "nothing found", the driver does not show the difference. That is a finding, not a failure: record it.
+    - If `ZZTEST3` shows gaps, a client made by hand is also missing those columns, so they can't tell a skeleton apart: record them.
+
+    OPERATOR then confirms in Lacerte 2025: `ZZTEST3` is listed and opens; `ZZTEST1` and `ZZTEST2` are still not listed.
+
+11. Continue with the brief at Stage 4 item 4 (`lacerte_field_access_map`), then the field write to `ZZTEST3`, then Stage 5 (map-diff and the detail write, on `ZZTEST3`) and Stage 6, in order.
 
 **Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`, numbered after your last one and in the same shape as the earlier runs, and keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line.

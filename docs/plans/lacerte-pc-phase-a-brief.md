@@ -7,12 +7,12 @@ Paste this whole file to the agent on the PC that has Lacerte installed. It is s
 Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte tax returns. It is built and tested in simulation only. **Nothing has ever run against a real Lacerte install.** Your job is to run it against this PC's Lacerte for the first time, on a test client, and report exactly what happened. The developer session that receives your report has no access to this PC, so the report is its only evidence.
 
 - Repository (public): `https://github.com/RealDealCPA-VR/LacertMCP`
-- Release to install: the latest (`v0.2.11` or later), asset `LacertMCP-v<x>.zip`
+- Release to install: the latest (`v0.2.14` or later), asset `LacertMCP-v<x>.zip`
 - Full checklists, if you need more detail on a step: `REGRESSION_CHECKLIST.md` in the release zip
 
 ## Rules
 
-1. **Test clients only.** Every write goes to a client created for this test. Never write to, rename or delete a real taxpayer's return. Reading real clients is allowed only where a step says so.
+1. **Test clients only.** Every write goes to the test client made by hand for this test (`ZZTEST3`, Stage 4). Never write to, rename or delete a real taxpayer's return. Reading real clients is allowed only where a step says so.
 2. **No taxpayer data leaves this PC.** The report must contain no names, SSNs, EINs, addresses, amounts or client numbers of real clients. Report column names, row counts, status codes and error text. The repository is public: do not commit, push, or open an issue with anything from this PC.
 3. **Do not change code or work around a failure.** If a step fails, record the exact command, the full error and the exit code, then follow that stage's "if it fails" line. Do not edit the server, the schema files or Lacerte's data files by hand.
 4. **Stop for the operator** at every step marked OPERATOR. Those need a person at the keyboard: admin rights, Intuit sign-in, or looking at Lacerte's own screens. Do not try to do them yourself.
@@ -33,7 +33,7 @@ If the SDK is missing: OPERATOR installs the 64-bit Lacerte SDK MSI from Intuit'
 
 ## Stage 1: install
 
-- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.11 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
+- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.14 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\install-http.ps1
@@ -79,15 +79,18 @@ Then connect yourself to the server on this PC: `claude mcp add --transport http
 
 If a read fails: record it and carry on with the other reads. Stop before Stage 4 only if `lacerte_client_read` itself fails.
 
-## Stage 4: create a test client and write one field
+## Stage 4: the test client, and one field write
 
-1. `lacerte_client_create` with client ID `ZZTEST1`, tax type Individual, first name `Test`, last name `McpClient`, a placeholder email. First with `dryRun: true`, then for real. Record both responses. Expected on the real one (v0.2.13 and later): `statusName: "Success"` with `verified`, `verification` and either a `note` (`verified: true`) or a `warning`. A `warning` that starts "Created as an incomplete record" means the SDK left a record Lacerte may not show: do not write to that client. (2026-12-09: `ZZTEST1` was created that way on TY2025 and is still there. Use the client ID the resume prompt gives, and never reuse `ZZTEST1`.)
-2. OPERATOR confirms the client appears in Lacerte's client list. If it does not, OPERATOR creates the test client in Lacerte by hand (the resume prompt gives the number) and that client is used for the rest of the brief. Never write Lacerte's data files directly to repair a record.
-3. `lacerte_field_access_map` for module I: record which fields are `ReadWrite`. Pick one (expected: one of `C1_G4`, `C1_G12`, `C1_G13`).
-4. With the client closed in Lacerte: `lacerte_field_write` to that field with a harmless value, `dryRun: true` first, then for real. Record both. Expected: `verified: true`. OPERATOR confirms the value in Lacerte.
-5. OPERATOR opens `ZZTEST1` in Lacerte and leaves it open. Repeat the write with a different value. Expected: a clean error (`DBFNotAccessable`), not success. OPERATOR closes the client; confirm the value did not change.
+Do not create clients through the MCP. On TY2025 a client created with `lacerte_client_create` passed every check the server can make over ODBC and still did not show in Lacerte, and there is no way to remove one (`ZZTEST1` and `ZZTEST2` are such records and stay on this PC: never write to them, and never edit Lacerte's data files to remove or repair them). Since v0.2.14 the server refuses a real create with `9025 ClientCreateDisabled`. The test client is made by hand in Lacerte instead.
 
-If item 4 returns anything other than `verified: true`: record the full response and stop before Stage 5.
+1. OPERATOR creates a new client in Lacerte, Individual module, for the tax year from Stage 3, by hand: client number `ZZTEST3`, first name `Test`, last name `McpClient`, nothing else; then closes it. If `ZZTEST3` already exists and opens in Lacerte, use it as it is. Record anything Lacerte asked for during the create. `ZZTEST3` is the test client for the rest of this brief.
+2. `lacerte_client_find` with last name `McpClient`. Record which test clients come back.
+3. `lacerte_client_check` for `ZZTEST3`. Record the response in full: it holds column names and counts only. Expected: `finding: "nothing found"`. If `ZZTEST1` or `ZZTEST2` exist, check them too: expected `finding: "gaps"`. If they come back "nothing found", the driver does not show the difference; record it (a finding, not a failure).
+4. `lacerte_field_access_map` for module I, table 1 and the tax year: record which fields are `ReadWrite`. Pick one (expected: one of `C1_G4`, `C1_G12`, `C1_G13`).
+5. With the client closed in Lacerte: `lacerte_field_write` to `ZZTEST3`, that field, a harmless value, `dryRun: true` first, then for real. Record both. Expected: `verified: true`. OPERATOR confirms the value in Lacerte.
+6. OPERATOR opens `ZZTEST3` in Lacerte and leaves it open. Repeat the write with a different value. Expected: a clean error (for example `DBFNotAccessable`), not success. OPERATOR closes the client; confirm the value did not change.
+
+If item 5 returns anything other than `verified: true`: record the full response and stop before Stage 5.
 
 ## Stage 5: map one line, write one amount, undo it
 
@@ -96,10 +99,10 @@ Live amount writes are refused unless the target is in the field dictionary, and
 1. Snapshot (`<dataPath>` is the Individual data folder from Stage 3; work in an empty scratch folder):
 
    ```powershell
-   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff snapshot --data-path <dataPath> --year <yyyy> --module I --client ZZTEST1 --out before.json
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff snapshot --data-path <dataPath> --year <yyyy> --module I --client ZZTEST3 --out before.json
    ```
 
-2. OPERATOR opens `ZZTEST1` in Lacerte, goes to the W-2 input screen, enters employer name `MAPTEST` and wages `123457`, nothing else, and closes the client.
+2. OPERATOR opens `ZZTEST3` in Lacerte, goes to the W-2 input screen, enters employer name `MAPTEST` and wages `123457`, nothing else, and closes the client.
 3. Snapshot again with `--out after.json`, then:
 
    ```powershell
@@ -116,8 +119,8 @@ Live amount writes are refused unless the target is in the field dictionary, and
    If `record` refuses because more than one thing changed (likely: the employer name is its own row), record its full output and stop this stage here. Do not use `--ignore` or `--replace` to force it.
 5. OPERATOR re-runs the installer from the unzipped release folder as Administrator with `-LiveDetailWrites`. Record the startup banner line containing `liveDetailWrites=`.
 6. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`: record the entry.
-7. `lacerte_detail_write` to `ZZTEST1` using the Series and Code from that entry, amount `2345.67`, description `MCP TEST`, with the Prefix/Suffix pattern you observed, an `idempotencyKey`, `dryRun: true` first, then for real. Record both responses in full. Expected: `verified: true` and a `snapshot` path.
-8. OPERATOR opens `ZZTEST1` in Lacerte: is there a second W-2 with wages 2,345.67? Does Lacerte recalculate without errors? Anything odd on the screen?
+7. `lacerte_detail_write` to `ZZTEST3` using the Series and Code from that entry, amount `2345.67`, description `MCP TEST`, with the Prefix/Suffix pattern you observed, an `idempotencyKey`, `dryRun: true` first, then for real. Record both responses in full. Expected: `verified: true` and a `snapshot` path.
+8. OPERATOR opens `ZZTEST3` in Lacerte: is there a second W-2 with wages 2,345.67? Does Lacerte recalculate without errors? Anything odd on the screen?
 9. Re-send the identical real call with the same `idempotencyKey`. Expected: a replay, no new row.
 10. Undo, with the client closed:
 
@@ -132,9 +135,9 @@ Live amount writes are refused unless the target is in the field dictionary, and
 
 If item 7 fails or returns `9022 WriteNotVerified`: record the full response, have OPERATOR check whether a row landed in Lacerte anyway, and stop. Do not retry with a new idempotency key.
 
-## Stage 6: three investigations (read-only, on ZZTEST1)
+## Stage 6: three investigations (read-only, on ZZTEST3)
 
-1. **Calculated results.** `lacerte_table_read(table: 6)` for `ZZTEST1` before and after OPERATOR opens and closes the return with the W-2 in it. Did any column change, and does any column look like a computed figure (AGI, tax, refund)? Column names and the test values only.
+1. **Calculated results.** `lacerte_table_read(table: 6)` for `ZZTEST3` before and after OPERATOR opens and closes the return with the W-2 in it. Did any column change, and does any column look like a computed figure (AGI, tax, refund)? Column names and the test values only.
 2. **Exports.** OPERATOR checks Lacerte's menus: is there a way to print or export the forms, a client summary, or the diagnostics list to a file (PDF, text, Excel) without e-filing? Record the menu path and where the file lands.
 3. **Mapping shortcuts.** On a W-2 input screen in Lacerte, does the help, a status bar, or a right-click show a field or code number for the input under the cursor? Record what it shows for the wages field and compare it with the Series/Code from Stage 5.
 
@@ -158,6 +161,7 @@ MCP version installed: <...> | Agent: <which agent ran this> | Date: <...>
 ### map-diff compare
 ### map-diff record
 ### field dictionary entry
+### lacerte_client_check (ZZTEST3, and ZZTEST1 / ZZTEST2 if present)
 ### each write response (dry run and real), field and detail
 ### detail-restore list / plan / apply
 ### every error, with the command that caused it
@@ -174,7 +178,8 @@ MCP version installed: <...> | Agent: <which agent ran this> | Date: <...>
 - Field or code numbers visible in Lacerte's UI:
 
 ## Left on this PC
-- Test client ZZTEST1 (state it was left in)
+- Test client ZZTEST3 (state it was left in)
+- ZZTEST1 and ZZTEST2 (SDK records; confirm they were not written to)
 - liveDetailWrites setting
 - Any files not cleaned up
 

@@ -147,6 +147,12 @@ namespace LacertMCP.Server
                 // With no live Intuit sign-in (or under 4 hours left) the server starts
                 // `lacerte-mcp login` on the desktop itself: its own hidden process can't show the window.
                 HttpServer.AutoSignInEnabled = true;
+                // The server brings its own Startup launcher up to date (sign-in tax
+                // year, working folder). Updates are run by the CLI already
+                // installed, and the ones up to v0.2.13 were run by CLIs without
+                // that patch, so the office PC's launcher stayed as v0.2.8 wrote it.
+                // Why it can't be written goes to launcher-patch.txt (doctor reads it).
+                LauncherPatch.PatchOwnLauncherInBackground(Console.Error);
                 builder.Services.AddSingleton<Tailscale>();
                 builder.Services.AddSingleton<DeviceAccess>(_ => new DeviceAccess());
                 builder.Services.AddSingleton<ActivityLog>(_ => new ActivityLog());

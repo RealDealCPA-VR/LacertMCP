@@ -49,6 +49,9 @@ namespace LacertMCP.Server.Startup
             "LACERTE_DEBUG_LOG_FULL_RESULTS",
             // FP-2 — live detail-row writes over ODBC; off unless exactly "1".
             "LACERTE_LIVE_DETAIL_WRITES",
+            // Live client creates through the SDK; off unless exactly "1"
+            // (LacerteSessionManager.SdkCreateEnvVar).
+            "LACERTE_ALLOW_SDK_CREATE",
             // Proposal approval model — on only when exactly "1": the direct
             // write tools then refuse real writes and only an approved
             // proposal's commit writes (LacerteSessionManager.RequireApproval).
@@ -338,9 +341,10 @@ namespace LacertMCP.Server.Startup
 
             var liveDetailWrites = Get(env, "LACERTE_LIVE_DETAIL_WRITES") == "1";
             var requireApproval = Get(env, "LACERTE_REQUIRE_APPROVAL") == "1";
+            var sdkCreate = Get(env, "LACERTE_ALLOW_SDK_CREATE") == "1";
 
             stderr.WriteLine(
-                $"[startup] LacertMCP {asmVersion} mode={mode.ToString().ToLowerInvariant()} dataRoot={Nz(dataRoot)} defaultTaxYear={Nz(defaultTaxYear)} debugWire={(debugWire ? "on" : "off")} debugLogPath={Nz(logPath)} liveDetailWrites={(liveDetailWrites ? "on" : "off")} requireApproval={(requireApproval ? "on" : "off")}");
+                $"[startup] LacertMCP {asmVersion} mode={mode.ToString().ToLowerInvariant()} dataRoot={Nz(dataRoot)} defaultTaxYear={Nz(defaultTaxYear)} debugWire={(debugWire ? "on" : "off")} debugLogPath={Nz(logPath)} liveDetailWrites={(liveDetailWrites ? "on" : "off")} requireApproval={(requireApproval ? "on" : "off")} sdkCreate={(sdkCreate ? "on" : "off")}");
             return mode;
         }
 

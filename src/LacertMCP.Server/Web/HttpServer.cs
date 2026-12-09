@@ -1060,7 +1060,7 @@ namespace LacertMCP.Server.Web
                 list.Add(Bridge.SdkProgIds.IsRegistered()
                     ? new HealthCheck("Lacerte SDK", "ok", "The Lacerte SDK (COM) is registered.", null)
                     : new HealthCheck("Lacerte SDK", "bad", "The Lacerte SDK COM component isn't registered, so writes and sign-in can't work.", "Install the 64-bit Lacerte SDK MSI, then restart this server."));
-                var dataAccess = DataAccessCheck(DataAccessNow(_session.LastSignIn?.Year));
+                var dataAccess = DataAccessCheck(DataAccessNow(_session.SignInTaxYear(DateTime.UtcNow)));
                 if (dataAccess != null) list.Add(dataAccess);
             }
 
@@ -1090,20 +1090,46 @@ namespace LacertMCP.Server.Web
 
         private static readonly object s_dataAccessGate = new object();
         private static Bridge.DataAccessProbe.Result? s_dataAccess;
+        private static int? s_dataAccessYear;
         private static DateTime s_dataAccessAt;
 
         /// <summary>
-        /// Can this process load Lacerte's client-data component? A success is
-        /// kept (the DLLs are loaded); a failure is looked at again after 30 s.
+        /// Can this process load Lacerte's client-data component for the sign-in
+        /// year? A success is kept for that year (the DLLs are loaded); a failure
+        /// is looked at again after 30 s; a new year is always checked again.
         /// </summary>
-        private static Bridge.DataAccessProbe.Result DataAccessNow(int? year)
+        private static Bridge.DataAccessProbe.Result DataAccessNow(int year)
+            => DataAccessFor(year, DateTime.UtcNow, Bridge.DataAccessProbe.TryCreate);
+
+        /// <summary>
+        /// <see cref="DataAccessNow"/> with the probe passed in (tests). Before
+        /// 2026-12 the first check ran before sign-in had finished, with no year,
+        /// so the newest registered component (2026) was tried, and that success
+        /// was kept for good whatever year the server then signed in for.
+        /// </summary>
+        internal static Bridge.DataAccessProbe.Result DataAccessFor(int year, DateTime utcNow, Func<int?, Bridge.DataAccessProbe.Result> probe)
         {
             lock (s_dataAccessGate)
             {
-                if (s_dataAccess != null && (s_dataAccess.Ok || DateTime.UtcNow - s_dataAccessAt < TimeSpan.FromSeconds(30))) return s_dataAccess;
-                s_dataAccess = Bridge.DataAccessProbe.TryCreate(year);
-                s_dataAccessAt = DateTime.UtcNow;
+                if (s_dataAccess != null && s_dataAccessYear == year
+                    && (s_dataAccess.Ok || utcNow - s_dataAccessAt < TimeSpan.FromSeconds(30)))
+                {
+                    return s_dataAccess;
+                }
+                s_dataAccess = probe(year);
+                s_dataAccessYear = year;
+                s_dataAccessAt = utcNow;
                 return s_dataAccess;
+            }
+        }
+
+        /// <summary>Test seam: forgets the kept result.</summary>
+        internal static void ResetDataAccessForTest()
+        {
+            lock (s_dataAccessGate)
+            {
+                s_dataAccess = null;
+                s_dataAccessYear = null;
             }
         }
 

@@ -310,6 +310,7 @@ namespace LacertMCP.Tests.Session
             fake.CreateClientResults.Enqueue(new BridgeCreateClientResult(StatusCodes.DBFNotAccessable, null));
             fake.CreateClientResults.Enqueue(new BridgeCreateClientResult(StatusCodes.Success, "1005"));
             using var mgr = NewLiveManagerWithFake(fake);
+            mgr.SdkCreateAllowed = true;   // live SDK creates are off by default (9025)
             mgr.SetRegisteredForTest(true);
             mgr.SetContext(@"C:\Lacerte\24data", 2024, 'I');
 

@@ -511,7 +511,7 @@ namespace LacertMCP.Server.Session
                             all.Add(r);
                         }
                     }
-                    catch (LacerteSDKError ex) when (ex.StatusCode == StatusCodes.DBNotSupported)
+                    catch (LacerteSDKError ex) when (ex.StatusCode == SyntheticStatusCodes.TableNotFound || ex.StatusCode == StatusCodes.DBNotSupported)
                     {
                         // No per-client table for this client: in a whole-firm
                         // walk it contributes no rows (a single-client read of
