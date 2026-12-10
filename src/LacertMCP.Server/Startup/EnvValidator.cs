@@ -263,22 +263,25 @@ namespace LacertMCP.Server.Startup
 
         private static void CheckDataRoot(TextWriter stderr, IDictionary<string, string?> env)
         {
-            var raw = Get(env, "LACERTE_DATA_ROOT");
-            if (string.IsNullOrEmpty(raw)) return;
-            try
+            var all = Get(env, "LACERTE_DATA_ROOT");
+            if (string.IsNullOrEmpty(all)) return;
+            // Round 6: one or more folders, `;`-separated. A share that isn't
+            // connected yet at logon is reported here and by /healthz.
+            foreach (var raw in Session.DataRoots.Split(all))
             {
-                // Reuse PathValidation's canonicalization rules — same control-
-                // char/UNC/'..'/rooted gates apply.
-                var canonical = Path.GetFullPath(raw!);
-                if (!Directory.Exists(canonical))
+                try
                 {
-                    stderr.WriteLine(
-                        $"[startup] LACERTE_DATA_ROOT='{raw}' resolves to '{canonical}' which does not exist on disk — set-context calls will fail until the path is corrected.");
+                    var canonical = Path.GetFullPath(raw);
+                    if (!Directory.Exists(canonical))
+                    {
+                        stderr.WriteLine(
+                            $"[startup] LACERTE_DATA_ROOT folder '{raw}' resolves to '{canonical}' which does not exist on disk (or can't be opened yet) — set-context calls under it will fail until it can be opened.");
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                stderr.WriteLine($"[startup] LACERTE_DATA_ROOT='{raw}' is malformed ({ex.GetType().Name}) — ignored.");
+                catch (Exception ex)
+                {
+                    stderr.WriteLine($"[startup] LACERTE_DATA_ROOT folder '{raw}' is malformed ({ex.GetType().Name}) — ignored.");
+                }
             }
         }
 

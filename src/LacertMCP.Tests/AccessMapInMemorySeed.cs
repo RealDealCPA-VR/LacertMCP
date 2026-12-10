@@ -66,7 +66,8 @@ namespace LacertMCP.Tests
                 {
                     foreach (var kv in existing) seed[kv.Key] = kv.Value;
                 }
-                seed[key] = new FieldEntry(FieldAccess.ReadWrite, Source: source);
+                // Round 6 — writes need the field's Lacerte screen and label.
+                seed[key] = new FieldEntry(FieldAccess.ReadWrite, Source: source, Screen: "Test screen", Label: "Test field " + field);
                 cache[module] = seed;
             }
         }

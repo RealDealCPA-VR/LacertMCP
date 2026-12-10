@@ -146,7 +146,8 @@ namespace LacertMCP.Tests.Session
 
             Assert.Equal("bad", v.Status);
             Assert.Contains("is not where Lacerte keeps its data", v.Summary);
-            Assert.Contains(Share + @"\Lacerte\25TAX\IDATA", v.Summary);
+            // Individual and Partnership are both on the share: named together, under it.
+            Assert.Contains("Individual, Partnership under " + Share + @"\Lacerte", v.Summary);
             Assert.Contains("older copy", v.Summary);
             Assert.Equal(Share + @"\Lacerte", v.LacerteRoot);
             Assert.Contains("--from-lacerte", v.Fix);
@@ -174,15 +175,15 @@ namespace LacertMCP.Tests.Session
         }
 
         [Fact]
-        public void RootFromLacerte_OneRootIsReturned_TwoRootsAreRefused()
+        public void RootsFromLacerte_OneRoot_OrOneRootPerPlace()
         {
             var scan = LacerteDataPaths.Scan(new[] { OfficeProgramRoot() }, null, MapB);
-            Assert.Equal(Share + @"\Lacerte", LacerteDataPaths.RootFromLacerte(scan, 2025, MapB, out _));
+            Assert.Equal(new[] { Share + @"\Lacerte" }, LacerteDataPaths.RootsFromLacerte(scan, 2025, MapB, out _));
 
+            // Round 6: return types in two places give two roots (Individual's first), not a refusal.
             WriteCp1252(Path.Combine(_tmp, "program", "25tax", "OPTION25", "OPT005.w5"), "[COR]\n1=D:\\Elsewhere\\25TAX\\CDATA\n");
             var two = LacerteDataPaths.Scan(new[] { Path.Combine(_tmp, "program") }, null, MapB);
-            Assert.Null(LacerteDataPaths.RootFromLacerte(two, 2025, MapB, out var reason));
-            Assert.Contains("more than one root", reason);
+            Assert.Equal(new[] { Share + @"\Lacerte", @"D:\Elsewhere" }, LacerteDataPaths.RootsFromLacerte(two, 2025, MapB, out _));
         }
 
         // -----------------------------------------------------------------

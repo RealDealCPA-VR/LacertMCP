@@ -500,7 +500,7 @@ namespace LacertMCP.Server.Web
   function renderFolders(s) {
     $("root").textContent = s.dataRoot;
     var tb = $("folders"); clear(tb);
-    if (!s.dataFolders.length) { var tr = el("tr"); var td = el("td", "empty", "No Lacerte data folders found here. If your data is on a file server, set LACERTE_DATA_ROOT for the server and restart it."); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); }
+    if (!s.dataFolders.length) { var tr = el("tr"); var td = el("td", "empty", "No Lacerte data folders found here. On the Lacerte PC, run lacerte-mcp data-root to see where Lacerte keeps each return type, then lacerte-mcp data-root --from-lacerte."); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); }
     s.dataFolders.forEach(function (f) {
       var tr = el("tr");
       tr.appendChild(el("td", null, f.path));

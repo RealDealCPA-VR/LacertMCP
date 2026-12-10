@@ -26,7 +26,8 @@ namespace LacertMCP.Server.Schema
             string id, string concept, string form, string? line, string kind,
             int? table, string? field, int? series, int? code, int? prefix, int? suffix,
             bool needsSubclient, bool needsState, string dataType, string? notes,
-            IReadOnlyList<int>? taxYears, string verifiedOn, string source)
+            IReadOnlyList<int>? taxYears, string verifiedOn, string source,
+            string? screen = null, string? label = null, int? maxLength = null)
         {
             Id = id;
             Concept = concept;
@@ -46,6 +47,9 @@ namespace LacertMCP.Server.Schema
             TaxYears = taxYears ?? Array.Empty<int>();
             VerifiedOn = verifiedOn;
             Source = source;
+            Screen = screen;
+            Label = label;
+            MaxLength = maxLength;
         }
 
         /// <summary>Stable identifier, e.g. <c>1120.gross_receipts</c>.</summary>
@@ -81,6 +85,14 @@ namespace LacertMCP.Server.Schema
         public string VerifiedOn { get; }
         /// <summary><c>map-diff</c> or <c>manual</c>.</summary>
         public string Source { get; }
+        /// <summary>Round 6 — the Lacerte input screen the value was entered on (e.g. <c>1 - Client Information</c>).</summary>
+        public string? Screen { get; }
+        /// <summary>Round 6 — the field's label on that screen, as Lacerte shows it.</summary>
+        public string? Label { get; }
+        /// <summary>Round 6 — the most characters the field holds (its width from the data driver), when known.</summary>
+        public int? MaxLength { get; }
+        /// <summary>Round 6 — both <see cref="Screen"/> and <see cref="Label"/> are recorded.</summary>
+        public bool HasLabel => !string.IsNullOrWhiteSpace(Screen) && !string.IsNullOrWhiteSpace(Label);
 
         public bool IsField => string.Equals(Kind, FieldDictionaryLoader.KindField, StringComparison.Ordinal);
 
@@ -138,6 +150,9 @@ namespace LacertMCP.Server.Schema
             p.Add(new KeyValuePair<string, object?>("needsSubclient", NeedsSubclient));
             p.Add(new KeyValuePair<string, object?>("needsState", NeedsState));
             p.Add(new KeyValuePair<string, object?>("dataType", DataType));
+            if (MaxLength.HasValue) p.Add(new KeyValuePair<string, object?>("maxLength", MaxLength));
+            if (Screen != null) p.Add(new KeyValuePair<string, object?>("screen", Screen));
+            if (Label != null) p.Add(new KeyValuePair<string, object?>("label", Label));
             if (Notes != null) p.Add(new KeyValuePair<string, object?>("notes", Notes));
             if (TaxYears.Count > 0) p.Add(new KeyValuePair<string, object?>("taxYears", TaxYears.ToArray()));
             p.Add(new KeyValuePair<string, object?>("verifiedOn", VerifiedOn));
@@ -254,6 +269,8 @@ namespace LacertMCP.Server.Schema
         {
             "id", "concept", "form", "line", "kind", "needsSubclient", "needsState",
             "dataType", "notes", "taxYears", "verifiedOn", "source",
+            // Round 6: where the field shows in Lacerte, and its width.
+            "screen", "label", "maxLength",
         };
         private static readonly HashSet<string> FieldProps = new HashSet<string>(StringComparer.Ordinal) { "table", "field" };
         private static readonly HashSet<string> DetailProps = new HashSet<string>(StringComparer.Ordinal) { "series", "code", "prefix", "suffix" };
@@ -518,6 +535,11 @@ namespace LacertMCP.Server.Schema
             var needsSubclient = RequiredBool(props, "needsSubclient", where);
             var needsState = RequiredBool(props, "needsState", where);
             var taxYears = OptionalYears(props, where);
+            var screen = OptionalString(props, "screen", where);
+            var label = OptionalString(props, "label", where);
+            var maxLength = OptionalInt(props, "maxLength", where);
+            if (maxLength.HasValue && (maxLength.Value < 1 || maxLength.Value > 4000))
+                throw new JsonException($"{where}: maxLength must be 1..4000 (got {maxLength}).");
 
             int? table = null, series = null, code = null, prefix = null, suffix = null;
             string? field = null;
@@ -556,7 +578,7 @@ namespace LacertMCP.Server.Schema
             }
 
             return new FieldDictionaryEntry(id, concept, form, line, kind, table, field, series, code, prefix, suffix,
-                needsSubclient, needsState, dataType, notes, taxYears, verifiedOn, source);
+                needsSubclient, needsState, dataType, notes, taxYears, verifiedOn, source, screen, label, maxLength);
         }
 
         private static string RequiredString(Dictionary<string, JsonElement> props, string name, string where)

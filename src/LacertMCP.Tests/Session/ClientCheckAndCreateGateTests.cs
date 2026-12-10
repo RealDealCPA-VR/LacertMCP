@@ -92,6 +92,76 @@ namespace LacertMCP.Tests.Session
             Assert.Equal(1, t.ColumnsCompared);
         }
 
+        // ---------------------------------------------------------------
+        // Round 6: a blank client made in Lacerte is not a broken one
+        // ---------------------------------------------------------------
+
+        [Fact]
+        public void Compare_NameAndAddressColumns_AreNotEnteredYet_OtherColumnsAreSetup()
+        {
+            // ZZTEST3 on the office PC: made in Lacerte, nothing entered.
+            var sampled = Enumerable.Range(0, 10).Select(i => (IReadOnlyList<IReadOnlyDictionary<string, object?>>?)Rows(
+                Row(("C1_2", "First"), ("C1_4", "Last"), ("C1_37", "Last, First"), ("C1_90", "P1")))).ToList();
+            var notEntered = LacerteSessionManager.ClientCheckNotEnteredYet['I'];
+
+            var t = LacerteSessionManager.Compare(1, "client list (DATA1)", Rows(Row(("C1_2", ""), ("C1_4", null), ("C1_37", " "), ("C1_90", "P1"))), sampled, notEntered);
+
+            Assert.Equal(3, t.EmptyHereFilledElsewhere.Count);
+            Assert.All(t.EmptyHereFilledElsewhere, g => Assert.Equal(ClientRecordGap.KindNotEnteredYet, g.Kind));
+            var check = new ClientRecordCheck { ClientNumber = "ZZTEST3" };
+            check.Tables.Add(t);
+            Assert.True(check.FoundGaps);
+            Assert.False(check.FoundSetupGaps);
+            Assert.True(check.OnlyNotEnteredYet);
+
+            // A set-up column (e.g. the preparer) empty as well: that is a set-up gap.
+            var t2 = LacerteSessionManager.Compare(1, "client list (DATA1)", Rows(Row(("C1_2", ""), ("C1_90", null))), sampled, notEntered);
+            Assert.Contains(t2.EmptyHereFilledElsewhere, g => g.Column == "C1_90" && g.Kind == ClientRecordGap.KindSetup);
+            var check2 = new ClientRecordCheck { ClientNumber = "X" };
+            check2.Tables.Add(t2);
+            Assert.True(check2.FoundSetupGaps);
+            Assert.False(check2.OnlyNotEnteredYet);
+
+            // No status rows is always a set-up gap.
+            var check3 = new ClientRecordCheck { ClientNumber = "X" };
+            check3.Tables.Add(new ClientRecordTable { Table = 5, Name = "status (DATA5)", ClientHasRows = false, SampledWithRows = 5 });
+            Assert.True(check3.FoundSetupGaps);
+        }
+
+        [Fact]
+        public void NotEnteredYet_CoversTheColumnsSeenOnTheBlankClient()
+        {
+            var set = LacerteSessionManager.ClientCheckNotEnteredYet['I'];
+            foreach (var c in new[] { "C1_2", "C1_4", "C1_22", "C1_37", "C1_6", "C1_8", "C1_10", "C1_14", "C1_15", "C1_16", "C1_17", "C1_30", "C1_46", "C1_50", "C1_51", "C1_52", "C5_G7" })
+            {
+                Assert.Contains(c, set);
+            }
+            Assert.False(LacerteSessionManager.ClientCheckNotEnteredYet.ContainsKey('C'));
+        }
+
+        [Fact]
+        public void ClientFind_MatchesTheClientNumber_ExactFirstThenPrefix()
+        {
+            var rows = Rows(
+                Row(("clientNumber", "ZZTEST30"), ("C1_2", "A")),
+                Row(("clientNumber", "ZZTEST3 "), ("C1_2", "B")),
+                Row(("clientNumber", "OTHER"), ("C1_2", "zztest3 fan")));
+            var hits = ClientsTools.FilterByClientNumber(rows, "zztest3").Select(r => r["clientNumber"]!.ToString()!.Trim()).ToList();
+            Assert.Equal(new[] { "ZZTEST3", "ZZTEST30" }, hits);
+            // One character matches only exactly.
+            Assert.Empty(ClientsTools.FilterByClientNumber(rows, "Z"));
+        }
+
+        [Fact]
+        public async Task ClientFind_Sim_ByClientNumber_FindsTheClient()
+        {
+            var mgr = ToolTestHelpers.NewSimManager();
+            mgr.SetContext(SeedData.DataPathIData2024, 2024, 'I');
+            var r = ToolTestHelpers.Parse(await new ClientsTools(mgr).LacerteClientFind("1001")).GetProperty("result");
+            Assert.True(r.GetProperty("total").GetInt32() >= 1);
+            Assert.Equal("1001", r.GetProperty("matches")[0].GetProperty("clientNumber").GetString()!.Trim());
+        }
+
         [Fact]
         public void Spread_TakesItemsFromTheWholeList()
         {

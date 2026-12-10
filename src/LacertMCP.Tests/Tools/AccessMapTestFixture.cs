@@ -33,7 +33,12 @@ namespace LacertMCP.Tests.Tools
         private readonly string? _originalContent;
         private readonly bool _shardExisted;
 
-        public AccessMapTestFixture()
+        public AccessMapTestFixture() : this(null)
+        {
+        }
+
+        /// <summary>Round 6 — writes <paramref name="shardJson"/> as the Individual base shard instead of the default one-entry map.</summary>
+        public AccessMapTestFixture(string? shardJson)
         {
             // R7-36 — mutate the SAME tree the loader reads (shadow-copy safe).
             var asmDir = Path.GetDirectoryName(Path.GetDirectoryName(FieldAccessMapLoader.GetSchemaRoot()))
@@ -51,7 +56,7 @@ namespace LacertMCP.Tests.Tools
             // ReadWrite. Keep the JSON shape consistent with what the loader
             // expects (flat keyed map of FieldEntry records).
             Directory.CreateDirectory(Path.GetDirectoryName(_shardPath)!);
-            File.WriteAllText(_shardPath, "{\n  \"I|1|" + WritableField + "\": { \"access\": \"ReadWrite\", \"source\": \"test-fixture\" }\n}\n");
+            File.WriteAllText(_shardPath, shardJson ?? "{\n  \"I|1|" + WritableField + "\": { \"access\": \"ReadWrite\", \"source\": \"test-fixture\", \"screen\": \"Test screen\", \"label\": \"Test field\" }\n}\n");
 
             ResetLoaderCache();
         }

@@ -353,7 +353,7 @@ namespace LacertMCP.Server.Tools
                 name = "LACERTE_DATA_ROOT",
                 required = "optional",
                 defaultValue = "C:\\Lacerte",
-                purpose = "Lacerte root: install years, and lacerte_list_datapaths.",
+                purpose = "Lacerte root(s), `;`-separated: client data is opened only under them. Set with `lacerte-mcp data-root --from-lacerte`.",
             },
             new
             {
@@ -400,7 +400,7 @@ namespace LacertMCP.Server.Tools
             new
             {
                 name = "lacerte_client_intake",
-                purpose = "Onboard a new client end-to-end: context, create, seed fields and detail rows, verify.",
+                purpose = "Onboard a new client: context, create, seed fields and detail rows, verify.",
                 args = new[] { "clientName?: string" },
             },
             new
@@ -412,7 +412,7 @@ namespace LacertMCP.Server.Tools
             new
             {
                 name = "lacerte_field_write_bulk",
-                purpose = "Bulk field write across many clients with mandatory dry-run preview, idempotency keys, stop-on-first-error.",
+                purpose = "Bulk field write across clients: dry-run preview, idempotency keys, stop on first error.",
                 args = new[] { "table: int = 1", "field: string (required)", "previewCount: int = 3" },
             },
             new
@@ -441,9 +441,9 @@ namespace LacertMCP.Server.Tools
         private static object[] RelatedCli() => new object[]
         {
             new { name = "lacerte-mcp map-diff snapshot|compare|record", purpose = "Operator, on the Lacerte PC: record verified field-dictionary mappings." },
-            new { name = "lacerte-mcp tools --names-only", purpose = "List every MCP tool the server registers (reflection only, no stdio boot)." },
-            new { name = "lacerte-mcp tools --name <tool>", purpose = "Deep-print one tool's full parameter surface incl. per-parameter descriptions." },
-            new { name = "lacerte-mcp status --json", purpose = "Snapshot of registration state, mode, storage backend, platform. Zero wire I/O." },
+            new { name = "lacerte-mcp tools --names-only", purpose = "List every MCP tool the server registers." },
+            new { name = "lacerte-mcp tools --name <tool>", purpose = "Print one tool's parameters with their descriptions." },
+            new { name = "lacerte-mcp status --json", purpose = "Registration state, mode, storage, platform. No wire I/O." },
             new { name = "lacerte-mcp doctor", purpose = "Setup verification across OS, install, config, identity probes. Exit 0/1/2 contract." },
             new { name = "lacerte-mcp register", purpose = "One-time AppID mint + Intuit consent + sign-in ceremony (interactive PowerShell only)." },
             new { name = "lacerte-mcp login", purpose = "Refresh the 24h Intuit auth ticket using the existing AppID." },

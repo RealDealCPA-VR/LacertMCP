@@ -23,6 +23,9 @@ One file per module, named by `Modules.FileBasenameFor`: `individual`, `corporat
       "needsSubclient": false,              // must be true exactly for DATA2 / DATA4
       "needsState": false,                  // must be true exactly for DATA3 / DATA4
       "dataType": "amount",                 // amount | text | date | bool | integer | percent
+      "maxLength": 15,                      // optional: the most characters the field holds (from the snapshot)
+      "screen": "1 - Income",               // where the value was entered in Lacerte (map-diff --screen)
+      "label": "Gross receipts or sales",   // the field's label on that screen (map-diff --label)
       "notes": "optional",
       "taxYears": [2024],                   // optional; omitted = every year
       "verifiedOn": "TY2024 on LACERTE-PC, 2026-11-20",
@@ -59,6 +62,12 @@ The provenance shows as `accessSource: "sdk-range-rule"` in a refusal's context.
 
 Literal entries and year overlays always win. For example, an overlay `NotSupported` still blocks the field. A field that is not in the dictionary stays Unknown (9012), as before.
 
+### Writes need the Lacerte screen and label (round 6)
+
+Access alone does not make a field writable. `lacerte_field_write` (and its bulk form and proposals) writes a field only when its Lacerte **screen** and **label** are recorded: in this dictionary (`screen` + `label`, from `map-diff record --screen --label`), or on its access-map entry. Otherwise it refuses with `9026 FieldNotIdentified`, dry run included. Why: on the office PC the first field write went to `C1_G13`, one of three Individual fields the SDK manual lists as writable. The manual calls them only "Global field"; the operator could not find the value anywhere in Lacerte, a sibling field (`C1_G12`) held the client's create date, and the field kept 3 of the 8 characters sent. `lacerte_field_access_map` lists the writable fields (`writable`) with their screen, label and width (`lacerteFields`).
+
+The value is also checked before anything is sent to Lacerte, dry run included: longer than `maxLength`, or not a number for an `amount` / `percent` / `integer` field, is refused with `9027 ValueTooLong`. `maxLength` comes from the after snapshot (the data driver's width of the text column) or `--max-length`; amount and other numeric columns carry no width.
+
 ## Building it: `lacerte-mcp map-diff`
 
 Run this on the Lacerte PC against a **test client**, never a real taxpayer.
@@ -80,8 +89,10 @@ Run this on the Lacerte PC against a **test client**, never a real taxpayer.
 5. Record the mapping:
 
    ```
-   lacerte-mcp map-diff record --before before.json --after after.json --id 1120.gross_receipts --concept "Gross receipts or sales" --form 1120 --line 1a --expect 123457
+   lacerte-mcp map-diff record --before before.json --after after.json --id 1120.gross_receipts --concept "Gross receipts or sales" --form 1120 --line 1a --expect 123457 --screen "<the Lacerte screen>" --label "<the field's label on it>"
    ```
+
+   `--screen` and `--label` are required: write them as Lacerte shows them, so the operator can find the field again. `record` prints them back with the field's width.
 
 `record` refuses unless the diff contains exactly one of these:
 
@@ -93,7 +104,8 @@ When it refuses, it lists everything that changed. Re-take the snapshots with on
 Other rules:
 
 - **Unreadable tables.** `record` also refuses when a table could not be read in either snapshot. A change there would be invisible, so a coincidental change elsewhere could be recorded instead. If that table really doesn't exist for the client, override with `--allow-read-errors`, which requires `--expect`.
-- **`--expect` (recommended).** Proves the recorded cell or detail row holds the value you typed.
+- **`--expect` (required).** Proves the recorded cell or detail row holds the value you typed.
+- **Width.** Snapshots taken with v0.2.16 or later record each text column's width; `record` stores the recorded field's width as `maxLength` (override with `--max-length`) and refuses when the stored value is already longer than it. Snapshots from older versions carry no widths: pass `--max-length`, or the field is written without a length check.
 - **Tax years.** By default an entry covers only the snapshots' tax year. Recording the same mapping for another year widens `taxYears`. If the id is already mapped to a different target, `record` refuses: Lacerte may have moved the field that year, so use a year-specific id. `--all-years` records the mapping for every year, and `--replace` overwrites a wrong mapping.
 - **Detail rows.** The observed `prefix` and `suffix` are recorded as seen. Per the SDK, Suffix starts at 1000 for standard fields. Prefix may number repeated entries (for example, the second W-2), so note that in `--notes` if you know it.
 - **Where it writes.** Like `field-access set`, it writes to the tree the MCP server reads: `..\server\Schema\FieldDictionary` in the release layout, or the server's build output in a dev checkout. `--schema-dir` overrides this. Call `lacerte_reload_schema` in a running server to pick up the change; it reloads the dictionary too.

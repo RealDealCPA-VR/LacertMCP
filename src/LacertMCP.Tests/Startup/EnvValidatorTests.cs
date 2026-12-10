@@ -100,7 +100,7 @@ namespace LacertMCP.Tests.Startup
             var sw = new StringWriter();
             var bogus = Path.Combine(Path.GetTempPath(), "lacertemcp-nonexistent-" + System.Guid.NewGuid().ToString("N"));
             EnvValidator.Validate(sw, Env(("LACERTE_DATA_ROOT", bogus)));
-            Assert.Contains("LACERTE_DATA_ROOT='" + bogus + "'", sw.ToString());
+            Assert.Contains("LACERTE_DATA_ROOT folder '" + bogus + "'", sw.ToString());
             Assert.Contains("does not exist", sw.ToString());
         }
 

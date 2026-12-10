@@ -319,37 +319,43 @@ namespace LacertMCP.Tests.Web
         }
 
         [Fact]
-        public void CuratedRowsOnly_WarnsToAddFields()
+        public void CuratedRowsOnly_WarnsToRecordFieldsWithMapDiff()
         {
             File.WriteAllText(Path.Combine(_dir, "individual.json"),
                 @"{""I|1|C1_G1"":{""access"":""ReadOnly"",""source"":""sdk-pdf"",""description"":""x"",""addedAt"":""2026-11-15""},
                    ""I|1|C1_15"":{""access"":""ReadWrite"",""source"":""sdk-pdf"",""description"":""y"",""addedAt"":""2026-11-15""}}");
-            var c = HttpServer.WritableFieldCheck(_dir);
+            var c = HttpServer.WritableFieldCheck(_dir, 0);
             Assert.Equal("warn", c.Status);
-            Assert.Contains("2 built-in", c.Summary);
-            Assert.Contains("1 writable", c.Summary);
-            // The dumper's live probe is a stub, so the fix must point at the
-            // one path that works: field-access set, one field at a time.
-            Assert.Contains("field-access set", c.Fix);
+            Assert.Contains("1 ReadWrite", c.Summary);
+            Assert.Contains("no recorded Lacerte screen and label", c.Summary);
+            // Round 6: map-diff with --screen/--label is the way to add a writable field.
+            Assert.Contains("map-diff record", c.Fix);
+            Assert.Contains("--screen", c.Fix);
             Assert.DoesNotContain("FieldAccessDumper", c.Fix);
         }
 
         [Fact]
-        public void DumperRows_AreOk_AndCountedAsEntriesNotStrings()
+        public void LabelledRows_AreOk_AndCountedAsEntriesNotStrings()
         {
             File.WriteAllText(Path.Combine(_dir, "individual.json"),
-                @"{""I|1|C1_15"":{""access"":""ReadWrite"",""source"":""live-probe"",""addedAt"":""2026-11-15""},
+                @"{""I|1|C1_15"":{""access"":""ReadWrite"",""source"":""live-probe"",""addedAt"":""2026-11-15"",""screen"":""1 - Client"",""label"":""Office code""},
                    ""I|1|C1_16"":{""access"":""ReadOnly"",""source"":""live-probe"",""addedAt"":""2026-11-15""}}");
-            var c = HttpServer.WritableFieldCheck(_dir);
+            var c = HttpServer.WritableFieldCheck(_dir, 0);
             Assert.Equal("ok", c.Status);
-            Assert.StartsWith("2 field rules", c.Summary);
-            Assert.Contains("1 writable", c.Summary);
+            Assert.StartsWith("1 field(s) can be written", c.Summary);
+            Assert.Contains("2 field rules loaded", c.Summary);
+        }
+
+        [Fact]
+        public void DictionaryLabelledFields_CountAsWritable()
+        {
+            Assert.Equal("ok", HttpServer.WritableFieldCheck(_dir, 2).Status);
         }
 
         [Fact]
         public void EmptyMap_Warns()
         {
-            Assert.Equal("warn", HttpServer.WritableFieldCheck(_dir).Status);
+            Assert.Equal("warn", HttpServer.WritableFieldCheck(_dir, 0).Status);
         }
 
         [Fact]

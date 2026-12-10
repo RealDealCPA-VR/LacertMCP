@@ -218,6 +218,13 @@ namespace LacertMCP.Cli.Commands
             var dataTypeOpt = new Option<string?>("--data-type", () => null,
                 "amount | text | date | bool | integer | percent. Default: inferred from the new value.");
             var notesOpt = new Option<string?>("--notes", () => null, "Optional notes.");
+            var screenOpt = new Option<string?>("--screen", () => null,
+                "REQUIRED: the Lacerte input screen you entered the value on, as Lacerte names it (e.g. \"1 - Client Information\"). " +
+                "The MCP writes only fields whose screen and label are recorded.");
+            var labelOpt = new Option<string?>("--label", () => null,
+                "REQUIRED: the field's label on that screen, as Lacerte shows it (e.g. \"Taxpayer first name\").");
+            var maxLengthOpt = new Option<int?>("--max-length", () => null,
+                "The most characters the field holds. Default: the column width the snapshots recorded (text columns).");
             var expectOpt = new Option<string?>("--expect", () => null,
                 "REQUIRED: the value you entered in Lacerte. record checks that the one changed cell (or the detail row's changed amount/description) holds it, so a coincidental change can't be recorded.");
             var allYearsOpt = new Option<bool>("--all-years", () => false,
@@ -232,7 +239,7 @@ namespace LacertMCP.Cli.Commands
                 "or an install folder containing Schema\\FieldDictionary). Default: the tree the MCP server reads - the release " +
                 "layout's ..\\server\\Schema\\FieldDictionary, or in a dev checkout the server's build output.");
             foreach (var o in new Option[] { beforeOpt, afterOpt, idOpt, conceptOpt, formOpt, lineOpt, dataTypeOpt, notesOpt,
-                         expectOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, schemaDirOpt })
+                         screenOpt, labelOpt, maxLengthOpt, expectOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, schemaDirOpt })
             {
                 c.AddOption(o);
             }
@@ -249,6 +256,9 @@ namespace LacertMCP.Cli.Commands
                     Line = r.GetValueForOption(lineOpt),
                     DataType = r.GetValueForOption(dataTypeOpt),
                     Notes = r.GetValueForOption(notesOpt),
+                    Screen = r.GetValueForOption(screenOpt),
+                    Label = r.GetValueForOption(labelOpt),
+                    MaxLength = r.GetValueForOption(maxLengthOpt),
                     Expect = r.GetValueForOption(expectOpt),
                     AllYears = r.GetValueForOption(allYearsOpt),
                     Replace = r.GetValueForOption(replaceOpt),
@@ -275,6 +285,12 @@ namespace LacertMCP.Cli.Commands
             public string? Line { get; set; }
             public string? DataType { get; set; }
             public string? Notes { get; set; }
+            /// <summary>Round 6 — the Lacerte screen the value was entered on.</summary>
+            public string? Screen { get; set; }
+            /// <summary>Round 6 — the field's label on that screen.</summary>
+            public string? Label { get; set; }
+            /// <summary>Round 6 — the field's width; default from the snapshots.</summary>
+            public int? MaxLength { get; set; }
             public string? Expect { get; set; }
             public bool AllYears { get; set; }
             public bool Replace { get; set; }
@@ -318,6 +334,21 @@ namespace LacertMCP.Cli.Commands
             if (id.Length == 0 || concept.Length == 0 || form.Length == 0)
             {
                 stderr.WriteLine("--id, --concept and --form must not be blank.");
+                return 1;
+            }
+            // Round 6 — where the value shows in Lacerte. A field is written only
+            // when this is known, so the operator (and the agent) can find it.
+            var screen = (o.Screen ?? string.Empty).Trim();
+            var label = (o.Label ?? string.Empty).Trim();
+            if (screen.Length == 0 || label.Length == 0)
+            {
+                stderr.WriteLine("--screen \"<the Lacerte screen you entered the value on>\" and --label \"<the field's label on that screen>\" are required: " +
+                                 "the MCP writes only fields whose Lacerte screen and label are recorded.");
+                return 1;
+            }
+            if (o.MaxLength.HasValue && (o.MaxLength.Value < 1 || o.MaxLength.Value > 4000))
+            {
+                stderr.WriteLine($"--max-length must be 1..4000 (got {o.MaxLength}).");
                 return 1;
             }
             string? dataType = string.IsNullOrWhiteSpace(o.DataType) ? null : o.DataType!.Trim().ToLowerInvariant();
@@ -432,11 +463,25 @@ namespace LacertMCP.Cli.Commands
                     dataType = MapDiff.InferDataType(cell.New);
                     inferredNote = $" (inferred from the new value; pass --data-type to override)";
                 }
+                // Round 6 — the field's width: --max-length, else the column
+                // width the after snapshot recorded (text columns only).
+                int? width = o.MaxLength;
+                if (width == null && a.ColumnWidths != null
+                    && a.ColumnWidths.TryGetValue(cell.Table.ToString(CultureInfo.InvariantCulture) + "|" + field, out var w))
+                {
+                    width = w;
+                }
+                if (width.HasValue && cell.New != null && cell.New.Length > width.Value)
+                {
+                    stderr.WriteLine($"Refusing: the stored value '{cell.New}' is longer than the width {width} (check --max-length).");
+                    return 1;
+                }
                 entry = new FieldDictionaryEntry(id, concept, form, line, FieldDictionaryLoader.KindField,
                     cell.Table, field, null, null, null, null,
                     needsSubclient: cell.Table == 2 || cell.Table == 4,
                     needsState: cell.Table == 3 || cell.Table == 4,
-                    dataType, notes, years, verifiedOn, FieldDictionaryLoader.SourceMapDiff);
+                    dataType, notes, years, verifiedOn, FieldDictionaryLoader.SourceMapDiff,
+                    screen, label, width);
             }
             else
             {
@@ -457,7 +502,8 @@ namespace LacertMCP.Cli.Commands
                     null, null, series, code, prefix, suffix,
                     needsSubclient: false,
                     needsState: !string.IsNullOrEmpty(row.StateAbbr),
-                    dataType, notes, years, verifiedOn, FieldDictionaryLoader.SourceMapDiff);
+                    dataType, notes, years, verifiedOn, FieldDictionaryLoader.SourceMapDiff,
+                    screen, label, o.MaxLength);
             }
 
             // Resolve the dictionary file and upsert.
@@ -492,7 +538,7 @@ namespace LacertMCP.Cli.Commands
                     entry = new FieldDictionaryEntry(entry.Id, entry.Concept, entry.Form, entry.Line, entry.Kind,
                         entry.Table, entry.Field, entry.Series, entry.Code, entry.Prefix, entry.Suffix,
                         entry.NeedsSubclient, entry.NeedsState, entry.DataType, entry.Notes ?? prior.Notes,
-                        merged, entry.VerifiedOn, entry.Source);
+                        merged, entry.VerifiedOn, entry.Source, entry.Screen, entry.Label, entry.MaxLength ?? prior.MaxLength);
                 }
                 else if (prior.TargetKey != entry.TargetKey && !o.Replace)
                 {
@@ -536,6 +582,8 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine($"  change: {change}");
             stdout.WriteLine($"  {(prior != null ? "updated" : "added")} '{entry.Id}' -> {entry.DescribeTarget()}, dataType {entry.DataType}{inferredNote}, " +
                              (entry.TaxYears.Count == 0 ? "every tax year" : "TY" + string.Join(",", entry.TaxYears)));
+            stdout.WriteLine($"  Lacerte: screen \"{entry.Screen}\", label \"{entry.Label}\"" +
+                             (entry.MaxLength.HasValue ? $", holds {entry.MaxLength} characters" : ", width unknown (no length check; pass --max-length to add one)"));
             stdout.WriteLine("  A running MCP server caches the dictionary - call the lacerte_reload_schema tool to pick this up without a restart.");
             stdout.WriteLine("  This is an install / build-output copy: copy the entry into src\\LacertMCP.Server\\Schema\\FieldDictionary\\" +
                              Path.GetFileName(path) + " and commit it to ship it in a release. On an install, `lacerte-mcp update` and installer re-runs keep it; a dev rebuild of the server output replaces it.");

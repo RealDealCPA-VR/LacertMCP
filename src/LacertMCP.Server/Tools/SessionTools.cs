@@ -279,17 +279,18 @@ namespace LacertMCP.Server.Tools
             });
 
         [McpServerTool]
-        [Description("Discover Lacerte data paths: `rows` are the {YY}Tax\\{Module}Data folders under the data root (LACERTE_DATA_ROOT, else C:\\Lacerte), the only folders lacerte_set_context accepts. `configured` lists the data folders Lacerte's own settings on the Lacerte PC name (live mode; empty in simulation), with `underRoot` false for any the server can't open. Returns a `hint` when there is nothing usable or the two disagree.")]
+        [Description("Discover Lacerte data paths: `rows` are the {YY}Tax\\{Module}Data folders under the data root(s) (LACERTE_DATA_ROOT, `;`-separated, else C:\\Lacerte). Use a row with `lacerteUses: true` (or null when Lacerte's settings can't be read): a row with `lacerteUses: false` is not the folder Lacerte uses for that return type and year (an old copy), and lacerte_set_context refuses it. `configured` lists the folders Lacerte's own settings name, per return type and year (live mode; empty in simulation): `inUse` marks the one Lacerte uses, `underRoot` false means the server can't open it. Returns a `hint` when there is nothing usable or the two disagree.")]
         public Task<string> LacerteListDatapaths()
             => WrapToolHandler.Run(() =>
             {
                 var rootEnv = Environment.GetEnvironmentVariable("LACERTE_DATA_ROOT");
                 var root = string.IsNullOrEmpty(rootEnv) ? LacerteInstallRootFallback : rootEnv!;
                 // Round 5: the folders Lacerte itself uses (its option files), so an
-                // agent can see when the data root is a stale copy. Live only: in
-                // simulation there is no Lacerte install to read.
+                // agent can see when a folder is a stale copy. Live only: in
+                // simulation there is no Lacerte install to read. Round 6: cached and
+                // time-limited, so a share that doesn't answer can't hang the call.
                 var scan = _session.Mode == SessionMode.Live && Environment.OSVersion.Platform == PlatformID.Win32NT
-                    ? LacerteDataPaths.ScanThisPc(root)
+                    ? LacerteDataPaths.CachedScanThisPc(root, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(15))
                     : null;
                 return Task.FromResult(BuildListDatapathsPayload(root, scan));
             });
@@ -316,8 +317,44 @@ namespace LacertMCP.Server.Tools
 
         public static object BuildListDatapathsPayload(string root, LacerteDataPathScan? scan, Func<char, string?> driveRemote)
         {
-            var rootExists = Directory.Exists(root);
-            var entries = DiscoverDatapaths(root);
+            // Round 6: the data root may name several folders (`;`): Lacerte can keep
+            // each return type in its own place (Individual on a share, the rest on C:\).
+            var roots = DataRoots.Split(root);
+            bool Under(string path) => roots.Any(r => NetworkPaths.IsUnder(path, r, driveRemote));
+            var rootExists = roots.Count > 0 && roots.All(Directory.Exists);
+            var found = DiscoverDatapaths(root);
+
+            // Which folder Lacerte uses for each (year, return type), when its settings say.
+            var inUse = new Dictionary<string, ModuleDataFolder>(StringComparer.Ordinal);
+            if (scan != null)
+            {
+                foreach (var year in scan.Years)
+                {
+                    foreach (var m in scan.InUse(year)) inUse[year + "|" + m.Module] = m;
+                }
+            }
+            bool IsInUse(ModuleDataFolder m, string path)
+                => new[] { m.Chosen }.Concat(m.Conflicts).Any(p => string.Equals(NetworkPaths.Normalize(p.Effective, driveRemote), NetworkPaths.Normalize(path, driveRemote), StringComparison.OrdinalIgnoreCase));
+
+            var entries = new List<object>();
+            var stale = 0;
+            foreach (var e in found)
+            {
+                var path = (string)e.GetType().GetProperty("path")!.GetValue(e)!;
+                var year = (int)e.GetType().GetProperty("taxYear")!.GetValue(e)!;
+                var module = (string)e.GetType().GetProperty("module")!.GetValue(e)!;
+                bool? uses = inUse.TryGetValue(year + "|" + module, out var m) ? IsInUse(m, path) : (bool?)null;
+                if (uses == false) stale++;
+                entries.Add(new
+                {
+                    path,
+                    taxYear = year,
+                    module,
+                    moduleName = (string)e.GetType().GetProperty("moduleName")!.GetValue(e)!,
+                    lacerteUses = uses,
+                });
+            }
+
             var configured = new List<object>();
             var outside = 0;
             if (scan != null)
@@ -326,14 +363,17 @@ namespace LacertMCP.Server.Tools
                 {
                     foreach (var p in scan.ForYear(year))
                     {
-                        var under = NetworkPaths.IsUnder(p.Effective, root, driveRemote);
-                        if (!under) outside++;
+                        var under = Under(p.Effective);
+                        var used = inUse.TryGetValue(year + "|" + p.Module, out var m) && IsInUse(m, p.Effective);
+                        if (used && !under) outside++;
                         configured.Add(new
                         {
                             path = p.Effective,
                             taxYear = p.TaxYear,
                             module = p.Module.ToString(),
                             writtenAs = string.Equals(p.Configured, p.Effective, StringComparison.OrdinalIgnoreCase) ? null : p.Configured,
+                            inUse = used,
+                            setting = LacerteDataPaths.RankName(p.Rank),
                             underRoot = under,
                             source = p.Sources.Count > 0 ? p.Sources[0] : null,
                         });
@@ -349,19 +389,25 @@ namespace LacertMCP.Server.Tools
             {
                 hint = "Root '" + root + "' exists but contains no {YY}Tax\\{Module}Data subfolders. Either Lacerte is installed at a different root (set LACERTE_DATA_ROOT and restart), or this box uses the alternate shared-module layout C:\\Lacerte\\{YY}data\\ (in that case pass the leaf to lacerte_set_context directly — the scanner only finds the per-module shape).";
             }
+            if (stale > 0)
+            {
+                hint = (hint == null ? string.Empty : hint + " ")
+                    + stale + " folder(s) in `rows` have lacerteUses=false: Lacerte keeps that return type and year elsewhere (see `configured`, inUse=true), so they are old copies. Use only rows with lacerteUses=true; lacerte_set_context refuses the others.";
+            }
             if (outside > 0)
             {
                 // The round-5 finding: the root held a stale local copy while Lacerte
-                // used a network share. Reads from `rows` would be from the wrong copy.
+                // used a network share.
                 hint = (hint == null ? string.Empty : hint + " ")
-                    + "Lacerte's own settings keep " + outside + " data folder(s) outside the data root '" + root
-                    + "' (see `configured`, underRoot=false), so the folders in `rows` may be an old copy. Don't read client data until the operator has run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC (it moves the data root to Lacerte's folder and restarts the server).";
+                    + "Lacerte's own settings keep " + outside + " data folder(s) it uses outside the data root '" + root
+                    + "' (see `configured`, inUse=true and underRoot=false), so the server can't open those return types. Ask the operator to run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC (it sets the data root(s) to Lacerte's folders and restarts the server).";
             }
             // P16-024 — canonical `rows` key for cross-tool consistency.
             // `datapaths` retained as a v0.1 alias (removed in v0.2).
             return new
             {
                 root,
+                roots,
                 rootExists,
                 count = entries.Count,
                 rows = entries,
@@ -384,6 +430,16 @@ namespace LacertMCP.Server.Tools
         /// </summary>
         public static List<object> DiscoverDatapaths(string root)
         {
+            // Round 6 — a `;`-separated list of roots: walk each.
+            var roots = DataRoots.Split(root);
+            if (roots.Count > 1)
+            {
+                var all = new List<object>();
+                foreach (var one in roots) all.AddRange(DiscoverDatapaths(one));
+                return all;
+            }
+            if (roots.Count == 1) root = roots[0];
+
             var result = new List<object>();
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return result;
 

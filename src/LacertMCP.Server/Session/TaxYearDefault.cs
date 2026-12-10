@@ -172,8 +172,21 @@ namespace LacertMCP.Server.Session
         {
             var root = DataRoot(configuredRoot);
             foundUnder = root;
-            var years = InstalledYears(root);
-            if (years.Count > 0 || string.Equals(root.TrimEnd('\\'), programRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return years;
+            // Round 6: the data root may name several folders (`;`); the first that
+            // holds an installed year wins, then the program folder.
+            var roots = DataRoots.Split(root);
+            if (roots.Count == 0) roots = new[] { root };
+            IReadOnlyList<int> years = Array.Empty<int>();
+            foreach (var one in roots)
+            {
+                years = InstalledYears(one);
+                if (years.Count > 0)
+                {
+                    foundUnder = one;
+                    return years;
+                }
+            }
+            if (roots.Any(r => string.Equals(r.TrimEnd('\\'), programRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) return years;
             var program = InstalledYears(programRoot);
             if (program.Count > 0) foundUnder = programRoot;
             return program;

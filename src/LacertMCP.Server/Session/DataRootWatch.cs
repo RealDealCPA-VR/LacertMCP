@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace LacertMCP.Server.Session
 {
@@ -35,7 +36,10 @@ namespace LacertMCP.Server.Session
             _driveRemote = driveRemote;
         }
 
+        /// <summary>The data root setting (round 6: one or more folders, <c>;</c>-separated).</summary>
         public string Root { get; }
+        /// <summary>Each folder in <see cref="Root"/>.</summary>
+        public IReadOnlyList<string> Roots => DataRoots.Split(Root);
         public bool AllowUnc { get; }
         public DateTime StartedUtc { get; }
         public DateTime? FirstReachedUtc { get; private set; }
@@ -60,9 +64,18 @@ namespace LacertMCP.Server.Session
             if (System.Threading.Interlocked.Exchange(ref _refreshing, 1) == 1) return;
             try
             {
-                (bool Ok, string? Error) r;
-                try { r = _reach(Root); }
-                catch (Exception ex) { r = (false, ex.Message); }
+                // Every root must answer: each holds return types Lacerte uses.
+                (bool Ok, string? Error) r = (true, null);
+                var roots = Roots.Count > 0 ? Roots : new[] { Root };
+                var errors = new List<string>();
+                foreach (var one in roots)
+                {
+                    (bool Ok, string? Error) each;
+                    try { each = _reach(one); }
+                    catch (Exception ex) { each = (false, ex.Message); }
+                    if (!each.Ok) errors.Add(roots.Count > 1 ? one + ": " + (each.Error ?? "no answer") : (each.Error ?? "no answer"));
+                }
+                if (errors.Count > 0) r = (false, string.Join("; ", errors));
                 bool needVerdict;
                 lock (_gate)
                 {
@@ -78,9 +91,12 @@ namespace LacertMCP.Server.Session
                 }
                 if (!needVerdict) return;
 
-                int? count;
-                try { count = _countFolders(Root); }
-                catch (Exception) { count = null; }
+                int? count = 0;
+                foreach (var one in roots)
+                {
+                    try { count += _countFolders(one); }
+                    catch (Exception) { count = null; break; }
+                }
                 DataRootVerdict? verdict;
                 try { verdict = _judge(Root); }
                 catch (Exception ex) { verdict = new DataRootVerdict { Status = "unknown", Summary = "Lacerte's data-path setting could not be read: " + ex.Message }; }
@@ -124,17 +140,19 @@ namespace LacertMCP.Server.Session
             var rows = new List<Row>();
             lock (_gate)
             {
-                var unc = NetworkPaths.IsUnc(Root);
+                var unc = DataRoots.AnyUnc(Root);
+                var noun = DataRoots.Noun(Root);
+                var shown = DataRoots.Describe(Root);
                 if (unc && !AllowUnc)
                 {
                     rows.Add(new Row(ReachName, "bad",
-                        "The data root " + Root + " is a network path, but LACERTE_ALLOW_UNC is not 1, so every lacerte_set_context is refused.",
+                        "The " + noun + " " + shown + " " + (Roots.Count > 1 ? "include" : "is") + " a network path, but LACERTE_ALLOW_UNC is not 1, so lacerte_set_context refuses every folder on the share.",
                         "Run `lacerte-mcp data-root --set \"" + Root + "\"` (writes both settings and restarts the server)."));
                 }
 
                 if (!LastCheckedUtc.HasValue)
                 {
-                    rows.Add(new Row(ReachName, "warn", "Checking whether the server can open the data root " + Root + ".", null));
+                    rows.Add(new Row(ReachName, "warn", "Checking whether the server can open the " + noun + " " + shown + ".", null));
                     return rows;
                 }
 
@@ -144,44 +162,50 @@ namespace LacertMCP.Server.Session
                     var late = FirstReachedUtc.HasValue && FirstReachedUtc.Value - StartedUtc > TimeSpan.FromSeconds(20)
                         ? " It first answered " + Duration(FirstReachedUtc.Value - StartedUtc) + " after the server started."
                         : string.Empty;
-                    string? mapped = null;
-                    if (!unc && Root.Length >= 2 && Root[1] == ':')
+                    string? mappedRoot = null, mapped = null;
+                    foreach (var one in Roots)
                     {
-                        try { mapped = _driveRemote(Root[0]); } catch (Exception) { mapped = null; }
+                        if (NetworkPaths.IsUnc(one) || one.Length < 2 || one[1] != ':') continue;
+                        try { mapped = _driveRemote(one[0]); } catch (Exception) { mapped = null; }
+                        if (mapped != null)
+                        {
+                            mappedRoot = one;
+                            break;
+                        }
                     }
-                    if (mapped != null)
+                    if (mappedRoot != null)
                     {
-                        var uncForm = NetworkPaths.ToUnc(Root, _driveRemote);
+                        var uncForm = DataRoots.Join(Roots.Select(x => NetworkPaths.ToUnc(x, _driveRemote)));
                         rows.Add(new Row(ReachName, "warn",
-                            "The server can open the data root " + Root + ", but " + Root.Substring(0, 2) + " is a mapped network drive (" + mapped
+                            "The server can open the " + noun + " " + shown + ", but " + mappedRoot.Substring(0, 2) + " is a mapped network drive (" + mapped
                             + "), which may not be connected when the server starts at logon." + late,
                             "Use the network path: `lacerte-mcp data-root --set \"" + uncForm + "\"`."));
                     }
                     else
                     {
-                        rows.Add(new Row(ReachName, "ok", "The server can open the data root " + Root + "." + late, null));
+                        rows.Add(new Row(ReachName, "ok", "The server can open the " + noun + " " + shown + "." + late, null));
                     }
                 }
                 else if (LastReachedUtc.HasValue)
                 {
                     rows.Add(new Row(ReachName, "bad",
-                        "The server could open the data root " + Root + " until " + Clock(LastReachedUtc.Value) + " UTC, but not now: " + (LastError ?? "no answer") + ".",
+                        "The server could open the " + noun + " " + shown + " until " + Clock(LastReachedUtc.Value) + " UTC, but not now: " + (LastError ?? "no answer") + ".",
                         unc ? "Check that the file server is on and the network is up. The server tries again every 30 s." : "Check that the folder still exists."));
                 }
                 else
                 {
                     rows.Add(new Row(ReachName, "bad",
-                        "The server has not been able to open the data root " + Root + " since it started " + since + " ago: " + (LastError ?? "no answer") + ".",
+                        "The server has not been able to open the " + noun + " " + shown + " since it started " + since + " ago: " + (LastError ?? "no answer") + ".",
                         unc
-                            ? "Check that the file server is on and that this Windows user can open " + Root + " in File Explorer. The server tries again every 30 s."
+                            ? "Check that the file server is on and that this Windows user can open " + shown + " in File Explorer. The server tries again every 30 s."
                             : "If Lacerte's data is elsewhere, run `lacerte-mcp data-root --from-lacerte` on this PC."));
                 }
 
                 if (FolderCount.HasValue)
                 {
                     rows.Add(FolderCount.Value > 0
-                        ? new Row(FoldersName, "ok", FolderCount.Value + " Lacerte data folder(s) under " + Root + ".", null)
-                        : new Row(FoldersName, "warn", "No {YY}TAX\\{Module}DATA folders under " + Root + ".", "Run `lacerte-mcp data-root` on this PC to see where Lacerte keeps its data."));
+                        ? new Row(FoldersName, "ok", FolderCount.Value + " Lacerte data folder(s) under " + shown + ".", null)
+                        : new Row(FoldersName, "warn", "No {YY}TAX\\{Module}DATA folders under " + shown + ".", "Run `lacerte-mcp data-root` on this PC to see where Lacerte keeps its data."));
                 }
 
                 if (Verdict != null)

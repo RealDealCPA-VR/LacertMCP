@@ -1212,9 +1212,35 @@ namespace LacertMCP.Server.Web
         /// rows, so until fields are added nearly every write is refused; warn about
         /// that instead of reporting the curated rows as a loaded map.
         /// </summary>
-        internal static HealthCheck WritableFieldCheck(string dir)
+        internal static HealthCheck WritableFieldCheck(string dir) => WritableFieldCheck(dir, DictionaryLabelledFields());
+
+        /// <summary>Round 6 — field-dictionary field entries with a recorded Lacerte screen and label (all modules).</summary>
+        private static int DictionaryLabelledFields()
         {
-            int entries = 0, writable = 0, probed = 0;
+            var n = 0;
+            try
+            {
+                foreach (var m in Schema.Modules.All)
+                {
+                    n += Schema.FieldDictionaryLoader.GetEntries(m.Char).Count(e => e.Kind == Schema.FieldDictionaryLoader.KindField && e.HasLabel);
+                }
+            }
+            catch (Exception)
+            {
+                // Unreadable dictionary: counted as none.
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// "Writable fields": round 6 — a field is written only when it is
+        /// ReadWrite AND its Lacerte screen and label are recorded (access-map
+        /// entry, or a field-dictionary entry from map-diff), so that is what
+        /// is counted.
+        /// </summary>
+        internal static HealthCheck WritableFieldCheck(string dir, int labelledInDictionary)
+        {
+            int entries = 0, readWrite = 0, labelled = 0;
             try
             {
                 if (Directory.Exists(dir))
@@ -1229,8 +1255,9 @@ namespace LacertMCP.Server.Web
                             var access = Prop(p.Value, "access");
                             if (access.Length == 0) continue;
                             entries++;
-                            if (string.Equals(access, "ReadWrite", StringComparison.OrdinalIgnoreCase)) writable++;
-                            if (!string.Equals(Prop(p.Value, "source"), CuratedFieldSource, StringComparison.OrdinalIgnoreCase)) probed++;
+                            if (!string.Equals(access, "ReadWrite", StringComparison.OrdinalIgnoreCase)) continue;
+                            readWrite++;
+                            if (Prop(p.Value, "screen").Trim().Length > 0 && Prop(p.Value, "label").Trim().Length > 0) labelled++;
                         }
                     }
                 }
@@ -1239,15 +1266,16 @@ namespace LacertMCP.Server.Web
             {
                 return new HealthCheck("Writable fields", "warn", "Couldn't read the field access map.", null);
             }
-            // The dumper's live probe is not implemented yet (it always fails), so
-            // the only working way to add a field is field-access set, one at a time.
-            var fix = "Add each field agents should write, after confirming in Lacerte that it is an input field: " +
-                      "lacerte-mcp field-access set --module <I|C|P|S|F|...> --table <1-4> --field <field> --access ReadWrite, " +
-                      "then call lacerte_reload_schema (or restart). The automatic map builder is not available yet.";
-            if (probed > 0)
-                return new HealthCheck("Writable fields", "ok", entries + " field rules loaded (" + writable + " writable); writes to any other field are refused.", null);
+            labelled += Math.Max(0, labelledInDictionary);
+            var fix = "On the Lacerte PC, with a test client: lacerte-mcp map-diff snapshot ... --out before.json, enter ONE value on ONE Lacerte screen and close the client, " +
+                      "snapshot again (--out after.json), then lacerte-mcp map-diff record --before before.json --after after.json ... --expect <value> --screen \"<screen>\" --label \"<label>\"; " +
+                      "then call lacerte_reload_schema (or restart).";
+            if (labelled > 0)
+                return new HealthCheck("Writable fields", "ok", labelled + " field(s) can be written: each has a recorded Lacerte screen and label (" + entries + " field rules loaded, " + readWrite + " ReadWrite). Writes to any other field are refused.", null);
+            if (readWrite > 0)
+                return new HealthCheck("Writable fields", "warn", "No field can be written yet: the " + readWrite + " ReadWrite field rule(s) loaded have no recorded Lacerte screen and label, so every field write is refused (reads work).", fix);
             if (entries > 0)
-                return new HealthCheck("Writable fields", "warn", "Only the " + entries + " built-in field rules are loaded (" + writable + " writable), so almost every field write is refused (reads work). No fields have been added on this PC yet.", fix);
+                return new HealthCheck("Writable fields", "warn", entries + " field rules loaded, none writable, so every field write is refused (reads work).", fix);
             return new HealthCheck("Writable fields", "warn", "The field access map is empty, so every field write is refused (reads work).", fix);
         }
 
@@ -1289,7 +1317,7 @@ namespace LacertMCP.Server.Web
             var slow = TimeSpan.FromSeconds(10);
             return new Session.DataRootWatch(root, allowUnc, DateTime.UtcNow,
                 r => Session.LacerteDataPaths.Reach(Session.NetworkPaths.ToUnc(r), slow),
-                r => Session.LacerteDataPaths.Judge(Session.NetworkPaths.ToUnc(r), Session.LacerteDataPaths.ScanThisPc(r),
+                r => Session.LacerteDataPaths.Judge(r, Session.LacerteDataPaths.ScanThisPc(r),
                     _session.SignInTaxYear(DateTime.UtcNow), p => Session.LacerteDataPaths.FolderNewest(p, slow), Session.NetworkPaths.DriveRemote),
                 r => Tools.SessionTools.DiscoverDatapaths(Session.NetworkPaths.ToUnc(r)).Count,
                 Session.NetworkPaths.DriveRemote);

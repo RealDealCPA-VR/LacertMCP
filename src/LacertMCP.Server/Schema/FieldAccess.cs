@@ -45,7 +45,12 @@ namespace LacertMCP.Server.Schema
         int? MaxLength = null,
         string? Description = null,
         string Source = "spec",
-        string AddedAt = "2026-05-30");
+        string AddedAt = "2026-05-30",
+        // Round 6 — where the field shows in Lacerte (input screen and the
+        // field's label there). A ReadWrite field is written only when its
+        // screen and label are known, here or in the field dictionary.
+        string? Screen = null,
+        string? Label = null);
 
     /// <summary>
     /// A tax-year overlay file ("not supported in TY{n}" list). Only stores

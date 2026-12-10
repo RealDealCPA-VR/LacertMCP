@@ -179,6 +179,28 @@ namespace LacertMCP.Server.Errors
         // and simulation still work. Context carries {op, reason, enableWith}.
         public const int ClientCreateDisabled = 9025;
 
+        // 9026 — round 6: a field write to a field whose Lacerte screen and label
+        // are not recorded. The access map's ReadWrite fields from the SDK PDF
+        // (C1_G4, C1_G12, C1_G13 for Individual) are described only as "Global
+        // field"; on the office PC one held the create date and none showed on a
+        // return screen. A field becomes writable once `lacerte-mcp map-diff
+        // record --screen --label` has recorded where it shows in Lacerte.
+        // Context carries {module, table, field, taxYear, access}.
+        public const int FieldNotIdentified = 9026;
+
+        // 9027 — round 6: the value is longer than the field holds (its width,
+        // recorded by map-diff from the data driver) or is not the field's type.
+        // Checked before anything is sent to Lacerte, dry run included: on the
+        // office PC "MCPTEST1" in a 3-character field was stored as "MCP".
+        // Context carries {field, maxLength, length, dataType, reason}.
+        public const int ValueTooLong = 9027;
+
+        // 9028 — round 6: the client is open in Lacerte (Lacerte keeps a lock
+        // file `{client}.{module}L{year digit}`, e.g. ZZTEST3.IL5, next to the
+        // data while it is open). Writing then would race Lacerte's own save.
+        // Context carries {clientNumber, lockFile}.
+        public const int ClientOpenInLacerte = 9028;
+
         // ---- 9100–9199: auth lifecycle ----
         // 9101 reserved for the architecture-doc cross-reference (re-auth surfacing path).
         // 9102 idempotency-conflict per session manager design in Todo.md task #31.
@@ -297,8 +319,8 @@ namespace LacertMCP.Server.Errors
             [InvalidDataPath] = new StatusInfo(
                 "InvalidDataPath",
                 Severity.Error,
-                "lacerte_set_context rejected the dataPath — relative path, '..' traversal, control characters, a network path without the server's network setup, or outside LACERTE_DATA_ROOT.",
-                "Call lacerte_list_datapaths and pass one of its `rows` paths (e.g. C:\\Lacerte\\24Tax\\IData). If Lacerte's own folders (`configured`) are outside the data root, ask the operator to run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC: network (\\\\server\\share) paths are allowed only under the data root, with LACERTE_ALLOW_UNC=1."),
+                "lacerte_set_context rejected the dataPath — relative path, '..' traversal, control characters, a network path without the server's network setup, outside LACERTE_DATA_ROOT, or not the folder Lacerte uses for that return type and year (an old copy; see context.reason).",
+                "Call lacerte_list_datapaths and pass one of its `rows` paths that has lacerteUses=true (e.g. C:\\Lacerte\\24Tax\\IData). Don't use a lacerteUses=false row: Lacerte keeps that return type elsewhere, so it is an old copy. If Lacerte's own folders (`configured` with inUse=true) are outside the data root, ask the operator to run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC: network (\\\\server\\share) paths are allowed only under the data root, with LACERTE_ALLOW_UNC=1."),
 
             [TaxYearTooNew] = new StatusInfo(
                 "TaxYearTooNew",
@@ -365,6 +387,24 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "Creating clients through the Lacerte SDK is turned off on this server. On Lacerte 2025 every SDK create seen so far left a record that Lacerte does not list or open, and the SDK cannot remove it. Nothing was created; dry runs still work.",
                 "Ask the operator to create the client in Lacerte by hand, then find it with lacerte_client_find. Do not retry the create. The operator can turn SDK creates back on with LACERTE_ALLOW_SDK_CREATE=1 (and a server restart), but only once Intuit has said how a created client becomes usable."),
+
+            [FieldNotIdentified] = new StatusInfo(
+                "FieldNotIdentified",
+                Severity.Error,
+                "This field's Lacerte screen and label are not known, so a write to it could not be checked in Lacerte. Writes go only to fields whose screen and label have been recorded. Nothing was written.",
+                "Don't write this field. Ask the operator to record it on the Lacerte PC with `lacerte-mcp map-diff` (enter one value on one Lacerte screen of a test client, snapshot before and after, then `map-diff record ... --screen \"<screen>\" --label \"<label>\"`). lacerte_field_access_map shows which fields have a label."),
+
+            [ValueTooLong] = new StatusInfo(
+                "ValueTooLong",
+                Severity.Error,
+                "The value does not fit the field: it is longer than the field holds, or not the field's type (see context.maxLength, context.length, context.dataType). Lacerte would cut it short. Nothing was sent to Lacerte.",
+                "Shorten the value to context.maxLength characters (or give a value of context.dataType) and try again, or put it in a field that holds it. Don't send it in pieces."),
+
+            [ClientOpenInLacerte] = new StatusInfo(
+                "ClientOpenInLacerte",
+                Severity.Error,
+                "The client is open in Lacerte (its lock file is next to the data), so nothing was written: a write now would race Lacerte's own save of the return.",
+                "Ask the operator to close the client in Lacerte (on every PC that has it open), then try again. If no one has it open, the operator opens and closes the client in Lacerte once; never delete Lacerte's files."),
 
             [ReAuthRequired] = new StatusInfo(
                 "ReAuthRequired",

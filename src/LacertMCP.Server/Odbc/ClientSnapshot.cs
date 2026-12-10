@@ -20,8 +20,18 @@ namespace LacertMCP.Server.Odbc
         IReadOnlyList<IReadOnlyDictionary<string, object?>> Query(string sql);
     }
 
+    /// <summary>
+    /// Round 6 — a snapshot source that can also say how wide each text column
+    /// is (the most characters it holds). Optional: snapshots from a source
+    /// without it simply carry no widths.
+    /// </summary>
+    public interface ISnapshotColumnWidths
+    {
+        IReadOnlyDictionary<string, int> TextColumnWidths(string sql);
+    }
+
     /// <summary>ODBC-backed <see cref="ISnapshotQuerySource"/> (read-only, like <see cref="LacerteDsnReader"/>).</summary>
-    public sealed class DsnSnapshotSource : ISnapshotQuerySource
+    public sealed class DsnSnapshotSource : ISnapshotQuerySource, ISnapshotColumnWidths
     {
         private readonly LacerteDsnReader _reader;
 
@@ -31,6 +41,8 @@ namespace LacertMCP.Server.Odbc
         }
 
         public IReadOnlyList<IReadOnlyDictionary<string, object?>> Query(string sql) => _reader.Query(sql);
+
+        public IReadOnlyDictionary<string, int> TextColumnWidths(string sql) => _reader.TextColumnWidths(sql);
 
         public void Dispose() => _reader.Dispose();
     }
@@ -70,6 +82,14 @@ namespace LacertMCP.Server.Odbc
         /// </summary>
         [JsonPropertyName("readErrors")] public SortedDictionary<string, string> ReadErrors { get; set; }
             = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Round 6 — the width of each text column, keyed <c>{table}|{column}</c>
+        /// (e.g. <c>1|C1_G13</c> → 3), when the source could tell. Null in
+        /// snapshots taken before round 6. <c>map-diff record</c> stores the
+        /// recorded field's width with its entry.
+        /// </summary>
+        [JsonPropertyName("columnWidths")] public SortedDictionary<string, int>? ColumnWidths { get; set; }
     }
 
     /// <summary>One DATA1–DATA4 row.</summary>
@@ -137,6 +157,24 @@ namespace LacertMCP.Server.Odbc
         /// when the client is not in DATA1. DATA2–DATA4 and detail read failures
         /// are recorded in <see cref="ClientSnapshot.ReadErrors"/> instead.
         /// </summary>
+        /// <summary>Round 6 — records the text-column widths of one table's query; never throws.</summary>
+        private static void AddWidths(ClientSnapshot snap, ISnapshotQuerySource source, int table, string sql)
+        {
+            if (!(source is ISnapshotColumnWidths widths)) return;
+            try
+            {
+                foreach (var kv in widths.TextColumnWidths(sql))
+                {
+                    if (snap.ColumnWidths == null) snap.ColumnWidths = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                    snap.ColumnWidths[table.ToString(CultureInfo.InvariantCulture) + "|" + kv.Key.ToUpperInvariant()] = kv.Value;
+                }
+            }
+            catch (Exception)
+            {
+                // Widths are a nicety: a driver that can't describe columns leaves them out.
+            }
+        }
+
         public static ClientSnapshot Read(
             ISnapshotQuerySource source, char module, int taxYear, string client, string tableForm,
             string? dataPath, string? machine, DateTime takenAtUtc)
@@ -168,6 +206,7 @@ namespace LacertMCP.Server.Odbc
                 throw new InvalidOperationException($"Client '{key}' was not found in DATA1 for this data path / year / module.");
             }
             AddRows(snap, 1, data1);
+            AddWidths(snap, source, 1, SqlTemplates.Data1Where(key));
 
             // Same table choice as LacerteSessionManager.Live's per-client reads:
             // the known names for the year are tried in order (LiveTables); a
@@ -180,7 +219,10 @@ namespace LacertMCP.Server.Odbc
                     IReadOnlyList<LiveTable> candidates = LiveTables.Candidates(t, key, ty21);
                     // TY21+: per-client tables only (never fall through to a shared table this year doesn't have).
                     if (ty21) candidates = candidates.Where(c => c.PerClient).ToList();
-                    return LiveTables.Read(candidates, key, source.Query, null, out _);
+                    string? lastSql = null;
+                    var rows = LiveTables.Read(candidates, key, sql => { var r = source.Query(sql); lastSql = sql; return r; }, null, out _);
+                    if (lastSql != null) AddWidths(snap, source, t, lastSql);
+                    return rows;
                 });
             }
 

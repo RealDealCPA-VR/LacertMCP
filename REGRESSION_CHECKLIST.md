@@ -220,6 +220,22 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-6 live items (v0.2.16; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp data-root` shows, for 2025, Individual in the share's `25TAX\IDATA` (from the share's `OPT001.W5`, a user option file) and every other type in `C:\LACERTE\25TAX\*DATA` (from `OPMASTER.W5`); "not used" lines for the overridden folders; no path with a comma in it.
+- [ ] `lacerte-mcp data-root --from-lacerte` explains the two places and sets both roots (`<share>;C:\LACERTE`) in install.json and the launcher, keeps `LACERTE_ALLOW_UNC=1`, restarts the server.
+- [ ] `/healthz` returns 200; its "Lacerte data path" row is ok. `lacerte-mcp doctor` shows no red; its LACERTE_DATA_ROOT rows show the launcher's value (no "not set" warning).
+- [ ] `lacerte_list_datapaths`: the share's `25TAX\IDATA` and `C:\LACERTE\25TAX\CDATA` have `lacerteUses: true`; the share's `CDATA` / `PDATA` and `C:\LACERTE\25TAX\IDATA` have `false`. `lacerte_set_context` refuses a `false` folder with 9013 and the reason.
+- [ ] `lacerte_field_access_map(I, 1, 2025)`: `writable` is empty and `C1_G4`, `C1_G12`, `C1_G13` are in `readWriteWithoutLabel`; a field write to `C1_G13` (dry run) is `9026 FieldNotIdentified`.
+- [ ] OPERATOR records one text field with map-diff on `ZZTEST3` (snapshot, enter one value on one screen, close the client, snapshot, `record ... --screen --label`): `record` prints the screen, the label and a width ("holds N characters"). Then `lacerte_reload_schema`; the field is in `writable` with its label in `lacerteFields`.
+- [ ] A dry-run write to that field with a value one character longer than its width is `9027 ValueTooLong`; nothing changes in Lacerte.
+- [ ] A real write of a value that fits is `verified: true`, the result's `lacerteField` names the screen and label, and the OPERATOR sees the value on that screen in Lacerte.
+- [ ] With `ZZTEST3` open in Lacerte, a write (dry run and real) is `9028 ClientOpenInLacerte` naming `ZZTEST3.IL5`; after closing it the write goes through. Record whether a client open on another workstation is refused too.
+- [ ] `lacerte_client_check(ZZTEST3)` (before any data is entered) gives `finding: "not entered yet"`; `ZZTEST1` / `ZZTEST2` (old copy) are not reachable now.
+- [ ] `lacerte_client_find("ZZTEST3")` finds it by number.
+
 ### Round-5 live items (Lacerte's data on a file server; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

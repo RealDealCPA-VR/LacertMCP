@@ -1,29 +1,53 @@
-# Resume prompt for the agent on the Lacerte PC (round 5: v0.2.15, Lacerte's data on the file server)
+# Resume prompt for the agent on the Lacerte PC (round 6: v0.2.16, writable fields, per-type data folders)
 
-Paste everything below the line to the agent on the PC that has Lacerte installed. The round-4 prompt is in git history.
+Paste everything below the line to the agent on the PC that has Lacerte installed. The round-5 prompt is in git history.
 
 ---
 
-Your round-5 fix brief (Lacerte's data lives on a network share) is built into v0.2.15. I'm the operator and I'm at the keyboard.
+Your round-6 fix brief is built into v0.2.16. I'm the operator and I'm at the keyboard.
 
-**What changed in v0.2.15.** None of it has run against a real Lacerte; this run is the first check.
+**What changed in v0.2.16.** None of it has run against a real Lacerte; this run is the first check.
 
-- **`lacerte-mcp data-root`** shows the server's data root next to the data folders Lacerte's own settings name, says whether they agree and which copy is older. `--from-lacerte` (or `--set <folder>`) changes the data root and restarts the server, without Administrator. It stores a mapped drive as its network path (`\\server\share\...`) and writes `LACERTE_ALLOW_UNC=1`, which now allows network paths **only under the data root**.
-- **How it reads Lacerte's settings:** Intuit does not document this. It reads, never writes, the option files in `C:\Lacerte\25tax\OPTION25` (`OPT*.w5`, `OPMaster.w5`: sections `[IND]`, `[PAR]`, … key `1`), the option folder named in `C:\Lacerte\25tax\NetDir.w5`, and `%APPDATA%\Lacerte\w25tax.ini`. That layout comes from third-party sources: this run is its first check. `WTaxDBValidatorConfig.ini` is not used.
-- **Installer:** without `-DataRoot` it uses the folder Lacerte's settings name, asks when that differs from the saved one, and stores the network path. New switch `-AllowSdkCreate` (off unless given; `-AllowSdkCreate:$false` turns it off).
-- **`lacerte_set_context`** accepts a path on the mapped drive (`B:\...`) and uses its network form; network paths outside the data root are refused.
-- **Doctor:** new rows "Lacerte data path" (red when the data root is not Lacerte's folder, or the share can't be opened) and "Endpoint access" (no key or token; per-device grants). **`/healthz`:** "Data root" (can the server open it, and how long after start it first answered), "Data folders", "Lacerte data path". The server checks them in the background, every 30 seconds.
-- **`lacerte_list_datapaths`** has `configured`: Lacerte's own folders, with `underRoot`.
-- **Reads time out:** a live read that takes over 120 s fails with `9206 DataReadTimeout` instead of hanging.
+- **Writable fields.** A field write now needs the field's Lacerte **screen and label** to be recorded. A field without them is refused with `9026 FieldNotIdentified`, dry run included. That covers `C1_G4`, `C1_G12` and `C1_G13`: they stay `ReadWrite` in the access map, but nothing is known about where they show in Lacerte, so they are not writable. A field becomes writable through `lacerte-mcp map-diff record ... --screen "<screen>" --label "<label>"`, both required. The entry keeps the screen, the label and the field's width. Snapshots now record each text column's width.
+- **`lacerte_field_access_map`** has these new fields:
+  - `writable`: the fields a write accepts.
+  - `lacerteFields`: for each field, its screen, label, `maxLength` and type.
+  - `readWriteWithoutLabel`: fields with `ReadWrite` access but no recorded screen and label.
+- **`lacerte_field_write`** results have `lacerteField`, which holds the screen, label and width.
+- **Width and type are checked before anything is sent to Lacerte, dry run included.** A value longer than the field's width, or one that isn't a plain number for an amount field, is refused with `9027 ValueTooLong`.
+- **Open clients.** A write to a client that is open in Lacerte is refused with `9028 ClientOpenInLacerte`. The check looks for the lock file next to the data, e.g. `ZZTEST3.IL5`. It covers field and detail writes, dry run included.
+- **Data folders per return type.**
+  - For each return type and year, the strongest setting decides. A user's option file (`OPT*.w5`) beats `OPMASTER.w5`, and history lists never decide.
+  - Values are split at commas.
+  - The data root may name several folders, separated by `;`. `data-root --from-lacerte` sets them all and explains the split.
+  - Health is green when every type's folder is under a data root, yellow when some are outside, and red when none is.
+  - `lacerte_list_datapaths` rows have `lacerteUses`. `lacerte_set_context` refuses a folder Lacerte does not use for that type and year (`9013` with the reason).
+- **Doctor** reads the data root from the Startup launcher or install.json, so it no longer warns "LACERTE_DATA_ROOT not set". It also checks that every root opens.
+- **`lacerte_client_check`** labels each gap `setup` or `not entered yet` (name and address data). It gives `finding: "not entered yet"` for a blank client made in Lacerte.
+- **`lacerte_client_find`** also matches a client number.
 
 **Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. In short, plus what is new:
 
-- Write only to the test client, `ZZTEST3` (and `ZZTEST4` only if step 9 creates it). Never write to `ZZTEST1` or `ZZTEST2`, and never write to, rename or delete a real client's return.
-- No real client's name, SSN, EIN, address, amount or client number goes into the report, or into anything that leaves this PC. Folder paths and counts are fine. Don't commit, push or open an issue.
-- Never set, reset, ask for or type the approval PIN. Don't run the installer with `-RequireApproval`; leave `-LiveDetailWrites` off until the brief's Stage 5 says otherwise.
-- Never set `LACERTE_ALLOW_SDK_CREATE` and never pass `-AllowSdkCreate` yourself: step 9 is mine to decide and to run. Never call `lacerte_client_create` or `lacerte_client_create_bulk` without `dryRun: true`, except where a step says so.
-- Never write, copy, move, rename or edit any of Lacerte's files: its data files, its option files (`OPT*.w5`, `OPMaster.w5`, `OPINDEX`, `NetDir.w5`), anything on the share or in `C:\Lacerte`. Don't delete or "sync" the old `C:\Lacerte` copy. Reading them is fine.
-- Don't change code or work around a failure. Stop at every OPERATOR step and wait for me.
+- **Test client only.**
+  - Write only to `ZZTEST3`. Never write to `ZZTEST1` or `ZZTEST2`.
+  - Never write to, rename or delete a real client's return.
+- **Client data stays on this PC.**
+  - No real client's name, SSN, EIN, address, amount or client number goes into the report, or into anything that leaves this PC. Folder paths and counts are fine.
+  - Leave the file server's name out of the report: write `<share>` for it.
+  - Don't commit, push or open an issue.
+- **Approval PIN and installer switches.**
+  - Never set, reset, ask for or type the approval PIN.
+  - Don't run the installer with `-RequireApproval`.
+  - Leave `-LiveDetailWrites` off until the brief's Stage 5 says otherwise.
+- **Client creates.**
+  - Never set `LACERTE_ALLOW_SDK_CREATE` and never pass `-AllowSdkCreate`.
+  - Never call `lacerte_client_create` or `lacerte_client_create_bulk` without `dryRun: true`.
+- **Lacerte's files.**
+  - Never write, copy, move, rename or delete any of Lacerte's files. That covers its data files; its option files (`OPT*.w5`, `OPMASTER.w5`, `OPINDEX`, `NetDir.w5`, `w25tax.ini`); and its lock files (`*.IL5`, even a stale one). It covers anything on the share or in `C:\Lacerte`. Reading them is fine.
+  - If a lock file seems stale, tell me. I open and close the client in Lacerte; you never touch the file.
+- **Failures.**
+  - Don't change code or work around a failure.
+  - Stop at every OPERATOR step and wait for me.
 
 **Steps.**
 
@@ -33,54 +57,69 @@ Your round-5 fix brief (Lacerte's data lives on a network share) is built into v
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   Record the whole output and the exit code. If it says there is nothing newer than v0.2.14, stop and tell me: the release isn't out yet.
+   Record the whole output and the exit code. If it says there is nothing newer than v0.2.15, stop and tell me: the release isn't out yet.
 
-2. Before changing anything, run `data-root --verbose` and record the whole output and the exit code:
+2. Run `data-root --verbose` and record the whole output and the exit code (replace the server name with `<share>`):
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" data-root --verbose
    ```
 
-   Expected: "The MCP's data root: C:\Lacerte (install.json …)"; under "Lacerte's data folders", 2025 Individual (and any other modules) as network paths, "written as B:\…"; then "WRONG FOLDER: …", ideally with "is an older copy"; exit 1.
+   Expected:
+   - Under "The folder Lacerte uses for each return type", 2025 Individual is `<share>\…\25TAX\IDATA` ("a user's option file", `OPT001.W5`). Every other type is `C:\LACERTE\25TAX\<M>DATA` ("OPMaster").
+   - "not used:" lines for the overridden folders, e.g. `C:\LACERTE\25TAX\IDATA`.
+   - No path anywhere with a comma in it.
+   - A yellow verdict that the other types are outside the data root. Exit 0.
 
-   OPERATOR opens Lacerte 2025 and reads its data path for each module listed (Settings > Options > Setup, Data Path, or wherever this Lacerte shows it), and tells you. Record whether each one matches the folder `data-root` listed. If `data-root` found nothing ("none found"), record its "looked in" list, the file names (names only) in `C:\Lacerte\25tax\OPTION25` and `C:\Lacerte\25tax`, and the text of `C:\Lacerte\25tax\NetDir.w5` if it exists (it holds a folder path, no client data). Then go on with step 3 and use `--set` in step 4.
+   OPERATOR checks one non-Individual type in Lacerte (Settings > Options > Setup, Data Path) and says whether it matches.
 
-3. Run `doctor`; record the "Lacerte data path" and "Endpoint access" rows in full, and the exit code. Expected: "Lacerte data path" red with the same finding as step 2; "Endpoint access" green, "no API key or token", with the devices that have a grant.
-
-4. Fix the data root:
+3. Set both roots:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" data-root --from-lacerte
    ```
 
-   If step 2 found nothing, use instead `data-root --set "<the folder above 25TAX that Lacerte shows, as I give it to you>"`. Record the whole output and the exit code. Expected: "Lacerte 2025 keeps its data under \\…", a mapped drive stored as its network path, "install.json: data root …", "Startup launcher: data root …" and "LACERTE_ALLOW_UNC=1 …", "Restarting the server …", "The server is running with the new data root", exit 0. Then record `data-root` again (no options). Expected: "OK: Lacerte 2025 keeps its data under the data root …", exit 0.
+   Record the whole output and the exit code. Expected:
+   - "Lacerte 2025 keeps its return types in more than one place", with each place and its types.
+   - "Setting the data roots to all of them".
+   - install.json and Startup launcher lines with `<share>…;C:\LACERTE`, and `LACERTE_ALLOW_UNC=1` kept.
+   - The server restarts. Exit 0.
 
-5. Run `setup` and `doctor`, and record both outputs and exit codes, plus `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz` (status and JSON, names removed). Expected: `setup` ends with `Ready`; doctor's "Lacerte data path" is green; `/healthz` is 200 with "Data root", "Data folders" and "Lacerte data path" all `ok`.
+   Then run `data-root` again (no options). Expected: the green "keeps each return type's data under the data roots" line, exit 0.
 
-6. Reads on the real data, module I, tax year 2025. Record shapes, counts and paths only, no client data:
+4. Run `setup` and `doctor` and record both outputs and exit codes. Also record `Invoke-WebRequest -UseBasicParsing http://localhost:8767/healthz` (status and JSON, names removed). Expected:
+   - `setup` ends with `Ready`.
+   - Doctor shows no red row. The "LACERTE_DATA_ROOT env" row shows the launcher's value "(from the Startup launcher…)", not "not set". Each "LACERTE_DATA_ROOT directory" row says it opens. "Lacerte data path" is green.
+   - `/healthz` is 200, with "Lacerte data path" `ok`.
 
-   - `lacerte_list_datapaths`: `root`, `count`, the `configured` entries (`path`, `underRoot`), `hint`. Expected: every `underRoot: true`, `hint` null.
-   - `lacerte_set_context` with the 2025 IDATA path from `rows`. Then again with the same folder written with the drive letter (`B:\…\25TAX\IDATA`): expected accepted, and the response (and `lacerte_session_status`) shows the network path. Then a path outside the data root, `C:\Lacerte\25Tax\IData`: expected `9013` "outside LACERTE_DATA_ROOT". Set the context back to the network IDATA path.
-   - `lacerte_client_list`: the number of clients only. OPERATOR says how many clients Lacerte 2025 Individual lists; record both numbers.
-   - `lacerte_client_find` with last name `McpClient`. Expected: `ZZTEST3` found. Record whether `ZZTEST1` or `ZZTEST2` come back (expected: neither, as they were created in the old `C:\Lacerte` copy).
-   - `lacerte_client_check` for `ZZTEST3`: record the response in full (column names and counts only).
+5. Data folders. Record paths and counts only:
 
-7. Reads and writes while Lacerte is open (locking and speed over the share). OPERATOR opens `ZZTEST3` in Lacerte 2025 and leaves it open; if another workstation can open Lacerte too, OPERATOR opens any client there as well. Then:
+   - `lacerte_list_datapaths`. Record `roots`, `count`, and each row's `path` and `lacerteUses`; also `configured` (`path`, `inUse`, `setting`, `underRoot`) and `hint`. Expected: `true` for the share's 2025 IDATA and for `C:\LACERTE\25TAX\CDATA` (and the other C: types); `false` for the share's other 2025 type folders and for `C:\LACERTE\25TAX\IDATA`.
+   - `lacerte_set_context` with the share's 2025 IDATA path: accepted. Then with the share's 2025 CDATA folder (if it is in `rows`): expected `9013` with a reason naming `C:\LACERTE\25TAX\CDATA`. Then with `C:\LACERTE\25TAX\CDATA`, module C: accepted. Set the context back to the share's 2025 IDATA path, module I.
 
-   - `lacerte_client_list` and `lacerte_client_read` for `ZZTEST3`: record how long each took (seconds, roughly) and the result shape. Expected: no `9206 DataReadTimeout`.
-   - Continue with the brief at Stage 4 item 4 (`lacerte_field_access_map`), then its field write to `ZZTEST3`, while `ZZTEST3` is open in Lacerte. Record the full write response (expected `verified: true`, or a clear error). OPERATOR closes `ZZTEST3` in Lacerte, reopens it and says whether the value shows; then the same write again with `ZZTEST3` closed, and record it.
+6. Clients, module I, tax year 2025:
 
-8. OPERATOR restarts Windows and signs in again; wait 90 seconds and touch nothing. Then, before any other command, record `/healthz` (status and JSON, names removed). Expected: 200, "Data root" `ok` (it may say how long after start the share first answered), "Lacerte data path" `ok`. If "Data root" is `bad`, record its summary, wait 2 minutes and record `/healthz` again.
+   - `lacerte_client_find` with `ZZTEST3`. Expected: found by its number.
+   - `lacerte_client_check` for `ZZTEST3` (nothing entered yet). Record the response in full (column names and counts only). Expected: `finding: "not entered yet"`, with every gap's `kind` being `not entered yet`. If a `setup` gap remains, record its column names.
 
-9. The SDK create retest, against Lacerte's real data folder. **OPERATOR decides whether to run it**; if I say no, record "skipped by the operator" and go to step 10. If I say yes:
+7. The write gates. OPERATOR keeps `ZZTEST3` closed in Lacerte unless a step says otherwise.
 
-   1. OPERATOR, in the unzipped v0.2.15 release folder, PowerShell as Administrator: `powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -AllowSdkCreate`, then `lacerte-mcp setup` in a normal PowerShell. Record the installer's summary lines ("Data root: …", "SDK client creates: ON …").
-   2. `lacerte_client_create` with `dryRun: true`: client ID `ZZTEST4`, tax type Individual, first name `Test`, last name `McpCreate`, a placeholder email. Expected `statusName: "Success"`, `dryRun: true`.
-   3. The same call once for real (no `dryRun`). Record the full response (expected `confirmedInLacerte: false`, a `warning`, `checks`). Never repeat it, whatever it returns.
-   4. OPERATOR, in Lacerte 2025 (close and reopen the client list or Lacerte first): is `ZZTEST4` listed, and does it open? Record exactly what Lacerte shows or says.
-   5. `lacerte_client_check` for `ZZTEST4`; record it in full.
-   6. OPERATOR turns creates off again at once: `install-http.ps1 -AllowSdkCreate:$false` (as Administrator, from the release folder), then `lacerte-mcp setup`. Then `lacerte_client_create` for real with client ID `ZZGATE1`, tax type Individual, a first name of 60 letters `X`, last name `Gate`, a placeholder email. Expected `9025 ClientCreateDisabled` (it cannot create anything: the refusal comes first, and the 60-character name is rejected before Lacerte). If it returns anything else, record it and stop.
+   1. `lacerte_field_access_map` (module I, table 1, 2025). Record `writable`, `readWriteWithoutLabel` and `hint`. Expected: `writable` empty, and `C1_G4`, `C1_G12`, `C1_G13` in `readWriteWithoutLabel`.
+   2. `lacerte_field_write` to `ZZTEST3`, `C1_G13`, value `MCP`, `dryRun: true`. Expected `9026 FieldNotIdentified`.
+   3. Record one text field with map-diff, on `ZZTEST3`. Use Brief Stage 5's commands with module I, the share's 2025 IDATA path and client `ZZTEST3`. OPERATOR picks a plain text field on one Lacerte input screen (not a name, SSN or address field; a short code or note field is ideal). OPERATOR tells you the screen name and the field's label as Lacerte shows them, then enters a short value (e.g. `ZQ7`) and closes the client.
+      - Snapshot before, enter the value, snapshot after, then `compare`.
+      - Then `map-diff record ... --expect ZQ7 --screen "<screen>" --label "<label>"`.
+      - Record the full output of each command. `record` should print the screen, the label and "holds N characters", or "width unknown".
+      - Then call `lacerte_reload_schema`, and `lacerte_field_access_map` again. Expected: the field is in `writable`, with its screen and label in `lacerteFields`.
+   4. A dry-run write to that field with a value one character longer than its width (if a width was recorded). Expected `9027 ValueTooLong` with `maxLength` and `length`.
+   5. A real write to that field, value `ZQ8`, with `idempotencyKey`. Expected `verified: true` and `lacerteField` naming the screen and label. OPERATOR opens `ZZTEST3` in Lacerte, goes to that screen and says whether `ZQ8` shows. **Leave it open.**
+   6. With `ZZTEST3` open in Lacerte: the same write with value `ZQ9`, first as a dry run, then for real. Expected: both are `9028 ClientOpenInLacerte` naming `ZZTEST3.IL5`. If another workstation can open Lacerte, OPERATOR closes `ZZTEST3` here and opens it there; repeat the dry run and record whether it is refused too.
+   7. OPERATOR closes `ZZTEST3` everywhere. Run the real write with value `ZQ9` again. Expected `verified: true`. OPERATOR reopens the client and confirms `ZQ9` on the screen, then closes it.
 
-10. Continue with the brief at Stage 5 (map-diff and the detail write, on `ZZTEST3`) and Stage 6, in order.
+8. Continue with the brief at Stage 5, the detail write on `ZZTEST3` (live detail writes stay off unless the brief's checks have passed), and then Stage 6, in order.
 
-**Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`, numbered after your last one and in the same shape as the earlier runs, and keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular: whether the folders `data-root` read from Lacerte's settings are the ones Lacerte shows (step 2), and, if step 9 ran, whether `ZZTEST4` shows in Lacerte.
+**Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`. Number it after your last one and use the same shape as the earlier runs; keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular:
+- whether the per-type folders in step 2 match what Lacerte shows;
+- whether `/healthz` was 200 with no red doctor row (step 4);
+- the width map-diff recorded for the field (step 7.3);
+- whether the open-client refusal worked, on this PC and on another workstation (step 7.6).

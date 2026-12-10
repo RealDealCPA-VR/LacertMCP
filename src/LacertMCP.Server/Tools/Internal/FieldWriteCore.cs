@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using LacertMCP.Server.Errors;
+using LacertMCP.Server.Schema;
 using LacertMCP.Server.Session;
 
 namespace LacertMCP.Server.Tools.Internal
@@ -65,6 +66,8 @@ namespace LacertMCP.Server.Tools.Internal
                         ["written"] = value?.ToString(),
                         ["readBack"] = v.ReadBack?.ToString(),
                         ["reason"] = v.Note,
+                        // Round 6 — where to look for it in Lacerte.
+                        ["lacerteField"] = (writeContext ?? session.Context) is SessionContext wc ? FieldLabels.Find(wc.Module, table, field, wc.Year)?.ToWire() : null,
                     });
             }
             return v;
@@ -72,7 +75,8 @@ namespace LacertMCP.Server.Tools.Internal
 
         /// <summary>
         /// Runs the canonical write envelope. Response shape is exactly
-        /// <c>{statusCode, statusName, table, clientNumber, field, dryRun}</c>
+        /// <c>{statusCode, statusName, table, clientNumber, field, dryRun,
+        /// verified, verificationNote, lacerteField}</c>
         /// — locked by <c>UpdateReturnToolsTests</c> /
         /// <c>FieldWriteToolsTests</c>. Add new fields only if both tools
         /// should surface them.
@@ -110,6 +114,9 @@ namespace LacertMCP.Server.Tools.Internal
                         subClientId, stateAbbrev, cancellationToken, idempotencyKey, ctx).ConfigureAwait(false);
 
                 var info = StatusCodes.GetStatusInfo(status);
+                // Round 6 — the field's Lacerte screen and label (writes reach
+                // only fields that have one), so the operator can look at it.
+                var label = ctx == null ? null : FieldLabels.Find(ctx.Module, table, field, ctx.Year);
                 return (object)new
                 {
                     statusCode = status,
@@ -122,6 +129,7 @@ namespace LacertMCP.Server.Tools.Internal
                     // or the row couldn't be identified (see verificationNote).
                     verified = verification?.Verified,
                     verificationNote = verification?.Note,
+                    lacerteField = label?.ToWire(),
                 };
             }, opName);
         }

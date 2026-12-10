@@ -31,7 +31,9 @@
                                       Lacerte's own settings name (asked when that differs from the saved
                                       one, or when it can't be told). A mapped drive (B:\...) is stored as
                                       its network path (\\server\share\...), with LACERTE_ALLOW_UNC=1.
-                                      The server only opens clients under this folder. Later changes:
+                                      Lacerte keeping return types in different places: give each
+                                      root, separated by ';' (-DataRoot "\\fileserver\Lacerte;C:\Lacerte").
+                                      The server only opens clients under these folders. Later changes:
                                       `lacerte-mcp data-root --from-lacerte` (no Administrator needed).
     -Port 8767                        listening port
     -DefaultTaxYear 2025              tax year the server signs in to Lacerte for (written to the launcher as
@@ -292,7 +294,9 @@ if ($dictKeep) {
 if (-not $useSimulation) {
     # Where Lacerte itself keeps its data, read from Lacerte's own settings on this PC
     # (the MCP never writes them). Round 5: the first real-data PC kept its data on a
-    # file server (a mapped drive), and C:\Lacerte held a stale local copy.
+    # file server (a mapped drive), and C:\Lacerte held a stale local copy. Round 6:
+    # each return type can be in its own place, so this may print several roots
+    # separated by ';' (e.g. the server for Individual, C:\Lacerte for the rest).
     $r = Invoke-Native $cliExe @('data-root', '--lacerte-root')
     $lines = @(if ($r.Output) { $r.Output -split "`r?`n" | Where-Object { $_.Trim() } })
     $lacerteRoot = if ($r.Code -eq 0 -and $lines.Count -gt 0) { $lines[-1].Trim() } else { $null }
@@ -327,8 +331,13 @@ if (-not $useSimulation) {
         $DataRoot = $r.Output.Trim()
     }
 }
-if (-not (Test-Path -LiteralPath $DataRoot)) {
-    Write-Host "WARNING: the data root $DataRoot can't be opened from here, so agents won't be able to open any returns." -ForegroundColor Yellow
+# Round 6: the data root may name several folders separated by ';' (Lacerte can keep
+# each return type in a different place, e.g. Individual on a file server and the
+# rest on C:). Each one must open.
+$dataRootParts = @($DataRoot -split ';' | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ })
+$unreachable = @($dataRootParts | Where-Object { -not (Test-Path -LiteralPath $_) })
+if ($unreachable.Count -gt 0) {
+    Write-Host "WARNING: the data root $($unreachable -join ' and ') can't be opened from here, so agents won't be able to open the returns under it." -ForegroundColor Yellow
     Write-Host "         Re-run with -DataRoot <the folder that holds the {YY}TAX folders>, e.g. -DataRoot \\fileserver\Lacerte" -ForegroundColor Yellow
 }
 
@@ -366,7 +375,7 @@ if ($useSimulation) { $envLines += 'env("LACERTE_SIMULATION") = "1"' } else { $e
 $envLines += "env(""LACERTE_HTTP_PORT"") = ""$Port"""
 # Always confine the server to the data root, so a remote agent can't point it at any local path.
 $envLines += "env(""LACERTE_DATA_ROOT"") = ""$DataRoot"""
-if ($DataRoot.StartsWith('\\')) { $envLines += 'env("LACERTE_ALLOW_UNC") = "1"' }
+if (@($dataRootParts | Where-Object { $_.StartsWith('\\') }).Count -gt 0) { $envLines += 'env("LACERTE_ALLOW_UNC") = "1"' }
 if ($useDetailWrites) { $envLines += 'env("LACERTE_LIVE_DETAIL_WRITES") = "1"' }
 if ($useSdkCreate) { $envLines += 'env("LACERTE_ALLOW_SDK_CREATE") = "1"' }
 if ($useRequireApproval) { $envLines += 'env("LACERTE_REQUIRE_APPROVAL") = "1"' }

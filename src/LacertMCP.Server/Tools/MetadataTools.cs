@@ -30,7 +30,7 @@ namespace LacertMCP.Server.Tools
         // Schema.Modules now (single source of truth).
 
         [McpServerTool]
-        [Description("Return the resolved field access map for (module, table, taxYear). Includes (a) the universal C{t}_0 -> ReadOnly rule, and (b) every cataloged field for the module/table from the loaded JSON shard. Useful before attempting a field write — the same gate runs server-side via AssertWritable.")]
+        [Description("Return the resolved field access map for (module, table, taxYear). `fields` maps every cataloged field to its access (the universal C{t}_0 -> ReadOnly rule included). `writable` lists the fields lacerte_field_write accepts: ReadWrite AND with a recorded Lacerte screen and label; `lacerteFields` lists each labelled field as {field, access, screen, label, maxLength, dataType}. `readWriteWithoutLabel` lists ReadWrite fields with no known screen and label — writes refuse them (9026 FieldNotIdentified). Call this before a field write; the same gates run server-side.")]
         public Task<string> LacerteFieldAccessMap(
             // All three are required. They are declared optional only so that a call
             // that leaves one out reaches this method and is told WHICH one (first
@@ -120,11 +120,32 @@ namespace LacertMCP.Server.Tools
                 // resolved through GetFieldAccess so overlay precedence and
                 // the universal C{t}_0 rule apply exactly as AssertWritable
                 // applies them.
+                // Round 6 — each field's Lacerte screen / label / width, and
+                // which fields a write may reach: ReadWrite AND a known screen
+                // and label (lacerte_field_write refuses the rest with 9026).
+                // A list, not a map keyed by field: the response redactor masks
+                // values keyed by sensitive field codes (e.g. an SSN column).
+                var lacerteFields = new List<Dictionary<string, object?>>();
+                var writable = new List<string>();
+                var unidentified = new List<string>();
                 foreach (var f in FieldAccessMapLoader.GetCatalogedFields(moduleChar, table, taxYear))
                 {
                     var access = FieldAccessMapLoader.GetFieldAccess(moduleChar, table, f, taxYear);
                     if (access == FieldAccess.Unknown && f != universal) continue;
                     entries[f] = access.ToString();
+                    var label = FieldLabels.Find(moduleChar, table, f, taxYear);
+                    if (label != null)
+                    {
+                        var wire = label.ToWire();
+                        wire["field"] = f;
+                        wire["access"] = access.ToString();
+                        lacerteFields.Add(wire);
+                    }
+                    if (access == FieldAccess.ReadWrite)
+                    {
+                        if (label != null) writable.Add(f);
+                        else unidentified.Add(f);
+                    }
                 }
 
                 return Task.FromResult<object>(new
@@ -137,6 +158,14 @@ namespace LacertMCP.Server.Tools
                     taxYear,
                     count = entries.Count,
                     fields = entries,
+                    // Round 6 — the fields lacerte_field_write accepts here.
+                    writable,
+                    lacerteFields,
+                    // ReadWrite in the map but with no recorded Lacerte screen
+                    // and label: writes refuse them (9026 FieldNotIdentified).
+                    readWriteWithoutLabel = unidentified,
+                    hint = unidentified.Count == 0 ? null
+                        : unidentified.Count + " ReadWrite field(s) have no recorded Lacerte screen and label, so lacerte_field_write refuses them (9026). The operator adds a field with `lacerte-mcp map-diff` (enter one value on one Lacerte screen, snapshot before and after, then `map-diff record ... --screen --label`).",
                 });
             });
         }

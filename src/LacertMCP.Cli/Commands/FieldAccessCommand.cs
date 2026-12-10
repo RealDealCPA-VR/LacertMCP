@@ -402,7 +402,11 @@ namespace LacertMCP.Cli.Commands
                 MaxLength: maxLength,
                 Description: note,
                 Source: source,
-                AddedAt: DateTime.UtcNow.ToString("yyyy-MM-dd"));
+                AddedAt: DateTime.UtcNow.ToString("yyyy-MM-dd"),
+                // Round 6 — keep where the field shows in Lacerte (recorded by
+                // map-diff); this command changes access, not the label.
+                Screen: prior?.Screen,
+                Label: prior?.Label);
             rows[key] = entry;
 
             WriteShardSorted(path, rows);

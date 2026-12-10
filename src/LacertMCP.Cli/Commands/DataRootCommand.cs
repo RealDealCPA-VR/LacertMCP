@@ -57,15 +57,15 @@ namespace LacertMCP.Cli.Commands
                 "Show the server's data root and the data folders Lacerte's own settings name, and whether they agree. " +
                 "--from-lacerte or --set <folder> changes the data root (network paths are stored as \\\\server\\share) and restarts the server.");
             var fromLacerteOpt = new Option<bool>("--from-lacerte", () => false,
-                "Set the data root to the folder Lacerte keeps its data in (the folder holding its {YY}TAX folders), then restart the server.");
+                "Set the data root(s) to the folder(s) Lacerte keeps each return type's data in (the folders holding its {YY}TAX folders), then restart the server.");
             var setOpt = new Option<string?>("--set", () => null,
-                "Set the data root to this folder (the one holding the {YY}TAX folders), then restart the server.");
+                "Set the data root to this folder (the one holding the {YY}TAX folders; several separated by ;), then restart the server.");
             var taxYearOpt = new Option<int?>("--tax-year", () => null,
                 "Which year's Lacerte settings to use. Default: the sign-in tax year (`lacerte-mcp default-year`), else the newest year found.");
             var noRestartOpt = new Option<bool>("--no-restart", () => false,
                 "Change the settings only; the server keeps its old data root until it next starts.");
             var lacerteRootOpt = new Option<bool>("--lacerte-root", () => false,
-                "Print only the folder Lacerte keeps its data in (as \\\\server\\share for a mapped drive); exit 1 when it can't be told.");
+                "Print only the folder(s) Lacerte keeps its data in (`;`-separated when return types are in different places; \\\\server\\share for a mapped drive); exit 1 when it can't be told.");
             var toUncOpt = new Option<string?>("--to-unc", () => null,
                 "Print this path with a mapped drive letter replaced by its \\\\server\\share.");
             var verboseOpt = new Option<bool>("--verbose", () => false, "Also list every Lacerte file read and every place a path was found.");
@@ -107,7 +107,11 @@ namespace LacertMCP.Cli.Commands
 
             if (!string.IsNullOrWhiteSpace(o.ToUnc))
             {
-                stdout.WriteLine(NetworkPaths.Normalize(o.ToUnc!, deps.DriveRemote));
+                // Round 6: a list of roots (`;`) converts each one.
+                var parts = DataRoots.Split(o.ToUnc);
+                stdout.WriteLine(parts.Count > 1
+                    ? DataRoots.Join(parts.Select(p => NetworkPaths.Normalize(p, deps.DriveRemote)))
+                    : NetworkPaths.Normalize(o.ToUnc!, deps.DriveRemote));
                 return 0;
             }
 
@@ -116,13 +120,13 @@ namespace LacertMCP.Cli.Commands
 
             if (o.LacerteRoot)
             {
-                var found = LacerteDataPaths.RootFromLacerte(deps.Scan(current), year, deps.DriveRemote, out var reason);
-                if (found == null)
+                var found = LacerteDataPaths.RootsFromLacerte(deps.Scan(current), year, deps.DriveRemote, out var reason);
+                if (found == null || found.Count == 0)
                 {
-                    stderr.WriteLine(reason);
+                    stderr.WriteLine(reason.Length > 0 ? reason : "Lacerte's settings name no data folder.");
                     return 1;
                 }
-                stdout.WriteLine(found);
+                stdout.WriteLine(DataRoots.Join(found));
                 return 0;
             }
 
@@ -135,16 +139,35 @@ namespace LacertMCP.Cli.Commands
             if (o.FromLacerte)
             {
                 var scan = deps.Scan(current);
-                var found = LacerteDataPaths.RootFromLacerte(scan, year, deps.DriveRemote, out var reason);
-                if (found == null)
+                var found = LacerteDataPaths.RootsFromLacerte(scan, year, deps.DriveRemote, out var reason);
+                if (found == null || found.Count == 0)
                 {
-                    stderr.WriteLine("Can't tell where Lacerte keeps its data: " + reason);
-                    stderr.WriteLine("Check Lacerte's data path (Settings > Options > Setup) and run `lacerte-mcp data-root --set <the folder that holds the {YY}TAX folders>`.");
+                    stderr.WriteLine("Can't tell where Lacerte keeps its data: " + (reason.Length > 0 ? reason : "its settings name no data folder."));
+                    stderr.WriteLine("Check Lacerte's data path for each return type (Settings > Options > Setup) and run `lacerte-mcp data-root --set <the folder(s) that hold the {YY}TAX folders, separated by ;>`.");
                     return 1;
                 }
-                var y = scan.BestYear(year);
-                stdout.WriteLine("Lacerte " + y + " keeps its data under " + found + ".");
-                return SetRoot(found, current, install, installJsonPath, !o.NoRestart, deps, stdout, stderr);
+                var y = scan.BestYear(year)!.Value;
+                var inUse = scan.InUse(y);
+                if (found.Count == 1)
+                {
+                    stdout.WriteLine("Lacerte " + y + " keeps its data under " + found[0] + ".");
+                }
+                else
+                {
+                    // Round 6: Lacerte's Data Path is set per return type, so a firm can
+                    // keep Individual on a file server and the rest on C:\. The server
+                    // needs every one of those roots; lacerte_set_context then accepts
+                    // only the folder Lacerte uses for each type and year.
+                    stdout.WriteLine("Lacerte " + y + " keeps its return types in more than one place (each type's Data Path is its own setting):");
+                    foreach (var root in found)
+                    {
+                        var types = inUse.Where(m => string.Equals(NetworkPaths.Normalize(m.Chosen.Root ?? string.Empty, deps.DriveRemote), root, StringComparison.OrdinalIgnoreCase))
+                            .Select(m => LacerteDataPaths.ModuleName(m.Module)).ToList();
+                        stdout.WriteLine("  " + root + ": " + string.Join(", ", types));
+                    }
+                    stdout.WriteLine("Setting the data roots to all of them. The server opens only the folder Lacerte uses for each return type and year; the copies of the same type in the other place are refused.");
+                }
+                return SetRoot(DataRoots.Join(found), current, install, installJsonPath, !o.NoRestart, deps, stdout, stderr);
             }
 
             if (!string.IsNullOrWhiteSpace(o.Set))
@@ -179,29 +202,48 @@ namespace LacertMCP.Cli.Commands
 
         private static int Show(string current, string source, int? year, bool verbose, Deps deps, TextWriter stdout)
         {
-            stdout.WriteLine("The MCP's data root: " + current + "  (" + source + ")");
-            var unc = NetworkPaths.Normalize(current, deps.DriveRemote);
-            if (!string.Equals(unc, current, StringComparison.OrdinalIgnoreCase) && NetworkPaths.IsUnc(unc))
+            var roots = DataRoots.Split(current);
+            stdout.WriteLine("The MCP's " + (roots.Count > 1 ? "data roots" : "data root") + ": " + current + "  (" + source + ")");
+            foreach (var root in roots)
             {
-                stdout.WriteLine("  " + current.Substring(0, 2) + " is a mapped network drive; as a network path that is " + unc
-                    + ". A drive letter may not be connected when the server starts at logon: `lacerte-mcp data-root --set \"" + unc + "\"` stores the network path.");
+                var unc = NetworkPaths.Normalize(root, deps.DriveRemote);
+                if (!string.Equals(unc, root, StringComparison.OrdinalIgnoreCase) && NetworkPaths.IsUnc(unc))
+                {
+                    var asUnc = DataRoots.Join(roots.Select(r => NetworkPaths.Normalize(r, deps.DriveRemote)));
+                    stdout.WriteLine("  " + root.Substring(0, 2) + " is a mapped network drive; as a network path that is " + unc
+                        + ". A drive letter may not be connected when the server starts at logon: `lacerte-mcp data-root --set \"" + asUnc + "\"` stores the network path.");
+                }
             }
 
             var scan = deps.Scan(current);
             stdout.WriteLine();
-            stdout.WriteLine("Lacerte's data folders, from Lacerte's own settings on this PC:");
+            stdout.WriteLine("The folder Lacerte uses for each return type, from Lacerte's own settings on this PC:");
             if (!scan.Found)
             {
                 stdout.WriteLine("  none found (looked in " + string.Join(", ", scan.LookedIn.Distinct(StringComparer.OrdinalIgnoreCase)) + ").");
             }
             foreach (var y in scan.Years)
             {
-                foreach (var p in scan.ForYear(y))
+                foreach (var m in scan.InUse(y))
                 {
-                    stdout.WriteLine("  " + y + "  " + LacerteDataPaths.ModuleName(p.Module).PadRight(12) + " " + p.Effective);
-                    var written = !string.Equals(p.Configured, p.Effective, StringComparison.OrdinalIgnoreCase) ? "written as " + p.Configured + "; " : string.Empty;
-                    var sources = verbose ? string.Join("; ", p.Sources) : p.Sources[0] + (p.Sources.Count > 1 ? " and " + (p.Sources.Count - 1) + " more" : string.Empty);
-                    stdout.WriteLine("        " + written + "from " + sources);
+                    stdout.WriteLine("  " + y + "  " + LacerteDataPaths.ModuleName(m.Module).PadRight(12) + " " + m.Folder);
+                    stdout.WriteLine("        " + Origin(m.Chosen, verbose));
+                    foreach (var c in m.Conflicts)
+                    {
+                        stdout.WriteLine("        ALSO " + c.Effective + "  " + Origin(c, verbose) + " (just as strong: two users' settings disagree)");
+                    }
+                    foreach (var other in m.Overridden.Where(x => verbose || !x.IsHistory))
+                    {
+                        stdout.WriteLine("        not used: " + other.Effective + "  " + Origin(other, verbose));
+                    }
+                }
+                if (verbose)
+                {
+                    var historyOnly = scan.ForYear(y).Where(p => p.IsHistory && scan.InUse(y, p.Module) == null).ToList();
+                    foreach (var h in historyOnly)
+                    {
+                        stdout.WriteLine("  " + y + "  " + LacerteDataPaths.ModuleName(h.Module).PadRight(12) + " (history only) " + h.Effective + "  " + Origin(h, true));
+                    }
                 }
             }
             if (verbose && scan.FilesRead.Count > 0)
@@ -221,44 +263,69 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine(label + ": " + verdict.Summary);
             if (verdict.Status != "ok" && !string.IsNullOrEmpty(verdict.Fix)) stdout.WriteLine("  -> " + verdict.Fix);
             stdout.WriteLine();
-            stdout.WriteLine("Note: Lacerte's option-file layout is not documented by Intuit. If the folders above are not the ones Lacerte shows under Settings > Options > Setup (Data Path), say so; `--verbose` lists the files read.");
+            stdout.WriteLine("Note: Lacerte's option-file layout is not documented by Intuit. A user's option file (OPT###) wins over OPMaster (defaults for new users); history lists never count. If the folders above are not the ones Lacerte shows under Settings > Options > Setup (Data Path, per return type), say so; `--verbose` lists the files read.");
             return verdict.Status == "bad" ? 1 : 0;
+        }
+
+        private static string Origin(ConfiguredDataPath p, bool verbose)
+        {
+            var written = !string.Equals(p.Configured, p.Effective, StringComparison.OrdinalIgnoreCase) ? "written as " + p.Configured + "; " : string.Empty;
+            var sources = verbose ? string.Join("; ", p.Sources) : (p.Sources.Count > 0 ? p.Sources[0] : "?") + (p.Sources.Count > 1 ? " and " + (p.Sources.Count - 1) + " more" : string.Empty);
+            return written + LacerteDataPaths.RankName(p.Rank) + ": " + sources;
         }
 
         private static int SetRoot(string target, string current, InstallInfo install, string? installJsonPath, bool restart,
             Deps deps, TextWriter stdout, TextWriter stderr)
         {
-            var root = NetworkPaths.Normalize(target, deps.DriveRemote);
-            if (root.IndexOf('"') >= 0 || !(NetworkPaths.IsUnc(root) || (root.Length >= 3 && char.IsLetter(root[0]) && root[1] == ':' && root[2] == '\\')))
+            // Round 6: one folder, or several separated by `;` (Lacerte keeps each
+            // return type wherever its own Data Path setting says).
+            var parts = DataRoots.Split(target);
+            if (parts.Count == 0)
             {
-                stderr.WriteLine("Not a full folder path: " + target + " (give a drive path like D:\\Lacerte or a network path like \\\\server\\share\\Lacerte).");
+                stderr.WriteLine("No folder given.");
                 return 2;
             }
-            if (!string.Equals(root, target.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && NetworkPaths.IsUnc(root) && !NetworkPaths.IsUnc(target.Trim()))
+            var roots = new List<string>();
+            foreach (var part in parts)
             {
-                stdout.WriteLine(target.Trim() + " is on a mapped network drive; storing the network path " + root + ".");
+                var one = NetworkPaths.Normalize(part, deps.DriveRemote);
+                if (one.IndexOf('"') >= 0 || !(NetworkPaths.IsUnc(one) || (one.Length >= 3 && char.IsLetter(one[0]) && one[1] == ':' && one[2] == '\\')))
+                {
+                    stderr.WriteLine("Not a full folder path: " + part + " (give a drive path like D:\\Lacerte or a network path like \\\\server\\share\\Lacerte).");
+                    return 2;
+                }
+                if (NetworkPaths.IsUnc(one) && !NetworkPaths.IsUnc(part))
+                {
+                    stdout.WriteLine(part + " is on a mapped network drive; storing the network path " + one + ".");
+                }
+                if (!roots.Any(r => string.Equals(r, one, StringComparison.OrdinalIgnoreCase))) roots.Add(one);
             }
 
-            var (ok, error) = deps.Reach(root);
-            if (!ok)
+            foreach (var one in roots)
             {
-                stderr.WriteLine("Can't open " + root + " from here: " + error + ". Nothing was changed.");
-                return 1;
+                var (ok, error) = deps.Reach(one);
+                if (!ok)
+                {
+                    stderr.WriteLine("Can't open " + one + " from here: " + error + ". Nothing was changed.");
+                    return 1;
+                }
+                int count;
+                try { count = deps.CountFolders(one); }
+                catch (Exception) { count = 0; }
+                if (count == 0)
+                {
+                    stderr.WriteLine("No Lacerte data folders ({YY}TAX\\{Module}DATA) under " + one + ", so it is not a folder that holds Lacerte's year folders. Nothing was changed.");
+                    return 1;
+                }
             }
-            int count;
-            try { count = deps.CountFolders(root); }
-            catch (Exception) { count = 0; }
-            if (count == 0)
-            {
-                stderr.WriteLine("No Lacerte data folders ({YY}TAX\\{Module}DATA) under " + root + ", so it is not the folder that holds Lacerte's year folders. Nothing was changed.");
-                return 1;
-            }
+            var root = DataRoots.Join(roots);
+            var unc = roots.Any(NetworkPaths.IsUnc);
 
             if (string.IsNullOrEmpty(installJsonPath) || !File.Exists(installJsonPath))
             {
                 stderr.WriteLine("This PC has no always-on install (no " + (installJsonPath ?? "install.json") + "), so there is nothing to change here.");
                 stderr.WriteLine("For an MCP host that starts the server itself, set LACERTE_DATA_ROOT=" + root
-                    + (NetworkPaths.IsUnc(root) ? " and LACERTE_ALLOW_UNC=1" : string.Empty) + " in its config.");
+                    + (unc ? " and LACERTE_ALLOW_UNC=1" : string.Empty) + " in its config.");
                 return 1;
             }
 

@@ -103,6 +103,54 @@ namespace LacertMCP.Server.Odbc
         /// Strongly-typed callers should prefer the <see cref="Query{T}(string, Func{IDataRecord, T})"/>
         /// overload.
         /// </summary>
+        /// <summary>
+        /// Round 6 — the width (most characters) of each text column
+        /// <paramref name="sql"/> returns, from the driver's schema table
+        /// (<c>ColumnSize</c>; no rows are read). Numeric and date columns are
+        /// left out: their ColumnSize is a precision, not a character limit.
+        /// Read-only, like every query here.
+        /// </summary>
+        public IReadOnlyDictionary<string, int> TextColumnWidths(string sql)
+        {
+            if (sql == null) throw new ArgumentNullException(nameof(sql));
+            ThrowIfDisposed();
+            return WireLog.RecordSync<IReadOnlyDictionary<string, int>>("Odbc.ColumnWidths", new { sql }, () =>
+            {
+                var widths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    var conn = EnsureOpen();
+                    using (var cmd = conn.CreateCommand())
+                    {
+                        cmd.CommandText = sql;
+                        using (var reader = cmd.ExecuteReader(CommandBehavior.SchemaOnly))
+                        {
+                            var schema = reader.GetSchemaTable();
+                            if (schema != null)
+                            {
+                                foreach (DataRow row in schema.Rows)
+                                {
+                                    var name = row["ColumnName"] as string;
+                                    var type = row["DataType"] as Type;
+                                    if (string.IsNullOrEmpty(name) || type != typeof(string)) continue;
+                                    if (row["ColumnSize"] is int size && size > 0 && size <= 4000) widths[name!] = size;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (OdbcException ex)
+                {
+                    TryRecycleConnectionOnFatal(ex);
+                    throw OdbcErrorMapper.Map(ex, new Dictionary<string, object?>
+                    {
+                        ["sql"] = sql,
+                    });
+                }
+                return (IReadOnlyDictionary<string, int>)widths;
+            });
+        }
+
         public IReadOnlyList<IReadOnlyDictionary<string, object?>> Query(string sql)
         {
             return Query(sql, record =>

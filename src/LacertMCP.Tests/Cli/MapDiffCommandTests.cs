@@ -93,6 +93,9 @@ namespace LacertMCP.Tests.Cli
                 ExeDir = _dir,
                 // R8-review: --expect is required; most fixtures enter 123457.
                 Expect = "123457",
+                // Round 6: --screen and --label are required.
+                Screen = "Income",
+                Label = "Gross receipts or sales",
             };
 
         private IReadOnlyList<FieldDictionaryEntry> Corporate()
@@ -344,6 +347,89 @@ namespace LacertMCP.Tests.Cli
             // Stable file format.
             var text = File.ReadAllText(Path.Combine(_dictDir, "corporate.json"));
             Assert.Equal(FieldDictionaryLoader.Serialize('C', Corporate()), text);
+        }
+
+        // ---- Round 6: screen, label and width --------------------------------------------
+
+        private sealed class WidthSource : ISnapshotQuerySource, ISnapshotColumnWidths
+        {
+            private readonly FakeSource _inner;
+            public WidthSource(FakeSource inner) { _inner = inner; }
+            public IReadOnlyList<IReadOnlyDictionary<string, object?>> Query(string sql) => _inner.Query(sql);
+            public IReadOnlyDictionary<string, int> TextColumnWidths(string sql)
+                => sql.Contains("[DATA1-Client Info]")
+                    ? new Dictionary<string, int> { ["C1_1"] = 40, ["c1_g13"] = 3 }
+                    : new Dictionary<string, int>();
+            public void Dispose() => _inner.Dispose();
+        }
+
+        [Fact]
+        public void Snapshot_RecordsTextColumnWidths_WhenTheSourceKnowsThem()
+        {
+            var fake = new FakeSource().On("[DATA1-Client Info]", R(("C1_0", "TEST1"), ("C1_1", "Test Corp")));
+            var outPath = Path.Combine(_dir, "snap-w.json");
+            var (exit, _, stderr) = Run((o, e) => MapDiffCommand.RunSnapshot("c", 2024, "test1", @"C:\Lacerte\24tax\CData", outPath,
+                "auto", false, c => new WidthSource(fake), new DateTime(2026, 11, 18, 10, 0, 0, DateTimeKind.Utc), "TEST-PC", o, e));
+            Assert.True(exit == 0, stderr);
+            var snap = ClientSnapshotReader.FromJson(File.ReadAllText(outPath));
+            Assert.NotNull(snap.ColumnWidths);
+            Assert.Equal(40, snap.ColumnWidths!["1|C1_1"]);
+            Assert.Equal(3, snap.ColumnWidths["1|C1_G13"]);
+        }
+
+        [Fact]
+        public void Record_StoresScreenLabelAndTheSnapshotWidth()
+        {
+            var (b, a) = Pair(s =>
+            {
+                Row(s, 1, "client").Cells["C1_1"] = "Acme";
+                s.ColumnWidths = new SortedDictionary<string, int>(StringComparer.Ordinal) { ["1|C1_1"] = 40 };
+            });
+            var o = Opts(b, a, "corp.name");
+            o.Expect = "Acme";
+            o.Screen = "1 - Client Information";
+            o.Label = "Corporation name";
+            var r = Run((w, e) => MapDiffCommand.RunRecord(o, w, e));
+            Assert.True(r.exit == 0, r.stderr);
+            Assert.Contains("screen \"1 - Client Information\", label \"Corporation name\", holds 40 characters", r.stdout);
+            var e0 = Assert.Single(Corporate());
+            Assert.Equal("1 - Client Information", e0.Screen);
+            Assert.Equal("Corporation name", e0.Label);
+            Assert.Equal(40, e0.MaxLength);
+            Assert.True(e0.HasLabel);
+            var text = File.ReadAllText(Path.Combine(_dictDir, "corporate.json"));
+            Assert.Contains("\"screen\": \"1 - Client Information\"", text);
+            Assert.Contains("\"maxLength\": 40", text);
+        }
+
+        [Fact]
+        public void Record_WithoutScreenOrLabel_Refuses()
+        {
+            var (b, a) = Pair(s => Row(s, 1, "client").Cells["C1_37"] = "123457");
+            var o = Opts(b, a);
+            o.Screen = null;
+            var r = Run((w, e) => MapDiffCommand.RunRecord(o, w, e));
+            Assert.Equal(1, r.exit);
+            Assert.Contains("--screen", r.stderr);
+            Assert.DoesNotContain("Wrote", r.stdout);
+
+            o = Opts(b, a);
+            o.Label = "  ";
+            r = Run((w, e) => MapDiffCommand.RunRecord(o, w, e));
+            Assert.Equal(1, r.exit);
+            Assert.Contains("--label", r.stderr);
+        }
+
+        [Fact]
+        public void Record_StoredValueLongerThanTheWidth_Refuses()
+        {
+            var (b, a) = Pair(s => Row(s, 1, "client").Cells["C1_1"] = "Acme");
+            var o = Opts(b, a, "corp.name");
+            o.Expect = "Acme";
+            o.MaxLength = 3;
+            var r = Run((w, e) => MapDiffCommand.RunRecord(o, w, e));
+            Assert.Equal(1, r.exit);
+            Assert.Contains("longer than the width 3", r.stderr);
         }
 
         [Fact]

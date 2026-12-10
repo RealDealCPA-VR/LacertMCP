@@ -77,7 +77,8 @@ namespace LacertMCP.Server.Tools
                     ? SessionTools.LacerteInstallRootFallback
                     : rootEnv!;
 
-                if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                // Round 6: the data root may name several folders (`;`).
+                if (string.IsNullOrEmpty(root) || !Session.DataRoots.Split(root).Any(Directory.Exists))
                 {
                     // Top-level error mirrors lacerte_list_datapaths so the LLM
                     // gets the same remediation path. We use InvalidArgument
@@ -106,6 +107,13 @@ namespace LacertMCP.Server.Tools
                 // entries is a List<object> of anonymous { path, taxYear, module, moduleName }
                 // — project to typed records so we can iterate without
                 // reflection at runtime.
+                // Round 6: in live mode, skip folders that Lacerte's own settings
+                // say are not the ones it uses for that return type and year (old
+                // copies); their counts would be wrong, and the per-call context
+                // check refuses them anyway.
+                var scan = _session.Mode == SessionMode.Live && Environment.OSVersion.Platform == PlatformID.Win32NT
+                    ? Session.LacerteDataPaths.CachedScanThisPc(root, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(15))
+                    : null;
                 var tuples = new List<DiscoveredTuple>(entries.Count);
                 foreach (var e in entries)
                 {
@@ -113,6 +121,7 @@ namespace LacertMCP.Server.Tools
                     if (dt == null) continue;
                     if (yearFilter.HasValue && dt.TaxYear != yearFilter.Value) continue;
                     if (!allowed.Contains(dt.Module)) continue;
+                    if (scan != null && Session.LacerteDataPaths.NotInUseReason(scan, dt.TaxYear, dt.Module, dt.DataPath, Session.NetworkPaths.DriveRemote) != null) continue;
                     tuples.Add(dt);
                 }
 

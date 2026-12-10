@@ -454,7 +454,16 @@ namespace LacertMCP.Cli.Commands
             //    P16-023: per-env-var remediation + bonus tier-down so an operator
             //    with LACERTE_DATA_ROOT correctly configured isn't told (falsely)
             //    that DATA_PATH must be set via `lacerte_set_context`.
-            var dataRootSet = !string.IsNullOrEmpty(Env("LACERTE_DATA_ROOT"));
+            //    Round 6: the always-on server gets LACERTE_DATA_ROOT from its
+            //    Startup launcher (and install.json), not from this console, so
+            //    read it there when this console doesn't set it.
+            var dataRootValue = Env("LACERTE_DATA_ROOT");
+            var dataRootSource = "this console's environment";
+            if (string.IsNullOrWhiteSpace(dataRootValue) && !(envOverrides != null && envOverrides.ContainsKey("LACERTE_DATA_ROOT")))
+            {
+                dataRootValue = ConfiguredDataRoot(out dataRootSource);
+            }
+            var dataRootSet = !string.IsNullOrWhiteSpace(dataRootValue);
             results.AddRange(ProbeDataPathEnv(
                 "LACERTE_DATA_PATH",
                 Env("LACERTE_DATA_PATH"),
@@ -464,16 +473,10 @@ namespace LacertMCP.Cli.Commands
                 unsetRemediation: null,
                 downgradeUnsetToPass: dataRootSet));
 
-            // 6b. P15-031: LACERTE_DATA_ROOT env + directory-exists.
+            // 6b. P15-031: LACERTE_DATA_ROOT + each folder opens.
             //    P16-023: distinct remediation — DATA_ROOT is NOT settable via
-            //    lacerte_set_context (that tool only writes DATA_PATH); the prior
-            //    copy-pasted message sent operators on a wild-goose chase.
-            results.AddRange(ProbeDataPathEnv(
-                "LACERTE_DATA_ROOT",
-                Env("LACERTE_DATA_ROOT"),
-                unsetDetail: "not set; `lacerte_list_datapaths` will fall back to C:\\Lacerte",
-                unsetRemediation: "Set LACERTE_DATA_ROOT in the MCP client config (or Windows env) to your install root, e.g. C:\\Lacerte. NOTE: this is NOT settable via lacerte_set_context — that tool only writes the current per-session DATA_PATH.",
-                downgradeUnsetToPass: false));
+            //    lacerte_set_context (that tool only writes DATA_PATH).
+            results.AddRange(ProbeDataRootSetting(dataRootValue, dataRootSource));
 
             // 6c. P15-031: FieldAccessMap base shards present — without them every
             //     write returns Unknown access; an operator with a corrupt build dir
@@ -1085,23 +1088,39 @@ namespace LacertMCP.Cli.Commands
             IReadOnlyDictionary<string, string>? launcherEnv, LacerteMCPDataPathInputs inputs, int? year)
         {
             const string Name = "Lacerte data path";
-            var unc = LacertMCP.Server.Session.NetworkPaths.Normalize(root, inputs.DriveRemote);
-            var (ok, error) = inputs.Reach(unc);
+            // Round 6: the data root may name several folders (`;`), one per place
+            // Lacerte keeps return types; each must open.
+            var parts = LacertMCP.Server.Session.DataRoots.Split(root);
+            if (parts.Count == 0) parts = new[] { root };
+            var uncParts = parts.Select(r => LacertMCP.Server.Session.NetworkPaths.Normalize(r, inputs.DriveRemote)).ToList();
+            var unc = LacertMCP.Server.Session.DataRoots.Join(uncParts);
+            var anyUnc = uncParts.Any(LacertMCP.Server.Session.NetworkPaths.IsUnc);
+            bool ok = true;
+            string? error = null, failed = null;
+            foreach (var one in uncParts)
+            {
+                var r = inputs.Reach(one);
+                if (r.Ok) continue;
+                ok = false;
+                error = r.Error;
+                failed = one;
+                break;
+            }
             if (!ok)
             {
                 if (!hasInstall && !inputs.LacerteInstalled) return null;
                 return new ProbeResult(Name, ProbeStatus.Fail,
-                    "the data root " + root + " (" + rootSource + ") can't be opened from here: " + error,
-                    LacertMCP.Server.Session.NetworkPaths.IsUnc(unc)
-                        ? "Check that the file server is on and that this Windows user can open " + unc + " in File Explorer; if Lacerte's data is elsewhere, run `lacerte-mcp data-root --from-lacerte`."
+                    "the data root " + failed + " (" + rootSource + ") can't be opened from here: " + error,
+                    LacertMCP.Server.Session.NetworkPaths.IsUnc(failed!)
+                        ? "Check that the file server is on and that this Windows user can open " + failed + " in File Explorer; if Lacerte's data is elsewhere, run `lacerte-mcp data-root --from-lacerte`."
                         : "Run `lacerte-mcp data-root` to see where Lacerte keeps its data, then `lacerte-mcp data-root --from-lacerte`.");
             }
 
-            if (launcherEnv != null && LacertMCP.Server.Session.NetworkPaths.IsUnc(unc)
+            if (launcherEnv != null && anyUnc
                 && !(launcherEnv.TryGetValue("LACERTE_ALLOW_UNC", out var allow) && allow == "1"))
             {
                 return new ProbeResult(Name, ProbeStatus.Fail,
-                    "the data root " + root + " is a network path, but the Startup launcher does not set LACERTE_ALLOW_UNC=1, so the server refuses every client under it",
+                    "the data root " + root + " is (or includes) a network path, but the Startup launcher does not set LACERTE_ALLOW_UNC=1, so the server refuses every client on the share",
                     "Run `lacerte-mcp data-root --set \"" + unc + "\"` (writes both settings and restarts the server).");
             }
 
@@ -1116,10 +1135,11 @@ namespace LacertMCP.Cli.Commands
             };
             var detail = verdict.Summary;
             string? fix = status == ProbeStatus.Pass ? null : verdict.Fix;
-            if (status == ProbeStatus.Pass && !string.Equals(unc, root.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && LacertMCP.Server.Session.NetworkPaths.IsUnc(unc))
+            var mappedPart = parts.Where((p, i) => !LacertMCP.Server.Session.NetworkPaths.IsUnc(p) && LacertMCP.Server.Session.NetworkPaths.IsUnc(uncParts[i])).FirstOrDefault();
+            if (status == ProbeStatus.Pass && mappedPart != null)
             {
                 status = ProbeStatus.Warn;
-                detail += " The data root is stored as the mapped drive " + root.Substring(0, 2) + ", which may not be connected when the server starts at logon.";
+                detail += " The data root is stored as the mapped drive " + mappedPart.Substring(0, 2) + ", which may not be connected when the server starts at logon.";
                 fix = "Run `lacerte-mcp data-root --set \"" + unc + "\"` to store the network path.";
             }
             return new ProbeResult(Name, status, detail, fix);
@@ -1313,6 +1333,75 @@ namespace LacertMCP.Cli.Commands
         /// (discovery already covers the gap, so the unset warn is a false positive).
         /// </para>
         /// </summary>
+        /// <summary>
+        /// Round 6 — the data root the always-on server is started with: the
+        /// Startup launcher's <c>LACERTE_DATA_ROOT</c>, else install.json's
+        /// <c>dataRoot</c>; null when neither sets it.
+        /// </summary>
+        private static string? ConfiguredDataRoot(out string source)
+        {
+            try
+            {
+                var launcher = LacertMCP.Server.Startup.LauncherPatch.DefaultLauncherPath();
+                if (!string.IsNullOrEmpty(launcher) && File.Exists(launcher))
+                {
+                    var env = LacertMCP.Server.Startup.LauncherPatch.EnvValues(File.ReadAllText(launcher));
+                    if (env.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar, out var fromLauncher) && !string.IsNullOrWhiteSpace(fromLauncher))
+                    {
+                        source = "the Startup launcher, which starts the always-on server";
+                        return fromLauncher;
+                    }
+                }
+                CliTaxYear.ReadInstallJson(CliTaxYear.InstallJsonPath(), out _, out var fromInstall);
+                if (!string.IsNullOrWhiteSpace(fromInstall))
+                {
+                    source = "install.json";
+                    return fromInstall;
+                }
+            }
+            catch (Exception)
+            {
+                // Unreadable: treated as not set.
+            }
+            source = string.Empty;
+            return null;
+        }
+
+        /// <summary>
+        /// Round 6 — "LACERTE_DATA_ROOT" rows: the value and where it comes from,
+        /// then whether each folder in it (`;`-separated) can be opened.
+        /// </summary>
+        private static IEnumerable<ProbeResult> ProbeDataRootSetting(string? value, string source)
+        {
+            const string Name = "LACERTE_DATA_ROOT env";
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                yield return new ProbeResult(Name, ProbeStatus.Warn,
+                    "not set; `lacerte_list_datapaths` will fall back to C:\\Lacerte",
+                    "Run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC (writes install.json and the Startup launcher), or set LACERTE_DATA_ROOT in the MCP client config. NOTE: this is NOT settable via lacerte_set_context — that tool only writes the current per-session DATA_PATH.");
+                yield break;
+            }
+            yield return new ProbeResult(Name, ProbeStatus.Pass, value + " (from " + source + ")");
+            foreach (var root in LacertMCP.Server.Session.DataRoots.Split(value))
+            {
+                ProbeResult dirResult;
+                try
+                {
+                    var (ok, error) = LacertMCP.Server.Session.LacerteDataPaths.Reach(root, TimeSpan.FromSeconds(10));
+                    dirResult = ok
+                        ? new ProbeResult("LACERTE_DATA_ROOT directory", ProbeStatus.Pass, root + " opens")
+                        : new ProbeResult("LACERTE_DATA_ROOT directory", ProbeStatus.Fail, root + " can't be opened: " + error,
+                            "Check the folder exists and this Windows user can open it (for a file server: that it is on). `lacerte-mcp data-root` shows where Lacerte keeps its data.");
+                }
+                catch (Exception ex)
+                {
+                    dirResult = new ProbeResult("LACERTE_DATA_ROOT directory", ProbeStatus.Fail, root + ": probe threw: " + ex.Message,
+                        "Verify the path is accessible and the user has read permission.");
+                }
+                yield return dirResult;
+            }
+        }
+
         private static IEnumerable<ProbeResult> ProbeDataPathEnv(
             string envVar,
             string? val,

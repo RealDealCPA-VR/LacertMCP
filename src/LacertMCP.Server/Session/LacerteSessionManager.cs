@@ -874,7 +874,44 @@ namespace LacertMCP.Server.Session
                 ? CanonicalizeDataPath(full)
                 : dataPath;
             ValidateYearAndModule(taxYear, module);
+
+            // Round 6 — a folder under the data root(s) can still be the wrong
+            // one: an old copy of a return type Lacerte keeps elsewhere (the
+            // office PC had Individual on a share and a stale IDATA on C:\).
+            // When Lacerte's own settings name the folder for this type and
+            // year, only that folder is accepted.
+            var notInUse = LacerteFolderNotInUse(canonical, taxYear, module);
+            if (notInUse != null)
+            {
+                throw new LacerteSDKError(SyntheticStatusCodes.InvalidDataPath, new Dictionary<string, object?>
+                {
+                    ["dataPath"] = dataPath,
+                    ["reason"] = notInUse,
+                });
+            }
             return canonical;
+        }
+
+        /// <summary>
+        /// Round 6 — test seam for the "is this the folder Lacerte uses" check:
+        /// (canonical dataPath, taxYear, module) → refusal reason or null. Null
+        /// uses Lacerte's settings on this PC (live mode on Windows only).
+        /// </summary>
+        internal Func<string, int, char, string?>? LacerteFolderCheck { get; set; }
+
+        /// <summary>
+        /// Round 6 — test seam for Lacerte's "client is open" lock file
+        /// (<see cref="LacerteLock"/>): does this file exist.
+        /// </summary>
+        internal Func<string, bool> LockFileExists { get; set; } = File.Exists;
+
+        private string? LacerteFolderNotInUse(string canonical, int taxYear, char module)
+        {
+            if (LacerteFolderCheck != null) return LacerteFolderCheck(canonical, taxYear, module);
+            if (Mode != SessionMode.Live || Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+            var roots = _dataRoot ?? Environment.GetEnvironmentVariable(TaxYearDefault.DataRootEnvVar);
+            var scan = LacerteDataPaths.CachedScanThisPc(roots, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(15));
+            return LacerteDataPaths.NotInUseReason(scan, taxYear, module, canonical, NetworkPaths.DriveRemote);
         }
 
         /// <summary>
@@ -1715,6 +1752,14 @@ namespace LacertMCP.Server.Session
                 // Access-map gate.
                 FieldAccessMapLoader.AssertWritable(ctx.Module, table, field, ctx.Year);
 
+                // Round 6 — only fields whose Lacerte screen and label are known
+                // (9026), only values that fit the field (9027), and never while
+                // the client is open in Lacerte (9028). All three run before
+                // anything is sent to Lacerte, dry run included, in both modes.
+                var fieldLabel = FieldLabels.AssertIdentified(ctx.Module, table, field, ctx.Year);
+                FieldLabels.AssertFits(fieldLabel, field, value);
+                LacerteLock.AssertNotOpen(ctx.DataPath, clientNumber, ctx.Module, ctx.Year, LockFileExists, "WriteField");
+
                 // F11 — log AFTER the access-map check so a client-side-rejected
                 // value (e.g. trying to write a read-only field) never hits the
                 // log. Args include the value because once we're past the gate
@@ -2009,6 +2054,8 @@ namespace LacertMCP.Server.Session
             // Shared with lacerte_detail_write_bulk's preview-token fingerprint.
             row = NormalizeDetailVocabulary(row);
             BridgeInputValidation.ValidateDetailRowContent(row, "WriteDetail");
+            // Round 6 — never while the client is open in Lacerte (9028), dry run included.
+            LacerteLock.AssertNotOpen(ctx.DataPath, clientNumber, ctx.Module, ctx.Year, LockFileExists, "WriteDetail");
 
             // FP-2 — set by whichever branch runs (replay / live / sim).
             DetailWriteOutcome? outcome = null;

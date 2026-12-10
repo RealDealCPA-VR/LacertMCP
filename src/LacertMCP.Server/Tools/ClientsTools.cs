@@ -191,9 +191,9 @@ namespace LacertMCP.Server.Tools
         // ---------------------------------------------------------------
 
         [McpServerTool]
-        [Description("Resolve a plain-English client name to ClientNumber(s) in the active (datapath, year, module). Call BEFORE lacerte_client_read / lacerte_field_write when the operator gave you a name instead of a ClientNumber. Matches case-insensitive SUBSTRING on first name (C1_2), last name (C1_4) and the combined name (C1_22 \"First Last\", C1_37 \"Last, First\") for Individual modules — 'john' hits 'John Smith', 'smith' hits the same row — or on the entity name (C1_1) for non-Individual modules. Returns { matches: [{clientNumber, clientId, firstName, lastName, email}], total, didYouMean? }. When total==1 the LLM proceeds straight to the next call; when total>1 it surfaces the disambiguators to the operator (\"did you mean John Smith or John Smyth?\"); when total==0 the `didYouMean` field carries up to 3 Levenshtein-closest names so the LLM can recover from a typo without bouncing back to the user.")]
+        [Description("Resolve a plain-English client name — or a client number — to ClientNumber(s) in the active (datapath, year, module). Call BEFORE lacerte_client_read / lacerte_field_write when the operator gave you a name instead of a ClientNumber. A client number (exact, or the start of one with 2+ characters, ignoring case) matches first. Then it matches case-insensitive SUBSTRING on first name (C1_2), last name (C1_4) and the combined name (C1_22 \"First Last\", C1_37 \"Last, First\") for Individual modules — 'john' hits 'John Smith', 'smith' hits the same row — or on the entity name (C1_1) for non-Individual modules. Returns { matches: [{clientNumber, clientId, firstName, lastName, email}], total, didYouMean? }. When total==1 the LLM proceeds straight to the next call; when total>1 it surfaces the disambiguators to the operator (\"did you mean John Smith or John Smyth?\"); when total==0 the `didYouMean` field carries up to 3 Levenshtein-closest names so the LLM can recover from a typo without bouncing back to the user.")]
         public Task<string> LacerteClientFind(
-            [Description("Plain-English client name — first, last, or both (\"John Smith\" / \"Smith, John\": every word must appear in the first or last name) for Individual modules; full or partial entity name for non-Individual. Case-insensitive substring match.")] string name,
+            [Description("Plain-English client name — first, last, or both (\"John Smith\" / \"Smith, John\": every word must appear in the first or last name) for Individual modules; full or partial entity name for non-Individual. Case-insensitive substring match. A client number (e.g. ZZTEST3) also works.")] string name,
             [Description("Maximum matches to return. Omit (null) for the default 20 (enough for an LLM picker without overwhelming the context). Pass a positive int up to 100; values <= 0 are rejected. NOTE: the total field always reflects the unfiltered match count even when truncated, so the LLM can detect overflow.")] int? limit = null,
             CancellationToken cancellationToken = default)
             => WrapToolHandler.Run(async () =>
@@ -227,7 +227,12 @@ namespace LacertMCP.Server.Tools
                 var all = await _session.ListClients(null, int.MaxValue, cancellationToken).ConfigureAwait(false);
 
                 var module = _session.Context?.Module ?? ' ';
-                var matched = FilterByName(all, name, module).ToList();
+                // Round 6 — a client NUMBER finds its client too (the operator
+                // often gives the number Lacerte shows, e.g. ZZTEST3): number
+                // matches first, then name matches not already listed.
+                var byNumber = FilterByClientNumber(all, name).ToList();
+                var byName = FilterByName(all, name, module).ToList();
+                var matched = byNumber.Concat(byName.Where(r => !byNumber.Contains(r))).ToList();
                 var truncated = matched.Count > effectiveLimit
                     ? matched.Take(effectiveLimit).ToList()
                     : matched;
@@ -284,6 +289,35 @@ namespace LacertMCP.Server.Tools
         /// <para>Public so tests can drive the pure helper directly without
         /// spinning up the WrapToolHandler envelope.</para>
         /// </summary>
+        /// <summary>
+        /// Round 6 — rows whose client number equals <paramref name="query"/>
+        /// (ignoring case and padding), then rows whose number starts with it.
+        /// A query shorter than 2 characters matches only exactly, so "1" does
+        /// not list every client numbered 1….
+        /// </summary>
+        public static IEnumerable<IReadOnlyDictionary<string, object?>> FilterByClientNumber(
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string query)
+        {
+            if (rows == null || string.IsNullOrWhiteSpace(query)) return Enumerable.Empty<IReadOnlyDictionary<string, object?>>();
+            var q = query.Trim();
+            string? Number(IReadOnlyDictionary<string, object?> r)
+            {
+                foreach (var kv in r)
+                {
+                    if (string.Equals(kv.Key, "clientNumber", StringComparison.OrdinalIgnoreCase)) return kv.Value?.ToString()?.Trim();
+                }
+                return null;
+            }
+            var exact = rows.Where(r => string.Equals(Number(r), q, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (q.Length < 2) return exact;
+            var prefix = rows.Where(r =>
+            {
+                var n = Number(r);
+                return n != null && n.Length > q.Length && n.StartsWith(q, StringComparison.OrdinalIgnoreCase);
+            });
+            return exact.Concat(prefix);
+        }
+
         public static IEnumerable<IReadOnlyDictionary<string, object?>> FilterByName(
             IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, string substring, char module)
         {
@@ -405,7 +439,7 @@ namespace LacertMCP.Server.Tools
         // ---------------------------------------------------------------
 
         [McpServerTool]
-        [Description("Read-only. Compares one client's client-list row (DATA1) and status rows (DATA5) with those of a sample of other clients in the active context, and lists the COLUMNS that are filled for (nearly) every sampled client (at least 90%) but empty for this one, plus whether the client has no status rows at all. Use it on a client the operator cannot see in Lacerte, or one created through the SDK, before any write. Column names and counts only: no value and no other client's number is returned. finding is 'gaps' (probably a record Lacerte has not set up: do not write to it), 'nothing found' (which does NOT prove Lacerte shows the client: the columns Lacerte needs may not be visible over ODBC), or 'not compared' (too few other clients). Returns {clientNumber, found, finding, summary, sampleSize, tables:[{table, name, clientHasRows, sampledWithRows, columnsCompared, emptyHereFilledElsewhere:[{column, filledIn, of}], notChecked}]}.")]
+        [Description("Read-only. Compares one client's client-list row (DATA1) and status rows (DATA5) with those of a sample of other clients in the active context, and lists the COLUMNS that are filled for (nearly) every sampled client (at least 90%) but empty for this one, plus whether the client has no status rows at all. Use it on a client the operator cannot see in Lacerte, or one created through the SDK, before any write. Column names and counts only: no value and no other client's number is returned. Each gap has a kind: 'setup' (a column Lacerte fills when it sets a client up: status, preparer, due date…) or 'not entered yet' (name / address data the operator enters with the return; empty on a new client). finding is 'gaps' (a set-up column is empty or there are no status rows: probably a record Lacerte has not set up, do not write to it), 'not entered yet' (only name / address data is missing: a new client with nothing entered, normal), 'nothing found' (which does NOT prove Lacerte shows the client: the columns Lacerte needs may not be visible over ODBC), or 'not compared' (too few other clients). Returns {clientNumber, found, finding, summary, sampleSize, tables:[{table, name, clientHasRows, sampledWithRows, columnsCompared, emptyHereFilledElsewhere:[{column, kind, filledIn, of}], notChecked}]}.")]
         public Task<string> LacerteClientCheck(
             [Description("The ClientNumber to check (as lacerte_client_find returns it, e.g. ZZTEST1).")] string clientNumber,
             [Description("How many other clients to compare with, spread over the client list. Default 20, 1 to 50.")] int? sampleSize = null,
@@ -425,16 +459,26 @@ namespace LacertMCP.Server.Tools
 
                 string finding;
                 string summary;
-                if (check.FoundGaps)
+                var notEntered = check.Tables.SelectMany(t => t.EmptyHereFilledElsewhere)
+                    .Where(g => g.Kind == LacertMCP.Server.Session.ClientRecordGap.KindNotEnteredYet).Select(g => g.Column).ToList();
+                if (check.FoundSetupGaps)
                 {
-                    var gaps = check.Tables.Sum(t => t.EmptyHereFilledElsewhere.Count);
+                    var gaps = check.Tables.Sum(t => t.EmptyHereFilledElsewhere.Count(g => g.Kind == LacertMCP.Server.Session.ClientRecordGap.KindSetup));
                     var noRows = check.Tables.Where(LacertMCP.Server.Session.ClientRecordCheck.MissingRows).Select(t => t.Name).ToList();
                     finding = "gaps";
                     summary = check.ClientNumber + "'s records differ from the other clients': "
-                        + (gaps > 0 ? gaps + " column(s) are empty here but filled for (nearly) every sampled client" : string.Empty)
+                        + (gaps > 0 ? gaps + " set-up column(s) (filled when Lacerte sets a client up) are empty here but filled for (nearly) every sampled client" : string.Empty)
                         + (gaps > 0 && noRows.Count > 0 ? "; " : string.Empty)
                         + (noRows.Count > 0 ? "it has no rows in " + string.Join(" or ", noRows) + ", while the sampled clients do" : string.Empty)
-                        + ". It is probably a record Lacerte has not set up. Do not write to it; ask the operator whether Lacerte lists and opens it.";
+                        + ". It is probably a record Lacerte has not set up. Do not write to it; ask the operator whether Lacerte lists and opens it."
+                        + (notEntered.Count > 0 ? " (" + notEntered.Count + " other empty column(s) are name / address data not entered yet, which is normal for a new client.)" : string.Empty);
+                }
+                else if (check.OnlyNotEnteredYet)
+                {
+                    finding = "not entered yet";
+                    summary = check.ClientNumber + " looks like a client made in Lacerte with no return data entered yet: the only empty columns are ones the operator fills by entering the return ("
+                        + string.Join(", ", notEntered) + "). That is normal for a new client, not a sign of a broken record; every set-up column the sampled clients have is filled here too."
+                        + " It still does not prove Lacerte shows the client; the operator looking in Lacerte confirms it.";
                 }
                 else if (check.NothingCompared)
                 {
@@ -463,7 +507,7 @@ namespace LacertMCP.Server.Tools
                         sampledWithRows = t.SampledWithRows,
                         sampledUnreadable = t.SampledUnreadable,
                         columnsCompared = t.ColumnsCompared,
-                        emptyHereFilledElsewhere = t.EmptyHereFilledElsewhere.Select(g => new { column = g.Column, filledIn = g.FilledIn, of = g.Of }).ToList(),
+                        emptyHereFilledElsewhere = t.EmptyHereFilledElsewhere.Select(g => new { column = g.Column, kind = g.Kind, filledIn = g.FilledIn, of = g.Of }).ToList(),
                         notChecked = t.NotChecked,
                     }).ToList(),
                 };

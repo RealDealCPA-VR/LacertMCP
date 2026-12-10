@@ -163,6 +163,25 @@ namespace LacertMCP.Server.Schema
         }
 
         /// <summary>
+        /// Round 6 — the base-shard entry for one field (overlays carry access
+        /// only), or null. Used for the field's Lacerte screen / label / width.
+        /// </summary>
+        public static FieldEntry? FindEntry(char module, int table, string field)
+        {
+            if (string.IsNullOrEmpty(field)) return null;
+            var key = module + "|" + TableString(table) + "|" + field.ToUpperInvariant();
+            var snap = Volatile.Read(ref _snapshot);
+            try
+            {
+                return LoadModule(snap, module).TryGetValue(key, out var entry) ? entry : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Total function: returns the field's access for the (module, table,
         /// field, taxYear) tuple. Falls back to <see cref="FieldAccess.Unknown"/>
         /// for fields not in the catalog. Field name matching is

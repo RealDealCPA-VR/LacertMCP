@@ -170,30 +170,36 @@ namespace LacertMCP.Server.Session
             // LACERTE_DATA_ROOT allowlist. When set, the canonicalized path
             // must live UNDER that root (StartsWith with trailing-sep
             // normalization to avoid "C:\Lacerte2" matching root "C:\Lacerte").
+            // Round 6 — LACERTE_DATA_ROOT may name several folders (`;`): the
+            // path must be under one of them.
             var dataRoot = ReadEnv(env, "LACERTE_DATA_ROOT");
             if (!string.IsNullOrWhiteSpace(dataRoot))
             {
-                string rootCanonical;
-                try
+                var rootsCanonical = new List<string>();
+                foreach (var raw in DataRoots.Split(dataRoot))
                 {
-                    var root = dataRoot!.Trim();
-                    if (driveRemote != null) root = NetworkPaths.ToUnc(root, driveRemote);
-                    rootCanonical = Path.GetFullPath(root);
-                }
-                catch
-                {
-                    // A malformed LACERTE_DATA_ROOT can't be enforced; treat
-                    // the env var as absent rather than failing every call.
-                    rootCanonical = null!;
+                    try
+                    {
+                        var root = raw;
+                        if (driveRemote != null) root = NetworkPaths.ToUnc(root, driveRemote);
+                        rootsCanonical.Add(Path.GetFullPath(root));
+                    }
+                    catch
+                    {
+                        // A malformed root can't be enforced; skip it rather
+                        // than failing every call.
+                    }
                 }
 
-                if (rootCanonical != null)
+                if (rootsCanonical.Count > 0)
                 {
-                    var rootWithSep = EnsureTrailingSeparator(rootCanonical);
                     var pathWithSep = EnsureTrailingSeparator(canonical);
-                    if (!pathWithSep.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+                    var match = rootsCanonical
+                        .Select(EnsureTrailingSeparator)
+                        .FirstOrDefault(r => pathWithSep.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+                    if (match == null)
                     {
-                        throw Reject(asGiven, "dataPath is outside LACERTE_DATA_ROOT (" + rootCanonical + ")"
+                        throw Reject(asGiven, "dataPath is outside LACERTE_DATA_ROOT (" + string.Join("; ", rootsCanonical) + ")"
                             + (asGiven != dataPath ? "; " + asGiven + " is " + dataPath : string.Empty)
                             + ". lacerte_list_datapaths shows the folders Lacerte itself uses; if they are elsewhere, the operator sets the data root on the Lacerte PC (`lacerte-mcp data-root --from-lacerte`).");
                     }
@@ -206,7 +212,7 @@ namespace LacertMCP.Server.Session
                     // operator-set and dataPath comes through lacerte_set_context
                     // which the operator drives) but the structural gap is
                     // identical; close it for symmetry.
-                    if (ContainsReparsePointSegment(canonical, rootWithSep))
+                    if (ContainsReparsePointSegment(canonical, match))
                     {
                         throw Reject(dataPath, "dataPath traverses an NTFS reparse point (junction/symlink) — rejected to prevent allowlist bypass.");
                     }
@@ -293,7 +299,7 @@ namespace LacertMCP.Server.Session
             TryAddRoot(ReadEnv(env, "USERPROFILE"));
             TryAddRoot(ReadEnv(env, "TEMP"));
             TryAddRoot(ReadEnv(env, "TMP"));
-            TryAddRoot(ReadEnv(env, "LACERTE_DATA_ROOT"));
+            foreach (var r in DataRoots.Split(ReadEnv(env, "LACERTE_DATA_ROOT"))) TryAddRoot(r);
 
             if (roots.Count == 0)
             {

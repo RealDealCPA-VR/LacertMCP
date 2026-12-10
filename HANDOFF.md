@@ -1,5 +1,52 @@
 # Handoff State
 
+## Last Session Summary (2026-12-10, round 6) — writes only to fields with a known Lacerte screen; per-type data folders; open-client lock (released as v0.2.16 on 2026-12-10)
+
+- v0.2.15 (round 5, 1c2db41) was released and run on the office PC. The operator then pasted "Fix brief, round 6". It is built, committed on master after 1c2db41 and released as v0.2.16 on the operator's go-ahead (2026-12-10).
+- **Writes need the field's Lacerte screen and label** (new `Schema/FieldLabels.cs`).
+  - Labels come from a field-dictionary entry (`screen`, `label`, `maxLength`: new optional properties in `FieldDictionaryLoader`) or an access-map entry (`FieldEntry` gains `Screen`, `Label`).
+  - `LacerteSessionManager.WriteField` calls `FieldLabels.AssertIdentified` (`9026 FieldNotIdentified`) and `AssertFits` (`9027 ValueTooLong`) right after `AssertWritable`. Both run before the wire, in both modes, dry run included.
+  - `C1_G4`, `C1_G12` and `C1_G13` keep `ReadWrite` in the shard, so they are now refused.
+  - `lacerte_field_access_map` adds `writable`, `lacerteFields` (a list, because the response redactor masks values keyed by sensitive field codes such as `C1_15`) and `readWriteWithoutLabel`. `lacerte_field_write` results add `lacerteField`; `UpdateReturnToolsTests` locks the key set.
+  - The control page's "Writable fields" check counts labelled fields (`HttpServer.WritableFieldCheck(dir, dictionaryLabelled)`). `field-access set` keeps a recorded screen and label.
+- **map-diff.** `record` requires `--screen` and `--label` and takes an optional `--max-length`. The width defaults to the after snapshot's new `columnWidths` (`ISnapshotColumnWidths`, `LacerteDsnReader.TextColumnWidths`: the ODBC schema table's `ColumnSize` for string columns). `record` refuses a stored value longer than the width.
+- **Open client** (new `Session/LacerteLock.cs`): `{client}.{module}L{year digit}` in the data folder gives `9028 ClientOpenInLacerte`, for field and detail writes, dry run included. Test seam: `LacerteSessionManager.LockFileExists`. The remediation never says to delete the file.
+- **Per-type data folders** (`LacerteDataPaths`).
+  - Ranked settings: a user's option file named by NetDir (1), another user file (2), OPMaster named by NetDir (3), another OPMaster (4), any other value (5). History (9) never decides.
+  - Values are split at commas. `LacerteDataPathScan.InUse(year[, module])` gives each type's folder with its conflicts and overridden folders.
+  - `Judge`: ok when every type's folder is under a root; warn when some are outside or two equal settings disagree; bad when none is.
+  - `RootsFromLacerte` returns a list; `NotInUseReason` backs the new `set_context` refusal (9013 with reason; live on Windows only; `CachedScanThisPc` 60 s, 15 s limit; test seam `LacerteFolderCheck`).
+- **Several data roots** (new `Session/DataRoots.cs`, `;`). They are handled in:
+  - path validation, `DataRootWatch`, `/healthz`, `lacerte_list_datapaths` (`roots`, rows `lacerteUses`, configured `inUse` / `setting`), the firm dashboard (skips folders not in use), the sign-in year and `EnvValidator`;
+  - `LauncherPatch` (ALLOW_UNC when any root is UNC);
+  - `data-root` (per-type display, `--from-lacerte` explains the split and sets every root, `--set` takes a list, `--to-unc` converts a list);
+  - the installer (`Test-Path` per root, ALLOW_UNC per root, `-DataRoot "a;b"` documented).
+- **Doctor**: the LACERTE_DATA_ROOT rows read the launcher, else install.json, when the console doesn't set the variable (`ConfiguredDataRoot`, `ProbeDataRootSetting`). "Lacerte data path" checks every root opens and that ALLOW_UNC is set when any root is a network path.
+- **`lacerte_client_check`**: each gap's `kind` is `not entered yet` (Individual name and address columns plus `C5_G7`, from the blank `ZZTEST3`) or `setup`. New `finding: "not entered yet"` (`ClientRecordCheck.FoundSetupGaps` / `OnlyNotEnteredYet`). **`lacerte_client_find`** matches the client number first (`ClientsTools.FilterByClientNumber`).
+- **Docs** updated:
+  - README, INSTRUCTION_MANUAL (codes 9026–9028, 9013, list_datapaths, field_access_map, field_write, client_check, client_find, env row, Workflow H), SKILL.md (re-upload wherever installed), the HTML guide (the out-of-the-box writable count is now 0; a new FAQ), `.env.example`, FieldDictionary README;
+  - REGRESSION_CHECKLIST "Round-6 live items (v0.2.16…)", DECISIONS 2026-12-10 "Round 6", Todo;
+  - `docs/plans/lacerte-pc-resume-prompt.md` rewritten for round 6;
+  - `lacerte_help` overview trimmed to stay under 8 KB.
+- Tests: 2591 passed, 11 skipped, 0 failed (two runs after the last change, about 50 s each); build 0 warnings, 0 errors; `install-http.ps1` parses. New: `Session/WriteGatesRound6Tests.cs`, `Session/DataPathsRound6Tests.cs`; round-6 cases in `MapDiffCommandTests`, `ClientCheckAndCreateGateTests`, `HttpHardeningTests`, `NetworkDataRootTests`.
+- **Not verified (no Lacerte here): everything live above.** Riskiest:
+  - whether the ODBC driver reports `ColumnSize` for Lacerte text columns (3 for `C1_G13`?);
+  - whether the OPT001 / OPMASTER ranking matches Lacerte for every user (an equal-rank local OPT file would make the verdict yellow);
+  - the lock-file name for other modules, and whether another workstation's lock shows on the share;
+  - whether the `set_context` refusal ever blocks a folder Lacerte really uses.
+- The office's real server and share names, and the firm's client count, are kept out of the repo (made-up `\\FileSrv\Office Files`). Two untracked files at the repo root stay out of every commit: `lacerte-pc-phase-a-report.md`, `fix-brief-for-coding-agent.md`.
+- **Next:**
+  1. Confirm the v0.2.16 release asset is published (release workflow).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` on the Lacerte PC.
+  3. Read the run against REGRESSION_CHECKLIST "Round-6 live items (v0.2.16…)".
+
+### Verify Before Continuing (round 6)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2591 passed, 11 skipped, 0 failed.
+- [ ] `scripts/install-http.ps1` parses (`[System.Management.Automation.Language.Parser]::ParseFile`).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-09, round 5) — Lacerte's data on a network share (released as v0.2.15 on 2026-12-10)
 
 - v0.2.14 was released (4a29031, tag pushed). The PC run that followed found Lacerte 2025 keeps its data under a mapped drive to a file-server share, while the MCP's data root was `C:\Lacerte`, an old local copy: every read so far, and `ZZTEST1` / `ZZTEST2`, went to that copy. The operator pasted the round-5 fix brief; it is built, committed on master after 4a29031 and released as v0.2.15 on the operator's go-ahead (2026-12-10).

@@ -78,7 +78,7 @@ namespace LacertMCP.Server.Startup
             // Round 5: a network data root needs LACERTE_ALLOW_UNC=1, or every
             // lacerte_set_context under it is refused (installers before round 5
             // wrote a UNC root without it only when the root was typed as UNC).
-            if (env.TryGetValue(Session.TaxYearDefault.DataRootEnvVar, out var root) && Session.NetworkPaths.IsUnc(root)
+            if (env.TryGetValue(Session.TaxYearDefault.DataRootEnvVar, out var root) && Session.DataRoots.AnyUnc(root)
                 && !(env.TryGetValue(AllowUncEnvVar, out var allow) && allow == "1"))
             {
                 lines.RemoveAll(l => IsEnvLine(l, AllowUncEnvVar)); // a "0" or a typo
@@ -136,7 +136,7 @@ namespace LacertMCP.Server.Startup
                 changes.Add("data root " + dataRoot);
             }
 
-            var unc = Session.NetworkPaths.IsUnc(dataRoot);
+            var unc = Session.DataRoots.AnyUnc(dataRoot); // round 6: any of several roots
             var hasAllow = env.TryGetValue(AllowUncEnvVar, out var allow) && allow == "1";
             if (unc && !hasAllow)
             {
@@ -148,7 +148,7 @@ namespace LacertMCP.Server.Startup
             else if (!unc && env.ContainsKey(AllowUncEnvVar))
             {
                 lines.RemoveAll(l => IsEnvLine(l, AllowUncEnvVar));
-                changes.Add("removed LACERTE_ALLOW_UNC (the data root is not a network path)");
+                changes.Add("removed LACERTE_ALLOW_UNC (no data root is a network path)");
             }
             return changes.Count == 0 ? text : string.Join(newline, lines);
         }
