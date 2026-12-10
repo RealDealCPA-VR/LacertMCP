@@ -157,9 +157,24 @@ namespace LacertMCP.Server.Web
         // Lifecycle
         // =================================================================
 
+        /// <summary>
+        /// Round 7 — the run record (why the server stopped). Set by Program for the
+        /// real always-on server only; null in tests, which then write nothing.
+        /// </summary>
+        internal static ServerRunRecord? RunRecord { get; set; }
+
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             _activity.Record("info", "system", "Lacerte MCP started (" + _session.Mode.ToString().ToLowerInvariant() + " mode, build " + BuildInfo.Version + ")");
+            var run = RunRecord;
+            if (run != null)
+            {
+                int pid;
+                using (var self = System.Diagnostics.Process.GetCurrentProcess()) pid = self.Id;
+                var previous = run.Begin(pid, BuildInfo.Version, DateTime.UtcNow);
+                if (previous != null) _activity.Record("warn", "system", previous.Value.Title, null, previous.Value.Detail);
+                HookExitReasons(run);
+            }
             // Sign-in results go in the activity log too (a startup sign-in that
             // never answered used to leave no trace there).
             StartupRegistration.Reported += OnSignInReported;
@@ -267,6 +282,11 @@ namespace LacertMCP.Server.Web
 
         public async Task StopAsync(CancellationToken cancellationToken)
         {
+            var run = RunRecord;
+            if (run != null)
+            {
+                RecordExit(run, run.PendingReason ?? "asked to stop (its host shut down: the console closed, or Windows or another program ended it)", "info");
+            }
             StartupRegistration.Reported -= OnSignInReported;
             _stop.Cancel();
             try { _listener?.Stop(); } catch { /* already stopped */ }
@@ -279,6 +299,52 @@ namespace LacertMCP.Server.Web
             StartupRegistration.Reported -= OnSignInReported;
             try { _listener?.Close(); } catch { /* best effort */ }
             _stop.Dispose();
+        }
+
+        // -----------------------------------------------------------------
+        // Round 7 — why the server stops
+        // -----------------------------------------------------------------
+
+        private void RecordExit(ServerRunRecord run, string reason, string level)
+        {
+            try
+            {
+                if (run.End(reason, DateTime.UtcNow)) _activity.Record(level, "system", "Server stopping: " + reason);
+            }
+            catch
+            {
+                // Best effort on the way out.
+            }
+        }
+
+        private void HookExitReasons(ServerRunRecord run)
+        {
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                var ex = e.ExceptionObject as Exception;
+                var message = (ex?.Message ?? string.Empty).Split('\r', '\n')[0];
+                RecordExit(run, "crashed: " + (ex?.GetType().Name ?? "unknown error") + (message.Length > 0 ? ": " + message : string.Empty), "error");
+            };
+            AppDomain.CurrentDomain.ProcessExit += (_, __) =>
+                RecordExit(run, run.PendingReason ?? "the process is exiting", "info");
+            Console.CancelKeyPress += (_, __) => run.PendingReason = "Ctrl+C or Ctrl+Break in its console window";
+            try
+            {
+                // Raised on its own thread with a message pump (this is not a UI app).
+                Microsoft.Win32.SystemEvents.SessionEnding += (_, e) =>
+                {
+                    var why = e.Reason == Microsoft.Win32.SessionEndReasons.Logoff
+                        ? "Windows is signing the user out"
+                        : "Windows is shutting down or restarting";
+                    run.PendingReason = why;
+                    // Recorded now: after this Windows may end the process without waiting.
+                    RecordExit(run, why, "warn");
+                };
+            }
+            catch
+            {
+                // No session events here; the other hooks still record.
+            }
         }
 
         private async Task MaintenanceLoopAsync()
@@ -301,6 +367,7 @@ namespace LacertMCP.Server.Web
         /// <summary>One maintenance pass: start listening if that hasn't worked yet, then the tailnet and idle-session upkeep.</summary>
         internal async Task MaintenancePassAsync()
         {
+            RunRecord?.Alive(DateTime.UtcNow);
             var watch = _dataRootWatch;
             if (watch != null) _ = Task.Run(() => watch.Refresh(DateTime.UtcNow));
             if (_listener == null)

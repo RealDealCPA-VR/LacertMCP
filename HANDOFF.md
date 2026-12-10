@@ -1,5 +1,54 @@
 # Handoff State
 
+## Last Session Summary (2026-12-10, round 7) — map-diff records one Lacerte entry; "Lacerte is holding the data file"; why the server stopped (released as v0.2.17 on 2026-12-10)
+
+- v0.2.16 (round 6, 60e03a4) was released and run on the office PC. The operator pasted "Fix brief, round 7". It is built, committed on master after 60e03a4 and released as v0.2.17 on the operator's go-ahead (2026-12-10).
+- **map-diff** (`Cli/Commands/MapDiffCommand.cs`). `MapDiff.Compute` moves what Lacerte changes by itself to `SnapshotDiff.Dropped`, each with a reason:
+  - Series 95 Code 799 (bookkeeping);
+  - Lacerte's detail-row copy of a changed cell, kept on `CellChange.DetailCopies`. A copy is Series 1 with Code `1000100000 + n` for DATA1 `C1_n`, or an added/changed row whose description is exactly one changed cell's new text (not a number);
+  - Individual `C1_22` / `C1_37`.
+
+  `--ignore` takes `series:code` / `series:*` as well as a column; an ignored column's copy goes with it, and a malformed value is refused. A `record` refusal names the `--ignore` values for everything not holding `--expect`. `compare` prints "Left out (n)". The snapshot format is unchanged, so the PC's kept v0.2.16 snapshots work. `C1_42` is **not** left out by itself (meaning unknown); the refusal names `--ignore C1_42`.
+- **Lacerte holding the data file.**
+  - New `9207 DataHeldByLacerte` and `Session/LacerteProcesses.cs` (`W{YY}TAX` processes, cached 5 s).
+  - In `LacerteSessionManager.Live.cs`, `EnsureNotHeld` runs before every live query and table list. While Lacerte runs, it does a one-row check read (`LACERTE_HELD_CHECK_SECONDS`, default 15, `0` = off; a check that answered counts for 60 s).
+  - Reads that gave up while the driver still runs them are tracked per connection (`MarkStuck` / `TryStuckSince`, 1 s grace). A new read of that folder fails at once: 9207 with Lacerte open, else 9206 "still waiting".
+  - A read timeout with Lacerte open is 9207.
+  - Test seams: `LacerteRunning`, `HeldCheckTimeout`.
+- **`lacerte-mcp lock-check`** (new `Cli/Commands/LockCheckCommand.cs`, read-only) reports:
+  - Lacerte programs on the PC;
+  - `PTDATA*` and `-journal` / `-wal` / `-shm` files in the folder Lacerte uses (or `--data-path`);
+  - whether the data file opens for reading with full sharing, plus its SQLite header (journal mode, change counter);
+  - a timed one-row ODBC read.
+
+  Exit 0 when the read answered, 1 when not, 2 on bad input. Doctor has a new row, "Lacerte open on this PC" (`DoctorCommand.LacerteOpenRow`): yellow when a read gets no answer while Lacerte is open.
+- **Why the server stopped** (new `Web/ServerRunRecord.cs`, `HttpServer.RunRecord` set by Program in HTTP mode only).
+  - The server keeps `server-run.json` (pid, version, started, last seen, end), and records "Server stopping: …" on host stop, `SystemEvents.SessionEnding`, Ctrl+C, an unhandled exception and process exit.
+  - `LauncherService.StopReason` (update, data-root) and `install-http.ps1` (`Write-StopNote`) write `stop-request.json` before killing it.
+  - The next start reports a run that has no recorded end, with the stop note when there is one.
+  - A fatal host error is recorded as an end and reported at the next start.
+- **Docs** updated:
+  - README (status v0.2.17, the Lacerte-open bullet, env row, 9207, doctor row, lock-check row, map-diff row, troubleshooting sections "Reads hang or fail with 9207 while Lacerte is open" and "The server restarted on its own"), INSTRUCTION_MANUAL (env row, 9207), SKILL.md (9207; re-upload wherever installed), the HTML guide (env row, 9207 FAQ), `.env.example`, FieldDictionary README (left-out changes, `--ignore series:code`);
+  - REGRESSION_CHECKLIST "Round-7 live items (v0.2.17…)", DECISIONS 2026-12-10 "Round 7", Todo;
+  - `docs/plans/lacerte-pc-resume-prompt.md` rewritten for round 7 (lock-check in six Lacerte states, record on the kept snapshots, writes to `C1_2`, restart check).
+- Tests: 2635 passed, 11 skipped, 0 failed (two full runs after the last change); build 0 warnings, 0 errors; `install-http.ps1` parses. New: `Cli/MapDiffRound7Tests.cs`, `Cli/LockCheckCommandTests.cs`, `Session/HeldByLacerteTests.cs`, `Web/ServerRunRecordTests.cs`.
+- **Not verified (no Lacerte here): everything live above.** Riskiest:
+  - Lacerte's process name (`W25TAX.EXE` is inferred from `w25tax.ini`). If it is wrong, the check never runs and reads just time out as before.
+  - Whether a one-row read is quick on the share when nothing holds the file. If not, the 15 s check gives a false 9207.
+  - Whether `SessionEnding` reaches the hidden server.
+- The PC's kept v0.2.16 snapshots hold a test client's typed first name only; the docs and prompt use made-up names. The office's real server and share names, and the firm's client count, stay out of the repo. Two untracked files at the repo root stay out of every commit: `lacerte-pc-phase-a-report.md`, `fix-brief-for-coding-agent.md`.
+- **Next:**
+  1. Confirm the v0.2.17 release asset is published (release workflow).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` on the Lacerte PC.
+  3. Read the run against REGRESSION_CHECKLIST "Round-7 live items". With the `lock-check` results, decide what to do about Lacerte holding the file.
+
+### Verify Before Continuing (round 7)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2635 passed, 11 skipped, 0 failed.
+- [ ] `scripts/install-http.ps1` parses (`[System.Management.Automation.Language.Parser]::ParseFile`).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-10, round 6) — writes only to fields with a known Lacerte screen; per-type data folders; open-client lock (released as v0.2.16 on 2026-12-10)
 
 - v0.2.15 (round 5, 1c2db41) was released and run on the office PC. The operator then pasted "Fix brief, round 6". It is built, committed on master after 1c2db41 and released as v0.2.16 on the operator's go-ahead (2026-12-10).

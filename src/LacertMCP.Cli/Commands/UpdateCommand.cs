@@ -175,7 +175,7 @@ namespace LacertMCP.Cli.Commands
                 using var source = new GitHubReleaseSource("lacerte-mcp-updater/" + BuildInfo.Version);
                 var env = new Deps(source, SchemaDirResolver.CliExeDir())
                 {
-                    Service = new LauncherService(),
+                    Service = new LauncherService { StopReason = "lacerte-mcp update (installing a new version)" },
                     RunningServers = dir => Update.RunningServers.PidsUnder(dir, Console.Error),
                 };
                 context.ExitCode = await RunAsync(o, env, Console.Out, Console.Error, context.GetCancellationToken())

@@ -101,8 +101,20 @@ function Get-LauncherProcesses {
         Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
 }
 
+function Write-StopNote([string]$reason) {
+    # Round 7: a killed server can't say why it stopped; its next start reads this note
+    # (stop-request.json in its data folder) into the activity log. Best effort.
+    try {
+        $dataDir = if ($env:LACERTE_HTTP_DATA_DIR) { $env:LACERTE_HTTP_DATA_DIR } else { Join-Path $env:APPDATA 'lacerte-mcp' }
+        if (-not (Test-Path -LiteralPath $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null }
+        $note = [ordered]@{ reason = $reason; atUtc = (Get-Date).ToUniversalTime().ToString('o'); by = "install-http.ps1 (pid $PID)" }
+        [System.IO.File]::WriteAllText((Join-Path $dataDir 'stop-request.json'), ($note | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { }
+}
+
 function Stop-LacertMcp {
     $ids = @()
+    Write-StopNote 'install-http.ps1 (installing or reinstalling the server)'
     foreach ($w in @(Get-LauncherProcesses)) {
         Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue
         $ids += $w.ProcessId

@@ -447,6 +447,9 @@ namespace LacertMCP.Cli.Commands
                 // 5g. Round 5: who may call the HTTP endpoint (no key/token: per-device grants).
                 var endpointRow = ProbeEndpointAccess();
                 if (endpointRow != null) results.Add(endpointRow);
+
+                // 5h. Round 7: is Lacerte open on this PC, and does a read answer while it is?
+                results.Add(ProbeLacerteOpen(dataYear));
             }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
@@ -1184,6 +1187,63 @@ namespace LacertMCP.Cli.Commands
         }
 
         /// <summary>
+        /// Round 7 — "Lacerte open on this PC". The v0.2.16 run found that with
+        /// Lacerte open, reads of the data folder on the file server waited until
+        /// Lacerte closed. When Lacerte runs here, a one-row read of the
+        /// Individual folder Lacerte uses (15 s at most) says whether reads work
+        /// right now.
+        /// </summary>
+        private static ProbeResult ProbeLacerteOpen(int? year)
+        {
+            try
+            {
+                var running = LacertMCP.Server.Session.LacerteProcesses.Running();
+                string? folder = null;
+                if (running.Count > 0 && year != null)
+                {
+                    var root = ConfiguredDataRoot(out _) ?? Environment.GetEnvironmentVariable("LACERTE_DATA_ROOT");
+                    folder = LacertMCP.Server.Session.LacerteDataPaths.ScanThisPc(root).InUse(year.Value, 'I')?.Folder;
+                }
+                Func<LockCheckCommand.ReadProbe>? read = folder == null || year == null
+                    ? null
+                    : () => LockCheckCommand.OneRowRead(folder, 'I', year.Value, TimeSpan.FromSeconds(LacerteOpenReadSeconds));
+                return LacerteOpenRow(running, folder, read);
+            }
+            catch (Exception ex)
+            {
+                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn, "could not be checked: " + ex.Message);
+            }
+        }
+
+        internal const string LacerteOpenRowName = "Lacerte open on this PC";
+        internal const int LacerteOpenReadSeconds = 15;
+
+        internal static ProbeResult LacerteOpenRow(IReadOnlyList<string> running, string? folder, Func<LockCheckCommand.ReadProbe>? read)
+        {
+            if (running.Count == 0) return new ProbeResult(LacerteOpenRowName, ProbeStatus.Pass, "no");
+            var who = "yes (" + string.Join(", ", running) + ")";
+            if (folder == null || read == null)
+            {
+                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Pass, who + "; no Individual data folder found in Lacerte's settings to try a read on");
+            }
+            var r = read();
+            var secs = r.Seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            if (r.Answered)
+            {
+                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Pass, who + "; a one-row read of " + folder + " answered in " + secs + " s");
+            }
+            if (r.Error != null)
+            {
+                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn, who + "; a one-row read of " + folder + " failed: " + r.Error);
+            }
+            return new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn,
+                who + "; a one-row read of " + folder + " got no answer in " + LacerteOpenReadSeconds + " s: Lacerte is holding the data file. " +
+                "Reads of that folder wait until Lacerte lets go of it (the MCP answers 9207 DataHeldByLacerte after 15 s instead of waiting).",
+                "Reads work again once Lacerte lets go of the file, at the latest when Lacerte closes on this PC. To find which state holds it, run " +
+                "`lacerte-mcp lock-check` with Lacerte closed, at the client list, with a client open and just after a save. Never delete or edit Lacerte's files.");
+        }
+
+        /// <summary>
         /// Round 5 — "Endpoint access": how the HTTP MCP endpoint decides who may
         /// call it. There is no key or token: a tailnet device is identified by
         /// Tailscale (its node identity, which Tailscale authenticates) and needs a
@@ -1338,6 +1398,9 @@ namespace LacertMCP.Cli.Commands
         /// Startup launcher's <c>LACERTE_DATA_ROOT</c>, else install.json's
         /// <c>dataRoot</c>; null when neither sets it.
         /// </summary>
+        /// <summary>Round 7 — <see cref="ConfiguredDataRoot"/> for other commands (lock-check).</summary>
+        internal static string? ConfiguredDataRootForCli(out string source) => ConfiguredDataRoot(out source);
+
         private static string? ConfiguredDataRoot(out string source)
         {
             try

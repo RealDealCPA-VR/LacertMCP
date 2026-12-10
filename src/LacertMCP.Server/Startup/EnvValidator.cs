@@ -81,6 +81,8 @@ namespace LacertMCP.Server.Startup
             "LACERTE_DEBUG_LOG_MAX_DIR_BYTES",
             "LACERTE_DEBUG_LOG_RETENTION_DAYS",
             "LACERTE_DEBUG_LOG_RESULT_SAMPLE",
+            // Round 7 — seconds the check read may take while Lacerte is open (0 = no check).
+            "LACERTE_HELD_CHECK_SECONDS",
         };
 
         // Bulk-batch caps. The consumers (FieldWriteBulkTools.ResolveMaxBulkEntries /

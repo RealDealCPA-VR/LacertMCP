@@ -248,6 +248,13 @@ namespace LacertMCP.Server.Errors
         // Lacerte holds open, used to hang the call. Context carries
         // {dataPath, timeoutSeconds}.
         public const int DataReadTimeout = 9206;
+        // Round 7 — Lacerte is holding the data file: with Lacerte open on this PC,
+        // a short check read of the data folder got no answer (or an earlier read
+        // of it is still waiting). Seen on the v0.2.16 run: with Lacerte 2025 open,
+        // reads of the file-server folder waited until Lacerte closed. Reported
+        // after LACERTE_HELD_CHECK_SECONDS (default 15) instead of a 120 s timeout.
+        // Context carries {dataPath, lacerteRunning, waitedSeconds, reason}.
+        public const int DataHeldByLacerte = 9207;
 
         /// <summary>
         /// Synthetic code → <see cref="StatusInfo"/> table. Mirrors agent 05 §6 columns
@@ -457,6 +464,12 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "A read from Lacerte's data did not finish in time (context.timeoutSeconds). The data folder may be on a network share that is slow or not answering, or Lacerte may be holding the file.",
                 "Try once more in a minute. If it keeps happening, ask the operator to run `lacerte-mcp doctor` on the Lacerte PC (its \"Lacerte data path\" row checks the share) and, for a slow share, to raise LACERTE_READ_TIMEOUT_SECONDS."),
+
+            [DataHeldByLacerte] = new StatusInfo(
+                "DataHeldByLacerte",
+                Severity.Error,
+                "Lacerte is holding the data file: while Lacerte is open on this PC (context.lacerteRunning), a read of its data folder got no answer (context.waitedSeconds). Reads of that folder wait until Lacerte lets go of the file, often only when Lacerte closes.",
+                "Nothing was read; nothing is wrong with the data. Ask the operator whether Lacerte can be closed on the Lacerte PC (or left at a state where reads work), then try again. To find what holds the file, the operator runs `lacerte-mcp lock-check` there. Never delete, copy or edit Lacerte's files."),
 
             [InternalServerError] = new StatusInfo(
                 "InternalServerError",

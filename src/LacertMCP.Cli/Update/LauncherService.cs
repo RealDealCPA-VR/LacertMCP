@@ -206,6 +206,13 @@ namespace LacertMCP.Cli.Update
         public IReadOnlyList<int> ForeignServers(ServiceInfo service, string serverDir)
             => Plan(ProcessInspector.Snapshot(), service.LauncherPath, serverDir, ProcessInspector.CurrentSessionId).Foreign;
 
+        /// <summary>
+        /// Round 7 — why this program stops the server, left in the server's data
+        /// folder (stop-request.json) just before the kill: a killed server can't
+        /// record it, and its next start puts it in the activity log.
+        /// </summary>
+        public string StopReason { get; set; } = "lacerte-mcp";
+
         public void Stop(ServiceInfo service, string serverDir)
         {
             var plan = Plan(ProcessInspector.Snapshot(), service.LauncherPath, serverDir, ProcessInspector.CurrentSessionId);
@@ -213,6 +220,7 @@ namespace LacertMCP.Cli.Update
             {
                 throw new ServiceStopException(string.Join(" ", plan.Blockers));
             }
+            if (plan.Servers.Count > 0) LacertMCP.Server.Web.ServerRunRecord.NoteStopRequest(StopReason);
 
             // The wscript loop first, or it respawns the server 15 s later.
             foreach (var pid in plan.Launchers) KillAndWait(pid);

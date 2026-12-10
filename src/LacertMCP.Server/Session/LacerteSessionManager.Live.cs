@@ -90,9 +90,12 @@ namespace LacertMCP.Server.Session
                 // force: the caller knows the list changed (a client was just created).
                 if (!slot.TableNamesAsked || stale || force)
                 {
+                    // Round 7 — Lacerte holding the file fails here in seconds, not after the read timeout.
+                    EnsureNotHeld(ctx, cs);
                     slot.Reader ??= LiveReaderFactory(cs);
                     var reader = slot.Reader;
                     // Same read timeout as queries; a list that did not come in time is "not available".
+                    var startedUtc = DateTime.UtcNow;
                     var task = Task.Run(() => reader.TryGetTableNames());
                     HashSet<string>? names = null;
                     try
@@ -101,7 +104,7 @@ namespace LacertMCP.Server.Session
                         else
                         {
                             slot.Reader = null;
-                            task.ContinueWith(_ => { try { reader.Dispose(); } catch (Exception) { } }, TaskScheduler.Default);
+                            MarkStuck(cs, startedUtc, task, reader);
                         }
                     }
                     catch (AggregateException)
@@ -184,6 +187,9 @@ namespace LacertMCP.Server.Session
             SessionContext ctx, string sql, int table, bool fresh = false)
         {
             var cs = LiveConnectionString(ctx);
+            // Round 7 — with Lacerte open, a short check read first: Lacerte holding
+            // the data file is reported in seconds instead of after the read timeout.
+            EnsureNotHeld(ctx, cs);
             IReadOnlyList<IReadOnlyDictionary<string, object?>> raw;
             if (fresh)
             {
@@ -201,7 +207,7 @@ namespace LacertMCP.Server.Session
                     {
                         raw = QueryWithTimeout(reader, sql, ctx, disposeAfter: false);
                     }
-                    catch (LacerteSDKError e) when (e.StatusCode == SyntheticStatusCodes.DataReadTimeout)
+                    catch (LacerteSDKError e) when (e.StatusCode == SyntheticStatusCodes.DataReadTimeout || e.StatusCode == SyntheticStatusCodes.DataHeldByLacerte)
                     {
                         // The stuck read still owns that connection: never reuse it.
                         // QueryWithTimeout disposes it once the read gives up.
@@ -240,6 +246,7 @@ namespace LacertMCP.Server.Session
             LacerteDsnReader reader, string sql, SessionContext ctx, bool disposeAfter)
         {
             var timeout = LiveReadTimeout;
+            var startedUtc = DateTime.UtcNow;
             var task = Task.Run(() => reader.Query(sql));
             bool finished;
             try
@@ -261,15 +268,162 @@ namespace LacertMCP.Server.Session
                     if (disposeAfter) reader.Dispose();
                 }
             }
-            task.ContinueWith(_ => { try { reader.Dispose(); } catch (Exception) { /* the stuck read is gone either way */ } },
-                TaskScheduler.Default);
+            MarkStuck(LiveConnectionString(ctx), startedUtc, task, reader);
+            var seconds = (int)Math.Round(timeout.TotalSeconds);
+            var lacerte = LacerteRunning();
+            if (lacerte.Count > 0)
+            {
+                throw HeldError(ctx, lacerte, seconds, "The read got no answer in " + seconds + " s.");
+            }
             throw new LacerteSDKError(SyntheticStatusCodes.DataReadTimeout, new Dictionary<string, object?>
             {
                 ["dataPath"] = ctx.DataPath,
-                ["timeoutSeconds"] = (int)Math.Round(timeout.TotalSeconds),
-                ["reason"] = "The Lacerte ODBC read did not finish within " + (int)Math.Round(timeout.TotalSeconds) + " s.",
+                ["timeoutSeconds"] = seconds,
+                ["reason"] = "The Lacerte ODBC read did not finish within " + seconds + " s.",
             });
         }
+
+        // ---- round 7: Lacerte holding the data file --------------------------------------
+        //
+        // The v0.2.16 run: with Lacerte 2025 open on the PC, every read of the data
+        // folder on the file server waited until Lacerte closed (the MCP gave up
+        // after 120 s; a direct COUNT(*) took 530 s). Earlier that morning reads
+        // worked with Lacerte open; the cause is not known yet (lacerte-mcp
+        // lock-check records it). So while a Lacerte program runs on this PC, a
+        // read is preceded by a short check read (once a minute per folder), and a
+        // folder with a read still waiting fails at once instead of piling up.
+
+        /// <summary>Test seam: the Lacerte programs running on this PC.</summary>
+        internal Func<IReadOnlyList<string>> LacerteRunning { get; set; } = LacerteProcesses.RunningCached;
+
+        /// <summary>How long the check read may take while Lacerte is open (<c>LACERTE_HELD_CHECK_SECONDS</c>, default 15; 0 = no check).</summary>
+        internal TimeSpan HeldCheckTimeout { get; set; } = HeldCheckFromEnv();
+
+        /// <summary>How long a check read that answered counts for that folder.</summary>
+        internal static readonly TimeSpan HeldCheckGoodFor = TimeSpan.FromSeconds(60);
+
+        internal static TimeSpan HeldCheckFromEnv()
+        {
+            var raw = Environment.GetEnvironmentVariable("LACERTE_HELD_CHECK_SECONDS");
+            return int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var s) && s >= 0
+                ? TimeSpan.FromSeconds(s)
+                : TimeSpan.FromSeconds(15);
+        }
+
+        private readonly ConcurrentDictionary<string, DateTime> _heldCheckOkAt =
+            new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        private sealed class StuckReads
+        {
+            public readonly List<(Task Task, DateTime StartedUtc)> Reads = new List<(Task, DateTime)>();
+        }
+
+        /// <summary>Reads still running past their wait, per connection string.</summary>
+        private readonly ConcurrentDictionary<string, StuckReads> _stuckReads =
+            new ConcurrentDictionary<string, StuckReads>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How long a new read waits for a stuck one that may be just finishing.</summary>
+        internal static readonly TimeSpan StuckGrace = TimeSpan.FromSeconds(1);
+
+        /// <summary>Remembers a read that gave up while the driver still runs it; disposes its reader once the driver returns.</summary>
+        private void MarkStuck(string cs, DateTime startedUtc, Task task, LacerteDsnReader reader)
+        {
+            var stuck = _stuckReads.GetOrAdd(cs, _ => new StuckReads());
+            lock (stuck) stuck.Reads.Add((task, startedUtc));
+            task.ContinueWith(_ =>
+            {
+                lock (stuck) stuck.Reads.RemoveAll(r => ReferenceEquals(r.Task, task));
+                try { reader.Dispose(); } catch (Exception) { /* the stuck read is gone either way */ }
+            }, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// When the oldest read of this connection that is still waiting started, if
+        /// any. Waits up to <paramref name="grace"/> for them to finish first.
+        /// </summary>
+        internal bool TryStuckSince(string cs, TimeSpan grace, out DateTime sinceUtc)
+        {
+            sinceUtc = default;
+            if (!_stuckReads.TryGetValue(cs, out var stuck)) return false;
+            Task[] pending;
+            lock (stuck)
+            {
+                var open = stuck.Reads.Where(r => !r.Task.IsCompleted).ToList();
+                if (open.Count == 0) return false;
+                pending = open.Select(r => r.Task).ToArray();
+                sinceUtc = open.Min(r => r.StartedUtc);
+            }
+            try
+            {
+                if (grace > TimeSpan.Zero && Task.WaitAll(pending, grace)) return false;
+            }
+            catch (AggregateException)
+            {
+                return false; // they all ended (one with an error)
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Fails fast when the context's data folder can't be read right now: a read
+        /// of it is still waiting (9207 with Lacerte open, else 9206), or, with
+        /// Lacerte open on this PC, a short check read gets no answer (9207).
+        /// </summary>
+        private void EnsureNotHeld(SessionContext ctx, string cs)
+        {
+            if (TryStuckSince(cs, StuckGrace, out var since))
+            {
+                var waited = Math.Max(0, (int)Math.Round((DateTime.UtcNow - since).TotalSeconds));
+                var running = LacerteRunning();
+                if (running.Count > 0)
+                {
+                    throw HeldError(ctx, running, waited, "An earlier read of this folder has been waiting " + waited + " s and has not come back.");
+                }
+                throw new LacerteSDKError(SyntheticStatusCodes.DataReadTimeout, new Dictionary<string, object?>
+                {
+                    ["dataPath"] = ctx.DataPath,
+                    ["timeoutSeconds"] = (int)Math.Round(LiveReadTimeout.TotalSeconds),
+                    ["reason"] = "An earlier read of this folder has been waiting " + waited + " s and has not come back; a new read would wait behind it.",
+                });
+            }
+            if (HeldCheckTimeout <= TimeSpan.Zero) return;
+            var lacerte = LacerteRunning();
+            if (lacerte.Count == 0) return;
+            if (_heldCheckOkAt.TryGetValue(cs, out var okAt) && DateTime.UtcNow - okAt < HeldCheckGoodFor) return;
+
+            var reader = LiveReaderFactory(cs);
+            var startedUtc = DateTime.UtcNow;
+            var task = Task.Run(() => reader.Query(SqlTemplates.Data1Top(1)));
+            bool done;
+            try
+            {
+                done = task.Wait(HeldCheckTimeout);
+            }
+            catch (AggregateException)
+            {
+                done = true;
+            }
+            if (done)
+            {
+                try { reader.Dispose(); } catch (Exception) { /* best effort */ }
+                // A check that failed outright is not "held": the real read reports its own error.
+                if (task.Status == TaskStatus.RanToCompletion) _heldCheckOkAt[cs] = DateTime.UtcNow;
+                return;
+            }
+            MarkStuck(cs, startedUtc, task, reader);
+            var seconds = (int)Math.Round(HeldCheckTimeout.TotalSeconds);
+            throw HeldError(ctx, lacerte, seconds, "A one-row check read got no answer in " + seconds + " s.");
+        }
+
+        private static LacerteSDKError HeldError(SessionContext ctx, IReadOnlyList<string> lacerte, int waitedSeconds, string what)
+            => new LacerteSDKError(SyntheticStatusCodes.DataHeldByLacerte, new Dictionary<string, object?>
+            {
+                ["dataPath"] = ctx.DataPath,
+                ["lacerteRunning"] = string.Join(", ", lacerte),
+                ["waitedSeconds"] = waitedSeconds,
+                ["reason"] = "Lacerte is holding the data file. " + what + " Lacerte is open on this PC (" + string.Join(", ", lacerte) +
+                             "); reads of this folder wait until it lets go of the file.",
+            });
 
         /// <summary>True when the ODBC driver answers a trivial roster query for the context.</summary>
         internal bool LivePing(SessionContext ctx)

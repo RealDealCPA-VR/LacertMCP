@@ -446,6 +446,7 @@ Use when the operator says "just looking" or "audit mode" or you're driving a re
 | 9201 | BridgeUnavailable            | COM bridge didn't start                                          | Operator: confirm Windows + SDK; set `LACERTE_DEBUG_WIRE=1`; check log.   |
 | 9202 | SimulationOnly                | Not available live: pre-TY21 writes, or detail-row writes while `LACERTE_LIVE_DETAIL_WRITES` is off | Do the step in Lacerte (or a proposal manual item); see `context.reason`. |
 | 9203 | InternalServerError          | Unexpected exception in the server                               | Capture `cid` + `context.exceptionType`; set `LACERTE_DEBUG_WIRE=1`; reproduce. |
+| 9207 | DataHeldByLacerte            | Lacerte is open on the Lacerte PC and its data file did not answer a read (15 s check, or an earlier read still waiting) | Nothing was read; the data is fine. Ask the operator whether Lacerte can be closed there, then retry. Don't retry in a loop. Never suggest deleting or editing Lacerte's files. |
 
 For SDK codes, also check `lacerte_return_codes` for the full enum.
 

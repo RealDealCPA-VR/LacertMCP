@@ -153,6 +153,8 @@ namespace LacertMCP.Server
                 // that patch, so the office PC's launcher stayed as v0.2.8 wrote it.
                 // Why it can't be written goes to launcher-patch.txt (doctor reads it).
                 LauncherPatch.PatchOwnLauncherInBackground(Console.Error);
+                // Round 7 — record why the server stops (activity log + server-run.json).
+                HttpServer.RunRecord = new ServerRunRecord(WebPaths.DataDir);
                 builder.Services.AddSingleton<Tailscale>();
                 builder.Services.AddSingleton<DeviceAccess>(_ => new DeviceAccess());
                 builder.Services.AddSingleton<ActivityLog>(_ => new ActivityLog());
@@ -193,6 +195,11 @@ namespace LacertMCP.Server
                 Environment.ExitCode = await FatalStartup.RunGuardedAsync(
                     () => RunHostAsync(builder),
                     StartupFailure.DefaultPath, FatalStartup.HoldBeforeExit, Console.Error).ConfigureAwait(false);
+                if (Environment.ExitCode != 0)
+                {
+                    // The activity log is gone with the host: the next start reports it.
+                    HttpServer.RunRecord?.End("stopped by an error (see startup-error.txt)", DateTime.UtcNow, logged: false);
+                }
                 return;
             }
             await RunHostAsync(builder).ConfigureAwait(false);

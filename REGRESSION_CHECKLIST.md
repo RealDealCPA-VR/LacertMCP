@@ -220,6 +220,20 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-7 live items (v0.2.17; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp lock-check` with Lacerte closed, open at the client list, with `ZZTEST3` open, and right after a save: which state makes the one-row read hang. Lacerte shows as `W25TAX.EXE` (if not, record the process name from Task Manager's Details tab). Record whether `PTDATAI25.db` opens alongside Lacerte, its journal mode and change counter, and any `-journal` / `-wal` / `-shm` file.
+- [ ] In a state where reads hang: `lacerte_client_list` returns `9207 DataHeldByLacerte` in about 15–20 s naming `W25TAX`; a second call fails at once; doctor's "Lacerte open on this PC" row is yellow "Lacerte is holding the data file". After Lacerte closes, reads work again within a minute.
+- [ ] `map-diff record` on the kept v0.2.16 snapshots (first name on `ZZTEST3`): without `--ignore` it refuses and names `--ignore C1_42`; with `--ignore C1_42` it writes one entry for `C1_2` with screen "1 - Client Information", label "Taxpayer first name" and a width ("holds N characters"), listing the left-out changes (C1_22, C1_37, the copies, Series 95 Code 799).
+- [ ] After `lacerte_reload_schema`, `lacerte_field_access_map(I, 1, 2025)` lists `C1_2` in `writable`.
+- [ ] A dry-run write to `C1_2` one character over the width is `9027 ValueTooLong`.
+- [ ] A real write to `C1_2` on `ZZTEST3` is `verified: true`, and the operator sees the value on "1 - Client Information".
+- [ ] With `ZZTEST3` open in Lacerte, the write is `9028 ClientOpenInLacerte` (or `9207` if Lacerte is holding the file; record which).
+- [ ] `lacerte-mcp data-root --from-lacerte` sets both roots (carried over from round 6); after it, the activity log's next start says "The server had been stopped by lacerte-mcp data-root (a new data root)".
+- [ ] After a Windows restart, the activity log shows "Server stopping: Windows is shutting down or restarting" (or, at the next start, "The server had stopped without recording why" with when it was last seen); `%APPDATA%\lacerte-mcp\server-run.json` exists.
+
 ### Round-6 live items (v0.2.16; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

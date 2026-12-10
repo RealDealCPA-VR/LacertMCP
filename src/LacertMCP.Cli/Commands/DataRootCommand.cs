@@ -41,7 +41,7 @@ namespace LacertMCP.Cli.Commands
             public Func<string, int> CountFolders { get; set; } = r => LacertMCP.Server.Tools.SessionTools.DiscoverDatapaths(r).Count;
             public Func<string, string?> Env { get; set; } = Environment.GetEnvironmentVariable;
             public Func<string, ServiceInfo?> FindService { get; set; } = serverDir => new LauncherService().Find(serverDir);
-            public Action<ServiceInfo, string> StopService { get; set; } = (s, dir) => new LauncherService().Stop(s, dir);
+            public Action<ServiceInfo, string> StopService { get; set; } = (s, dir) => new LauncherService { StopReason = "lacerte-mcp data-root (a new data root)" }.Stop(s, dir);
             public Action<ServiceInfo> StartService { get; set; } = s => new LauncherService().Start(s);
             public Func<ServiceInfo, bool> WaitAnswering { get; set; } = s => new LauncherService().WaitHealthyAsync(s, TimeSpan.FromSeconds(60), CancellationToken.None).GetAwaiter().GetResult();
             public Func<int?> SignInYear { get; set; } = () =>

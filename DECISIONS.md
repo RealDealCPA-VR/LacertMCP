@@ -894,4 +894,31 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** the ODBC driver's `ColumnSize` for Lacerte text columns (does it give 3 for `C1_G13`?); the lock-file name for other modules and years, and whether another workstation's lock is visible on the share; that the `OPT001` / `OPMASTER` ranking matches what Lacerte does for every user; the `C5_G7` meaning.
 
+## 2026-12-10 — Round 7: map-diff records one Lacerte entry; Lacerte holding the data file; why the server stopped
+
+**Context:** the v0.2.16 run on the office PC. `/healthz` 200, doctor no red, the data-path check steady, every write to an unlabelled field refused with 9026, map-diff snapshots work on the share (about 28 s each). Three findings:
+
+- **One Lacerte entry is several changes.** The operator typed a first name on `ZZTEST3` ("1 - Client Information", "Taxpayer first name"). It changed DATA1 `C1_2`, `C1_22` and `C1_37` (full and sort name Lacerte builds), `C1_42` (0 → 1), added detail Series 1 Code 1000100002 with the same text, changed Series 1 Code 1000100042 (0 → 1) and Series 95 Code 799 ("1026" → "1106", changes on every save). `record` refused even with `--ignore C1_22 C1_37 C1_42`: `--ignore` only covered cells.
+- **Lacerte open blocked reads.** With Lacerte 2025 open on the PC, every read of the share hung: the MCP timed out at 120 s, a direct ODBC `COUNT(*)` took 530 s and finished only when Lacerte closed. With Lacerte closed the full roster took 19 s. Reads worked earlier the same morning with Lacerte open.
+- The server restarted on its own at 12:02, before the update, with nothing in the activity log.
+
+**Chosen:**
+
+- **map-diff leaves out what Lacerte does by itself** (`MapDiff.Compute`, new `SnapshotDiff.Dropped` with a reason each, `CellChange.DetailCopies`). Left out without asking: detail Series 95 Code 799 (bookkeeping); Lacerte's detail-row copy of a changed cell (Series 1 with Code `1000100000 + n` for DATA1 `C1_n`, or an added/changed row whose description is exactly the cell's new text, not a number, matching one cell only); Individual `C1_22` / `C1_37`. `--ignore` takes `series:code` (or `series:*`) as well as a column, and an ignored column's copy goes with it. A refusal lists what is left and the exact `--ignore` values for everything that does not hold `--expect`. `compare` shows the left-out changes. Snapshot format unchanged, so the kept v0.2.16 snapshots can be re-recorded.
+- **`C1_42` is not left out by itself.** Its meaning is unknown (a flag Lacerte set when the first name was typed); leaving out every 0 → 1 change would hide a real second entry. The refusal names `--ignore C1_42`.
+- **"Lacerte is holding the data file", fast** (`9207 DataHeldByLacerte`). While a Lacerte program (`W{YY}TAX.EXE`, name from Lacerte's `w{YY}tax.ini`, unconfirmed) runs on this PC, a live read is preceded by a one-row check read (`LACERTE_HELD_CHECK_SECONDS`, default 15, once a minute per folder while it answers). No answer → 9207 with the program and pid. A folder with a read still waiting (past its wait, the driver still holding the thread) fails at once (9207 with Lacerte open, else 9206 "still waiting") instead of starting another stuck read; a 1 s grace covers a read that is just finishing. A read that times out with Lacerte open is 9207, not 9206.
+- **`lacerte-mcp lock-check`** (read-only) records what holds the file: Lacerte programs on the PC (pid, session, start time), `PTDATA*` files and SQLite side files (`-journal`, `-wal`, `-shm`) in the folder Lacerte uses, whether the data file opens for reading with full sharing (a sharing violation means a program opened it exclusively) plus its SQLite header (journal mode, change counter), and a timed one-row ODBC read. Run in each Lacerte state on the next PC run to find the cause.
+- **Doctor "Lacerte open on this PC"**: green "no"; when Lacerte runs, a one-row read (15 s) green when it answers, yellow "Lacerte is holding the data file" when not. Yellow, not red: firms run Lacerte all day, and nothing is misconfigured.
+- **Why the server stopped** (`Web/ServerRunRecord`): `server-run.json` (pid, version, started, last seen every maintenance pass, end). The server records "Server stopping: …" for what it can see (host stop, Windows sign-out or shutdown via `SystemEvents.SessionEnding`, Ctrl+C, an unhandled exception, process exit). `lacerte-mcp update`, `data-root` and `install-http.ps1` write `stop-request.json` before killing it. The next start reports a run with no recorded end, with the stop note when there is one.
+
+**Rejected:**
+
+- Leaving out every Series 95 row, or every row that changed between the snapshots apart from the target. Only 95/799 is known to change on every save; the rest might be the real entry. Others go through `--ignore`.
+- Picking the change that holds `--expect` and ignoring the rest. A second, unexplained change may mean two values were entered; the operator decides with `--ignore`.
+- Taking a byte-range lock (or `PRAGMA`) on `PTDATA*.db` to test it. Even a shared lock is something Lacerte could trip over; opening for reading with full sharing and reading the 100-byte header is the most `lock-check` does.
+- Making the check read shorter than the slow reads seen with Lacerte closed (the full roster took 19 s): the check reads one row.
+- Treating Lacerte being open as a doctor error.
+
+**Unverified (no Lacerte here):** Lacerte's process name; whether `PTDATAI25.db` is the file held, and in which Lacerte state; whether a one-row read is quick on the share when nothing holds the file; whether the copy-code rule holds beyond DATA1 and TY2025 Individual; whether `SessionEnding` reaches the hidden server at sign-out.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.
