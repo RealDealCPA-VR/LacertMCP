@@ -438,6 +438,15 @@ namespace LacertMCP.Cli.Commands
                 try { dataYear = CliTaxYear.Resolve(null, Env, CliTaxYear.InstallJsonPath(), DateTime.UtcNow).Year; } catch (Exception) { /* no year: the newest component is tried */ }
                 var dataAccess = ProbeDataAccess(LacertMCP.Server.Bridge.DataAccessProbe.TryCreate(dataYear));
                 if (dataAccess != null) results.Add(dataAccess);
+
+                // 5f. Round 5: is the data root where Lacerte's own settings keep the
+                //     data (not a stale local copy), and can it be opened from here?
+                var dataPathRow = ProbeLacerteDataPath(dataYear);
+                if (dataPathRow != null) results.Add(dataPathRow);
+
+                // 5g. Round 5: who may call the HTTP endpoint (no key/token: per-device grants).
+                var endpointRow = ProbeEndpointAccess();
+                if (endpointRow != null) results.Add(endpointRow);
             }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
@@ -983,8 +992,9 @@ namespace LacertMCP.Cli.Commands
                 var choice = CliTaxYear.Resolve(null, env, installJsonPath, utcNow);
                 CliTaxYear.ReadInstallJson(installJsonPath, out _, out var installRoot);
                 var envRoot = env(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar);
-                var dataRoot = LacertMCP.Server.Session.TaxYearDefault.DataRoot(string.IsNullOrWhiteSpace(envRoot) ? installRoot : envRoot);
-                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYears(dataRoot);
+                var configuredRoot = string.IsNullOrWhiteSpace(envRoot) ? installRoot : envRoot;
+                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYearsFor(configuredRoot, out var foundUnder);
+                var dataRoot = installed.Count > 0 ? foundUnder : LacertMCP.Server.Session.TaxYearDefault.DataRoot(configuredRoot);
                 var hasInstall = !string.IsNullOrEmpty(installJsonPath) && File.Exists(installJsonPath);
                 var installedText = string.Join(", ", installed);
 
@@ -1062,6 +1072,141 @@ namespace LacertMCP.Cli.Commands
             }
             return new ProbeResult(Name, ProbeStatus.Warn, detail + ". The server adds them itself the next time it starts.",
                 "Run `lacerte-mcp setup` to add them now. The running server does not need them: it finds its tax year and working folder by itself; they matter from the next Windows sign-in.");
+        }
+
+        /// <summary>
+        /// Round 5 — "Lacerte data path": is the always-on server's data root the
+        /// folder Lacerte's own settings keep its data in, is it the live copy (not
+        /// an older one), can it be opened from here, and does the launcher allow
+        /// it (a network root needs LACERTE_ALLOW_UNC=1). Null when this PC has
+        /// neither an install nor Lacerte settings to compare.
+        /// </summary>
+        public static ProbeResult? ProbeLacerteDataPath(string root, string rootSource, bool hasInstall,
+            IReadOnlyDictionary<string, string>? launcherEnv, LacerteMCPDataPathInputs inputs, int? year)
+        {
+            const string Name = "Lacerte data path";
+            var unc = LacertMCP.Server.Session.NetworkPaths.Normalize(root, inputs.DriveRemote);
+            var (ok, error) = inputs.Reach(unc);
+            if (!ok)
+            {
+                if (!hasInstall && !inputs.LacerteInstalled) return null;
+                return new ProbeResult(Name, ProbeStatus.Fail,
+                    "the data root " + root + " (" + rootSource + ") can't be opened from here: " + error,
+                    LacertMCP.Server.Session.NetworkPaths.IsUnc(unc)
+                        ? "Check that the file server is on and that this Windows user can open " + unc + " in File Explorer; if Lacerte's data is elsewhere, run `lacerte-mcp data-root --from-lacerte`."
+                        : "Run `lacerte-mcp data-root` to see where Lacerte keeps its data, then `lacerte-mcp data-root --from-lacerte`.");
+            }
+
+            if (launcherEnv != null && LacertMCP.Server.Session.NetworkPaths.IsUnc(unc)
+                && !(launcherEnv.TryGetValue("LACERTE_ALLOW_UNC", out var allow) && allow == "1"))
+            {
+                return new ProbeResult(Name, ProbeStatus.Fail,
+                    "the data root " + root + " is a network path, but the Startup launcher does not set LACERTE_ALLOW_UNC=1, so the server refuses every client under it",
+                    "Run `lacerte-mcp data-root --set \"" + unc + "\"` (writes both settings and restarts the server).");
+            }
+
+            var scan = inputs.Scan(root);
+            if (!scan.Found && !hasInstall && !inputs.LacerteInstalled) return null;
+            var verdict = LacertMCP.Server.Session.LacerteDataPaths.Judge(unc, scan, year, inputs.Newest, inputs.DriveRemote);
+            var status = verdict.Status switch
+            {
+                "ok" => ProbeStatus.Pass,
+                "bad" => ProbeStatus.Fail,
+                _ => ProbeStatus.Warn,
+            };
+            var detail = verdict.Summary;
+            string? fix = status == ProbeStatus.Pass ? null : verdict.Fix;
+            if (status == ProbeStatus.Pass && !string.Equals(unc, root.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && LacertMCP.Server.Session.NetworkPaths.IsUnc(unc))
+            {
+                status = ProbeStatus.Warn;
+                detail += " The data root is stored as the mapped drive " + root.Substring(0, 2) + ", which may not be connected when the server starts at logon.";
+                fix = "Run `lacerte-mcp data-root --set \"" + unc + "\"` to store the network path.";
+            }
+            return new ProbeResult(Name, status, detail, fix);
+        }
+
+        /// <summary>What <see cref="ProbeLacerteDataPath"/> reads from this PC (fakes in tests).</summary>
+        public sealed class LacerteMCPDataPathInputs
+        {
+            public Func<string?, LacertMCP.Server.Session.LacerteDataPathScan> Scan { get; set; } = r => LacertMCP.Server.Session.LacerteDataPaths.ScanThisPc(r);
+            public Func<char, string?> DriveRemote { get; set; } = LacertMCP.Server.Session.NetworkPaths.DriveRemote;
+            public Func<string, (bool Ok, string? Error)> Reach { get; set; } = p => LacertMCP.Server.Session.LacerteDataPaths.Reach(p, TimeSpan.FromSeconds(10));
+            public Func<string, (DateTime? NewestUtc, string? Error)> Newest { get; set; } = p => LacertMCP.Server.Session.LacerteDataPaths.FolderNewest(p, TimeSpan.FromSeconds(10));
+            public bool LacerteInstalled { get; set; } = Directory.Exists(LacertMCP.Server.Session.LacerteDataPaths.ProgramRoot);
+        }
+
+        private static ProbeResult? ProbeLacerteDataPath(int? year)
+        {
+            try
+            {
+                var installJson = CliTaxYear.InstallJsonPath();
+                var root = DataRootCommand.CurrentRoot(installJson, Environment.GetEnvironmentVariable, out var source);
+                var launcher = LacertMCP.Server.Startup.LauncherPatch.DefaultLauncherPath();
+                Dictionary<string, string>? launcherEnv = null;
+                if (File.Exists(launcher))
+                {
+                    launcherEnv = LacertMCP.Server.Startup.LauncherPatch.EnvValues(File.ReadAllText(launcher));
+                    // The server gets its root from the launcher; say so when install.json disagrees.
+                    if (launcherEnv.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar, out var fromLauncher)
+                        && !string.IsNullOrWhiteSpace(fromLauncher)
+                        && !string.Equals(fromLauncher.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        source = "the Startup launcher; install.json says " + root;
+                        root = fromLauncher;
+                    }
+                }
+                return ProbeLacerteDataPath(root, source, File.Exists(installJson), launcherEnv, new LacerteMCPDataPathInputs(), year);
+            }
+            catch (Exception ex)
+            {
+                return new ProbeResult("Lacerte data path", ProbeStatus.Warn, "could not be checked: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Round 5 — "Endpoint access": how the HTTP MCP endpoint decides who may
+        /// call it. There is no key or token: a tailnet device is identified by
+        /// Tailscale (its node identity, which Tailscale authenticates) and needs a
+        /// grant on the control page; the default is none (403). Loopback callers
+        /// on this PC get write access.
+        /// </summary>
+        public static ProbeResult ProbeEndpointAccess(IReadOnlyList<LacertMCP.Server.Web.DeviceGrant> grants, int port)
+        {
+            const string Name = "Endpoint access";
+            var granted = grants.Where(g => g.Parsed != LacertMCP.Server.Web.AccessLevel.None).ToList();
+            var write = granted.Where(g => g.Parsed == LacertMCP.Server.Web.AccessLevel.Write).Select(g => string.IsNullOrWhiteSpace(g.Name) ? g.StableId : g.Name).ToList();
+            var read = granted.Where(g => g.Parsed != LacertMCP.Server.Web.AccessLevel.Write).Select(g => string.IsNullOrWhiteSpace(g.Name) ? g.StableId : g.Name).ToList();
+            var who = granted.Count == 0
+                ? "no tailnet device has been granted access yet"
+                : (write.Count > 0 ? "write: " + string.Join(", ", write) : string.Empty)
+                  + (write.Count > 0 && read.Count > 0 ? "; " : string.Empty)
+                  + (read.Count > 0 ? "read: " + string.Join(", ", read) : string.Empty);
+            var detail = "no API key or token; a tailnet device must be granted access on the control page (identified by Tailscale; ungranted devices get 403); this PC itself has write access; " + who;
+            var fix = "Also limit port " + port + " in the Tailscale ACL to the AI server's device (README: \"Tailscale ACL\").";
+            return granted.Count > 2
+                ? new ProbeResult(Name, ProbeStatus.Warn, detail + " (" + granted.Count + " devices)", "Remove grants that aren't needed (control page, Devices). " + fix)
+                : new ProbeResult(Name, ProbeStatus.Pass, detail + ". " + fix);
+        }
+
+        private static ProbeResult? ProbeEndpointAccess()
+        {
+            try
+            {
+                var installJson = CliTaxYear.InstallJsonPath();
+                if (!File.Exists(installJson)) return null; // no always-on HTTP server on this PC
+                int port = LacertMCP.Cli.Update.LauncherService.DefaultPort;
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(installJson));
+                    if (doc.RootElement.TryGetProperty("port", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number) port = p.GetInt32();
+                }
+                catch (Exception) { /* default port */ }
+                return ProbeEndpointAccess(new LacertMCP.Server.Web.DeviceAccess().All, port);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static ProbeResult? ProbeStartupLauncher()

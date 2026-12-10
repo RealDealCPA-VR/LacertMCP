@@ -220,6 +220,12 @@ namespace LacertMCP.Server.Errors
         // table isn't supported" rather than "this client has no such table".
         // Context carries {table, tablesTried, reason, clientNumber?}.
         public const int TableNotFound = 9205;
+        // Round 5 — a live ODBC read did not finish within the read timeout
+        // (default 120 s, LACERTE_READ_TIMEOUT_SECONDS). Seen as a risk once the
+        // data root is a network share: a share that stops answering, or a file
+        // Lacerte holds open, used to hang the call. Context carries
+        // {dataPath, timeoutSeconds}.
+        public const int DataReadTimeout = 9206;
 
         /// <summary>
         /// Synthetic code → <see cref="StatusInfo"/> table. Mirrors agent 05 §6 columns
@@ -291,8 +297,8 @@ namespace LacertMCP.Server.Errors
             [InvalidDataPath] = new StatusInfo(
                 "InvalidDataPath",
                 Severity.Error,
-                "lacerte_set_context rejected the dataPath — relative path, '..' traversal, control characters, UNC without LACERTE_ALLOW_UNC=1, or outside LACERTE_DATA_ROOT.",
-                "Pass an absolute local path under the Lacerte install root (e.g. C:\\Lacerte\\24Tax\\IData). Set LACERTE_ALLOW_UNC=1 to permit \\\\server\\share paths."),
+                "lacerte_set_context rejected the dataPath — relative path, '..' traversal, control characters, a network path without the server's network setup, or outside LACERTE_DATA_ROOT.",
+                "Call lacerte_list_datapaths and pass one of its `rows` paths (e.g. C:\\Lacerte\\24Tax\\IData). If Lacerte's own folders (`configured`) are outside the data root, ask the operator to run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC: network (\\\\server\\share) paths are allowed only under the data root, with LACERTE_ALLOW_UNC=1."),
 
             [TaxYearTooNew] = new StatusInfo(
                 "TaxYearTooNew",
@@ -405,6 +411,12 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "The table this read needs does not exist in this year's data (see context.tablesTried). It is an error, not an empty result: a client Lacerte has fully set up has these tables.",
                 "Check the client number with lacerte_client_find. If it is right, the client may be one Lacerte has not set up (for example a client created through the SDK): ask the operator whether Lacerte lists and opens it. lacerte_client_check compares its records with other clients'."),
+
+            [DataReadTimeout] = new StatusInfo(
+                "DataReadTimeout",
+                Severity.Error,
+                "A read from Lacerte's data did not finish in time (context.timeoutSeconds). The data folder may be on a network share that is slow or not answering, or Lacerte may be holding the file.",
+                "Try once more in a minute. If it keeps happening, ask the operator to run `lacerte-mcp doctor` on the Lacerte PC (its \"Lacerte data path\" row checks the share) and, for a slow share, to raise LACERTE_READ_TIMEOUT_SECONDS."),
 
             [InternalServerError] = new StatusInfo(
                 "InternalServerError",

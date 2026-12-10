@@ -562,8 +562,7 @@ namespace LacertMCP.Cli.Commands
                 if (!File.Exists(service.LauncherPath)) return new List<string>();
                 var env = LacertMCP.Server.Startup.LauncherPatch.EnvValues(File.ReadAllText(service.LauncherPath));
                 env.TryGetValue(LacertMCP.Server.Session.TaxYearDefault.DataRootEnvVar, out var dataRoot);
-                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYears(
-                    LacertMCP.Server.Session.TaxYearDefault.DataRoot(dataRoot));
+                var installed = LacertMCP.Server.Session.TaxYearDefault.InstalledYearsFor(dataRoot);
                 return LacertMCP.Server.Startup.LauncherPatch.ApplyToFile(service.LauncherPath, installed.Count > 0 ? installed[0] : (int?)null, install.Root, out _);
             }
             catch (Exception)

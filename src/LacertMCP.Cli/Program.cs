@@ -54,6 +54,7 @@ namespace LacertMCP.Cli
             root.AddCommand(DoctorCommand.Build());
             root.AddCommand(SdkInspectCommand.Build());
             root.AddCommand(DefaultYearCommand.Build());
+            root.AddCommand(DataRootCommand.Build());
             root.AddCommand(UpdateCommand.Build());
 
             return await root.InvokeAsync(args).ConfigureAwait(false);

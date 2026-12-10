@@ -153,6 +153,34 @@ namespace LacertMCP.Server.Session
         public static string DataRoot(string? configured)
             => string.IsNullOrWhiteSpace(configured) ? DefaultDataRoot : configured!.Trim();
 
+        /// <summary>
+        /// Where the Lacerte program itself is installed on this PC. On a network
+        /// setup the data root is a share that may hold only data folders, while
+        /// each year's program (<c>OPTION{YY}</c> / <c>Setup{YY}</c>) stays here.
+        /// </summary>
+        public const string ProgramRoot = DefaultDataRoot;
+
+        /// <summary>
+        /// Installed years for the configured data root (null = <c>C:\Lacerte</c>),
+        /// newest first: those under the data root, else those under the program
+        /// folder <c>C:\Lacerte</c>. <paramref name="foundUnder"/> says which folder they came from.
+        /// </summary>
+        public static IReadOnlyList<int> InstalledYearsFor(string? configuredRoot, out string foundUnder)
+            => InstalledYearsFor(configuredRoot, ProgramRoot, out foundUnder);
+
+        public static IReadOnlyList<int> InstalledYearsFor(string? configuredRoot, string programRoot, out string foundUnder)
+        {
+            var root = DataRoot(configuredRoot);
+            foundUnder = root;
+            var years = InstalledYears(root);
+            if (years.Count > 0 || string.Equals(root.TrimEnd('\\'), programRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return years;
+            var program = InstalledYears(programRoot);
+            if (program.Count > 0) foundUnder = programRoot;
+            return program;
+        }
+
+        public static IReadOnlyList<int> InstalledYearsFor(string? configuredRoot) => InstalledYearsFor(configuredRoot, out _);
+
         public static TaxYearChoice Resolve(int? explicitYear, string? envValue, string? dataRoot, DateTime utcNow)
             => Resolve(explicitYear, "the year that was asked for", envValue, dataRoot, utcNow);
 
@@ -174,13 +202,13 @@ namespace LacertMCP.Server.Session
             }
 
             var root = DataRoot(dataRoot);
-            var installed = InstalledYears(root);
+            var installed = InstalledYearsFor(dataRoot, out var foundUnder);
             if (installed.Count > 0)
             {
                 return new TaxYearChoice(installed.Take(MaxCandidates).ToList(), false,
                     installed.Count == 1
-                        ? "the Lacerte year installed under " + root
-                        : "the Lacerte years installed under " + root + ", newest first");
+                        ? "the Lacerte year installed under " + foundUnder
+                        : "the Lacerte years installed under " + foundUnder + ", newest first");
             }
 
             return new TaxYearChoice(new[] { utcNow.Year - 1, utcNow.Year }, false,

@@ -48,7 +48,7 @@ namespace LacertMCP.Cli.Commands
                     root = Environment.GetEnvironmentVariable(TaxYearDefault.DataRootEnvVar);
                     if (string.IsNullOrWhiteSpace(root)) CliTaxYear.ReadInstallJson(CliTaxYear.InstallJsonPath(), out _, out root);
                 }
-                var years = TaxYearDefault.InstalledYears(TaxYearDefault.DataRoot(root));
+                var years = TaxYearDefault.InstalledYearsFor(root);
                 if (years.Count == 0) return 1;
                 stdout.WriteLine(years[0].ToString(CultureInfo.InvariantCulture));
                 return 0;

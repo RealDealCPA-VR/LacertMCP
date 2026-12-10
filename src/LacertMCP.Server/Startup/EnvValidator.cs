@@ -92,6 +92,8 @@ namespace LacertMCP.Server.Startup
         {
             new KeyValuePair<string, int>("LACERTE_BULK_WRITE_MAX", 500),
             new KeyValuePair<string, int>("LACERTE_BULK_CREATE_MAX", 100),
+            // Round 5 — seconds one live ODBC read may take (LacerteSessionManager.LiveReadTimeout).
+            new KeyValuePair<string, int>("LACERTE_READ_TIMEOUT_SECONDS", 120),
         };
 
         /// <summary>

@@ -75,10 +75,80 @@ namespace LacertMCP.Server.Startup
                 lines.Insert(lastEnv + 1, "env(\"LACERTE_DEFAULT_TAX_YEAR\") = \"" + taxYear.Value + "\"");
                 changes.Add("sign-in tax year " + taxYear.Value + " (LACERTE_DEFAULT_TAX_YEAR)");
             }
+            // Round 5: a network data root needs LACERTE_ALLOW_UNC=1, or every
+            // lacerte_set_context under it is refused (installers before round 5
+            // wrote a UNC root without it only when the root was typed as UNC).
+            if (env.TryGetValue(Session.TaxYearDefault.DataRootEnvVar, out var root) && Session.NetworkPaths.IsUnc(root)
+                && !(env.TryGetValue(AllowUncEnvVar, out var allow) && allow == "1"))
+            {
+                lines.RemoveAll(l => IsEnvLine(l, AllowUncEnvVar)); // a "0" or a typo
+                var rootLine = lines.FindIndex(l => IsEnvLine(l, Session.TaxYearDefault.DataRootEnvVar));
+                lines.Insert(rootLine + 1, "env(\"" + AllowUncEnvVar + "\") = \"1\"");
+                changes.Add("LACERTE_ALLOW_UNC=1 for the network data root " + root);
+            }
             if (!string.IsNullOrEmpty(workingDir) && workingDir!.IndexOf('"') < 0 && !lines.Any(l => CurrentDir.IsMatch(l)))
             {
                 lines.Insert(envObject + 1, "sh.CurrentDirectory = \"" + workingDir + "\"");
                 changes.Add("working directory " + workingDir);
+            }
+            return changes.Count == 0 ? text : string.Join(newline, lines);
+        }
+
+        public const string AllowUncEnvVar = "LACERTE_ALLOW_UNC";
+
+        private static bool IsEnvLine(string line, string name)
+        {
+            var m = EnvLine.Match(line);
+            return m.Success && string.Equals(m.Groups[1].Value, name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The launcher text with <c>LACERTE_DATA_ROOT</c> set to <paramref name="dataRoot"/>,
+        /// and <c>LACERTE_ALLOW_UNC=1</c> present exactly when that root is a network
+        /// (UNC) path. Returns <paramref name="text"/> unchanged (and no changes) for a
+        /// launcher this installer did not write, or a root containing a double quote.
+        /// </summary>
+        public static string WithDataRoot(string text, string dataRoot, out List<string> changes)
+        {
+            changes = new List<string>();
+            if (string.IsNullOrEmpty(text) || string.IsNullOrWhiteSpace(dataRoot) || dataRoot.IndexOf('"') >= 0) return text;
+            var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+            var lines = SplitLines(text).ToList();
+            var lastEnv = lines.FindLastIndex(l => EnvLine.IsMatch(l));
+            if (lastEnv < 0 || lines.FindIndex(l => EnvObject.IsMatch(l)) < 0) return text;
+
+            var env = EnvValues(text);
+            var rootName = Session.TaxYearDefault.DataRootEnvVar;
+            var rootLine = "env(\"" + rootName + "\") = \"" + dataRoot + "\"";
+            var at = lines.FindIndex(l => IsEnvLine(l, rootName));
+            if (at >= 0)
+            {
+                if (!string.Equals(env[rootName], dataRoot, StringComparison.Ordinal))
+                {
+                    lines[at] = rootLine;
+                    changes.Add("data root " + dataRoot + " (was " + env[rootName] + ")");
+                }
+            }
+            else
+            {
+                lines.Insert(lastEnv + 1, rootLine);
+                at = lastEnv + 1;
+                changes.Add("data root " + dataRoot);
+            }
+
+            var unc = Session.NetworkPaths.IsUnc(dataRoot);
+            var hasAllow = env.TryGetValue(AllowUncEnvVar, out var allow) && allow == "1";
+            if (unc && !hasAllow)
+            {
+                lines.RemoveAll(l => IsEnvLine(l, AllowUncEnvVar));
+                at = lines.FindIndex(l => IsEnvLine(l, rootName));
+                lines.Insert(at + 1, "env(\"" + AllowUncEnvVar + "\") = \"1\"");
+                changes.Add("LACERTE_ALLOW_UNC=1 (network paths, only under the data root)");
+            }
+            else if (!unc && env.ContainsKey(AllowUncEnvVar))
+            {
+                lines.RemoveAll(l => IsEnvLine(l, AllowUncEnvVar));
+                changes.Add("removed LACERTE_ALLOW_UNC (the data root is not a network path)");
             }
             return changes.Count == 0 ? text : string.Join(newline, lines);
         }
@@ -159,7 +229,7 @@ namespace LacertMCP.Server.Startup
             try
             {
                 EnvValues(text).TryGetValue(Session.TaxYearDefault.DataRootEnvVar, out var dataRoot);
-                var installed = Session.TaxYearDefault.InstalledYears(Session.TaxYearDefault.DataRoot(dataRoot));
+                var installed = Session.TaxYearDefault.InstalledYearsFor(dataRoot);
                 return installed.Count > 0 ? installed[0] : (int?)null;
             }
             catch (Exception)

@@ -27,8 +27,12 @@
 
   Options (remembered in %LOCALAPPDATA%\LacertMCP\install.json; a re-run without
   them keeps the previous values):
-    -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live (default C:\Lacerte).
-                                      The server only opens clients under this folder.
+    -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live. Not given: the folder
+                                      Lacerte's own settings name (asked when that differs from the saved
+                                      one, or when it can't be told). A mapped drive (B:\...) is stored as
+                                      its network path (\\server\share\...), with LACERTE_ALLOW_UNC=1.
+                                      The server only opens clients under this folder. Later changes:
+                                      `lacerte-mcp data-root --from-lacerte` (no Administrator needed).
     -Port 8767                        listening port
     -DefaultTaxYear 2025              tax year the server signs in to Lacerte for (written to the launcher as
                                       LACERTE_DEFAULT_TAX_YEAR). Not given: the newest Lacerte year installed
@@ -39,6 +43,10 @@
     -LiveDetailWrites                 let agents write detail rows (income, deduction, K-1 amounts) to
                                       real returns. Turn on only after the REGRESSION_CHECKLIST
                                       "FP-2 live items" pass on this PC (-LiveDetailWrites:$false turns it off)
+    -AllowSdkCreate                   let agents create real clients through the Lacerte SDK (writes
+                                      LACERTE_ALLOW_SDK_CREATE=1). Off by default: on TY2025 SDK-created clients
+                                      did not show in Lacerte. Only for an operator-run test on this PC;
+                                      -AllowSdkCreate:$false turns it off again
     -RequireApproval                  agents can't write to returns directly; data reaches a return only
                                       through a proposal a person approved (control page Proposals tab or
                                       `lacerte-mcp proposal approve`). -RequireApproval:$false turns it off
@@ -51,6 +59,7 @@ param(
     [int]$DefaultTaxYear = 0,
     [switch]$Simulation,
     [switch]$LiveDetailWrites,
+    [switch]$AllowSdkCreate,
     [switch]$RequireApproval,
     [switch]$Uninstall
 )
@@ -145,6 +154,7 @@ if (-not $saved -and (Test-Path $launcher)) {
             port       = if ($fromVbs['LACERTE_HTTP_PORT']) { [int]$fromVbs['LACERTE_HTTP_PORT'] } else { $null }
             simulation = ($fromVbs['LACERTE_SIMULATION'] -eq '1')
             liveDetailWrites = ($fromVbs['LACERTE_LIVE_DETAIL_WRITES'] -eq '1')
+            allowSdkCreate = ($fromVbs['LACERTE_ALLOW_SDK_CREATE'] -eq '1')
             requireApproval = ($fromVbs['LACERTE_REQUIRE_APPROVAL'] -eq '1')
             # Only a person can have put a year in a launcher written by an older installer.
             defaultTaxYear = if ($fromVbs['LACERTE_DEFAULT_TAX_YEAR'] -match '^\d{4}$') { [int]$fromVbs['LACERTE_DEFAULT_TAX_YEAR'] } else { $null }
@@ -158,6 +168,9 @@ if (-not $PSBoundParameters.ContainsKey('DataRoot') -and $saved -and $saved.data
 $useSimulation = if ($PSBoundParameters.ContainsKey('Simulation')) { [bool]$Simulation } elseif ($saved) { [bool]$saved.simulation } else { $false }
 $useRequireApproval = if ($PSBoundParameters.ContainsKey('RequireApproval')) { [bool]$RequireApproval } elseif ($saved -and $saved.requireApproval) { [bool]$saved.requireApproval } else { $false }
 $useDetailWrites = if ($PSBoundParameters.ContainsKey('LiveDetailWrites')) { [bool]$LiveDetailWrites } elseif ($saved -and $saved.liveDetailWrites) { [bool]$saved.liveDetailWrites } else { $false }
+$useSdkCreate = if ($PSBoundParameters.ContainsKey('AllowSdkCreate')) { [bool]$AllowSdkCreate } elseif ($saved -and $saved.allowSdkCreate) { [bool]$saved.allowSdkCreate } else { $false }
+$dataRootGiven = $PSBoundParameters.ContainsKey('DataRoot') -and $DataRoot
+$dataRootSaved = [bool]($saved -and $saved.dataRoot)
 if (-not $DataRoot) { $DataRoot = 'C:\Lacerte' }
 # The sign-in tax year. A year someone chose (-DefaultTaxYear, now or on an earlier
 # run) is kept; otherwise it is looked up after the copy, below.
@@ -177,11 +190,6 @@ if ($PSBoundParameters.ContainsKey('DefaultTaxYear')) {
     $y = [int]$saved.defaultTaxYear
     if ($y -ge 2018 -and $y -le $maxTaxYear) { $taxYear = $y; $taxYearPinned = $true }
 }
-if (-not $Uninstall -and -not (Test-Path -LiteralPath $DataRoot)) {
-    Write-Host "WARNING: the data root $DataRoot doesn't exist on this PC, so agents won't be able to open any returns." -ForegroundColor Yellow
-    Write-Host "         Re-run with -DataRoot <the folder that holds the {YY}Tax folders>, e.g. -DataRoot \\fileserver\Lacerte" -ForegroundColor Yellow
-}
-
 if ($Uninstall) {
     Write-Host '==> Stopping the Lacerte MCP'
     Stop-LacertMcp
@@ -281,6 +289,49 @@ if ($dictKeep) {
     }
 }
 
+if (-not $useSimulation) {
+    # Where Lacerte itself keeps its data, read from Lacerte's own settings on this PC
+    # (the MCP never writes them). Round 5: the first real-data PC kept its data on a
+    # file server (a mapped drive), and C:\Lacerte held a stale local copy.
+    $r = Invoke-Native $cliExe @('data-root', '--lacerte-root')
+    $lines = @(if ($r.Output) { $r.Output -split "`r?`n" | Where-Object { $_.Trim() } })
+    $lacerteRoot = if ($r.Code -eq 0 -and $lines.Count -gt 0) { $lines[-1].Trim() } else { $null }
+    $sameRoot = { param($a, $b) [string]::Equals(([string]$a).TrimEnd('\'), ([string]$b).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) }
+    if ($lacerteRoot) {
+        if ($dataRootGiven) {
+            $givenUnc = (Invoke-Native $cliExe @('data-root', '--to-unc', $DataRoot)).Output
+            if (-not (& $sameRoot $givenUnc $lacerteRoot)) {
+                Write-Host "NOTE: Lacerte's own settings keep its data under $lacerteRoot, not $DataRoot (-DataRoot). Using -DataRoot as given." -ForegroundColor Yellow
+            }
+        } elseif (-not $dataRootSaved) {
+            Write-Host "==> Data root: $lacerteRoot (where Lacerte's settings keep its data)"
+            $DataRoot = $lacerteRoot
+        } elseif (-not (& $sameRoot $DataRoot $lacerteRoot)) {
+            Write-Host "Lacerte's own settings keep its data under $lacerteRoot," -ForegroundColor Yellow
+            Write-Host "but this install has been using $DataRoot." -ForegroundColor Yellow
+            $answer = Read-Host "Use $lacerteRoot from now on? [Y/n]"
+            if ($answer -notmatch '^\s*[nN]') { $DataRoot = $lacerteRoot }
+        }
+    } elseif (-not $dataRootGiven -and -not $dataRootSaved) {
+        Write-Host "Couldn't tell from Lacerte's settings where it keeps its data:" -ForegroundColor Yellow
+        $lines | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+        Write-Host "In Lacerte, Settings > Options > Setup shows the Data Path (for example B:\Lacerte\25TAX\IDATA: the folder above 25TAX is the data root)."
+        $answer = Read-Host "The folder that holds Lacerte's {YY}TAX folders (Enter for C:\Lacerte)"
+        if ($answer -and $answer.Trim()) { $DataRoot = $answer.Trim().Trim('"') }
+    }
+    # A mapped drive letter belongs to one Windows sign-in and may not be connected
+    # when the server starts at logon: store the network path (\\server\share\...).
+    $r = Invoke-Native $cliExe @('data-root', '--to-unc', $DataRoot)
+    if ($r.Code -eq 0 -and $r.Output -and -not (& $sameRoot $r.Output $DataRoot)) {
+        Write-Host "==> $DataRoot is on a mapped network drive; storing the network path $($r.Output.Trim())"
+        $DataRoot = $r.Output.Trim()
+    }
+}
+if (-not (Test-Path -LiteralPath $DataRoot)) {
+    Write-Host "WARNING: the data root $DataRoot can't be opened from here, so agents won't be able to open any returns." -ForegroundColor Yellow
+    Write-Host "         Re-run with -DataRoot <the folder that holds the {YY}TAX folders>, e.g. -DataRoot \\fileserver\Lacerte" -ForegroundColor Yellow
+}
+
 if (-not $taxYearPinned -and -not $useSimulation) {
     # One rule, in one place: the same lookup `lacerte-mcp register` / `login` and the
     # server use (a {YY}Tax folder that holds that year's OPTION{YY} or Setup{YY} folder).
@@ -317,6 +368,7 @@ $envLines += "env(""LACERTE_HTTP_PORT"") = ""$Port"""
 $envLines += "env(""LACERTE_DATA_ROOT"") = ""$DataRoot"""
 if ($DataRoot.StartsWith('\\')) { $envLines += 'env("LACERTE_ALLOW_UNC") = "1"' }
 if ($useDetailWrites) { $envLines += 'env("LACERTE_LIVE_DETAIL_WRITES") = "1"' }
+if ($useSdkCreate) { $envLines += 'env("LACERTE_ALLOW_SDK_CREATE") = "1"' }
 if ($useRequireApproval) { $envLines += 'env("LACERTE_REQUIRE_APPROVAL") = "1"' }
 # The tax year the server signs in for. `lacerte-mcp register` / `login` read the
 # same year from install.json, so the console and the server ask Lacerte for one year.
@@ -351,7 +403,7 @@ Loop
 # (an accented user name, say) survives; ASCII would turn those letters into "?".
 Set-Content -Path $launcher -Value $vbs -Encoding Unicode
 
-[ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; requireApproval = [bool]$useRequireApproval; defaultTaxYear = $taxYear; defaultTaxYearPinned = [bool]$taxYearPinned } |
+[ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; allowSdkCreate = [bool]$useSdkCreate; requireApproval = [bool]$useRequireApproval; defaultTaxYear = $taxYear; defaultTaxYearPinned = [bool]$taxYearPinned } |
     ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 
 Write-Host '==> Starting'
@@ -403,7 +455,7 @@ if (Test-Path $tailscale) {
 }
 if (-not $ip) { $ip = "<this PC's Tailscale IP>" }
 Write-Host ''
-Write-Host "Data root: $DataRoot   (the server only opens Lacerte clients under it; re-run with -DataRoot to change it)"
+Write-Host "Data root: $DataRoot   (the server only opens Lacerte clients under it; 'lacerte-mcp data-root' compares it with Lacerte's settings)"
 if ($taxYear -and $taxYearPinned) {
     Write-Host "Sign-in tax year: $taxYear   (set with -DefaultTaxYear; -DefaultTaxYear 0 goes back to the newest installed Lacerte year)"
 } elseif ($taxYear) {
@@ -415,6 +467,9 @@ if ($useDetailWrites) {
     Write-Host 'Detail-row writes: ON (only for Series/Code in the verified field dictionary; re-run with -LiveDetailWrites:$false to turn off)'
 } else {
     Write-Host 'Detail-row writes: off (re-run with -LiveDetailWrites after the REGRESSION_CHECKLIST "FP-2 live items" pass)'
+}
+if ($useSdkCreate) {
+    Write-Host 'SDK client creates: ON (for an operator-run test only; re-run with -AllowSdkCreate:$false to turn off)' -ForegroundColor Yellow
 }
 if ($useRequireApproval) {
     Write-Host 'Approval required: ON (agents write to returns only through approved proposals)'

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using LacertMCP.Server.Errors;
 using LacertMCP.Server.Odbc;
 using LacertMCP.Server.Schema;
@@ -90,7 +91,23 @@ namespace LacertMCP.Server.Session
                 if (!slot.TableNamesAsked || stale || force)
                 {
                     slot.Reader ??= LiveReaderFactory(cs);
-                    var names = slot.Reader.TryGetTableNames();
+                    var reader = slot.Reader;
+                    // Same read timeout as queries; a list that did not come in time is "not available".
+                    var task = Task.Run(() => reader.TryGetTableNames());
+                    HashSet<string>? names = null;
+                    try
+                    {
+                        if (task.Wait(LiveReadTimeout)) names = task.Result;
+                        else
+                        {
+                            slot.Reader = null;
+                            task.ContinueWith(_ => { try { reader.Dispose(); } catch (Exception) { } }, TaskScheduler.Default);
+                        }
+                    }
+                    catch (AggregateException)
+                    {
+                        names = null;
+                    }
                     slot.TableNames = names != null && names.Contains("DATA1-Client Info") ? names : null;
                     slot.TableNamesAsked = true;
                     slot.TableNamesAtUtc = DateTime.UtcNow;
@@ -170,10 +187,8 @@ namespace LacertMCP.Server.Session
             IReadOnlyList<IReadOnlyDictionary<string, object?>> raw;
             if (fresh)
             {
-                using (var r = LiveReaderFactory(cs))
-                {
-                    raw = r.Query(sql);
-                }
+                var r = LiveReaderFactory(cs);
+                raw = QueryWithTimeout(r, sql, ctx, disposeAfter: true);
             }
             else
             {
@@ -181,10 +196,79 @@ namespace LacertMCP.Server.Session
                 lock (slot.Gate)
                 {
                     slot.Reader ??= LiveReaderFactory(cs);
-                    raw = slot.Reader.Query(sql);
+                    var reader = slot.Reader;
+                    try
+                    {
+                        raw = QueryWithTimeout(reader, sql, ctx, disposeAfter: false);
+                    }
+                    catch (LacerteSDKError e) when (e.StatusCode == SyntheticStatusCodes.DataReadTimeout)
+                    {
+                        // The stuck read still owns that connection: never reuse it.
+                        // QueryWithTimeout disposes it once the read gives up.
+                        slot.Reader = null;
+                        throw;
+                    }
                 }
             }
             return raw.Select(r => NormalizeLiveRow(table, r)).ToList();
+        }
+
+        /// <summary>
+        /// Round 5 — how long one live ODBC read may take. With the data root on a
+        /// network share, a share that stops answering (or a file Lacerte holds)
+        /// could hang a tool call indefinitely: the ODBC driver is not known to
+        /// honour its own query or login timeout. <c>LACERTE_READ_TIMEOUT_SECONDS</c>
+        /// (default 120). Settable for tests.
+        /// </summary>
+        internal TimeSpan LiveReadTimeout { get; set; } = ReadTimeoutFromEnv();
+
+        internal static TimeSpan ReadTimeoutFromEnv()
+        {
+            var raw = Environment.GetEnvironmentVariable("LACERTE_READ_TIMEOUT_SECONDS");
+            return int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0
+                ? TimeSpan.FromSeconds(s)
+                : TimeSpan.FromSeconds(120);
+        }
+
+        /// <summary>
+        /// Runs the read on a worker thread and gives up after <see cref="LiveReadTimeout"/>
+        /// with <see cref="SyntheticStatusCodes.DataReadTimeout"/>. A read that gives
+        /// up keeps running in the background until the driver returns; its reader
+        /// is disposed then (disposing it mid-call could crash the driver).
+        /// </summary>
+        private IReadOnlyList<IReadOnlyDictionary<string, object?>> QueryWithTimeout(
+            LacerteDsnReader reader, string sql, SessionContext ctx, bool disposeAfter)
+        {
+            var timeout = LiveReadTimeout;
+            var task = Task.Run(() => reader.Query(sql));
+            bool finished;
+            try
+            {
+                finished = task.Wait(timeout);
+            }
+            catch (AggregateException)
+            {
+                finished = true; // faulted: GetResult below rethrows the original exception
+            }
+            if (finished)
+            {
+                try
+                {
+                    return task.GetAwaiter().GetResult();
+                }
+                finally
+                {
+                    if (disposeAfter) reader.Dispose();
+                }
+            }
+            task.ContinueWith(_ => { try { reader.Dispose(); } catch (Exception) { /* the stuck read is gone either way */ } },
+                TaskScheduler.Default);
+            throw new LacerteSDKError(SyntheticStatusCodes.DataReadTimeout, new Dictionary<string, object?>
+            {
+                ["dataPath"] = ctx.DataPath,
+                ["timeoutSeconds"] = (int)Math.Round(timeout.TotalSeconds),
+                ["reason"] = "The Lacerte ODBC read did not finish within " + (int)Math.Round(timeout.TotalSeconds) + " s.",
+            });
         }
 
         /// <summary>True when the ODBC driver answers a trivial roster query for the context.</summary>

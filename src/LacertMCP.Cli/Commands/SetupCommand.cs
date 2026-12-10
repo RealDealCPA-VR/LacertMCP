@@ -81,7 +81,7 @@ namespace LacertMCP.Cli.Commands
             if (service != null)
             {
                 CliTaxYear.ReadInstallJson(installJsonPath, out _, out var installRoot);
-                var installed = TaxYearDefault.InstalledYears(TaxYearDefault.DataRoot(installRoot));
+                var installed = TaxYearDefault.InstalledYearsFor(installRoot);
                 var added = deps.PatchLauncher(service.LauncherPath, installed.Count > 0 ? installed[0] : (int?)null, install.Root);
                 foreach (var change in added) stdout.WriteLine("Startup launcher: added " + change + " (used the next time the server starts).");
             }

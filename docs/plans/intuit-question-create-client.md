@@ -1,5 +1,7 @@
 # Question for Intuit: `IClientList.CreateClient` on TY2025
 
+**ON HOLD (round 5, 2026-12-09): do not send.** The office PC's Lacerte keeps its data on a file server, and the MCP was pointed at `C:\Lacerte`, an old local copy. `ZZTEST1` and `ZZTEST2` were most likely created in that copy, which Lacerte does not use, so their not showing in Lacerte may say nothing about the SDK. The round-5 PC run retests the create once against Lacerte's real data folder (`docs/plans/lacerte-pc-resume-prompt.md`, step 9, if the operator runs it). Send this only if that create also fails to show, and rewrite the Setup and ZZTEST paragraphs from that run first.
+
 Status: drafted 2026-12-09, updated 2026-12-09 with the ZZTEST2 result, not sent. Send through the Lacerte SDK developer support channel. It contains no client data.
 
 Before sending: check the ZZTEST2 paragraph against the office-PC run report for ZZTEST2. It was written from the round-4 plan's summary ("all three ODBC checks pass"), not from the report itself. Fix it if the report says otherwise, for example whether Lacerte 2025 was open during that create.

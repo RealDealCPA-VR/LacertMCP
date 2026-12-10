@@ -74,6 +74,8 @@ namespace LacertMCP.Server.Web
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private Task _loop = Task.CompletedTask;
         private Task _maintenance = Task.CompletedTask;
+        /// <summary>Round 5: the data root as this process sees it (live mode on Windows only).</summary>
+        private Session.DataRootWatch? _dataRootWatch;
         private TailnetDevice? _self;
         private string? _bindError;
         private string? _listenFailureSignature;
@@ -165,6 +167,13 @@ namespace LacertMCP.Server.Web
             {
                 // The startup attempt finished before this server was listening for it.
                 OnSignInReported(new StartupRegistration.Report(false, early, StartupRegistration.LastTimedOut, "startup"));
+            }
+            if (_session.Mode == SessionMode.Live && IsWindows())
+            {
+                // At logon a network data root may not answer yet: check it in the
+                // background now and on every maintenance pass, and say since when.
+                var watch = _dataRootWatch = CreateDataRootWatch();
+                _ = Task.Run(() => watch.Refresh(DateTime.UtcNow));
             }
             if (TryListen())
             {
@@ -292,6 +301,8 @@ namespace LacertMCP.Server.Web
         /// <summary>One maintenance pass: start listening if that hasn't worked yet, then the tailnet and idle-session upkeep.</summary>
         internal async Task MaintenancePassAsync()
         {
+            var watch = _dataRootWatch;
+            if (watch != null) _ = Task.Run(() => watch.Refresh(DateTime.UtcNow));
             if (_listener == null)
             {
                 if (!TryListen()) return;
@@ -1066,11 +1077,20 @@ namespace LacertMCP.Server.Web
 
             list.Add(WritableFieldCheck());
 
-            var root = DataRoot();
-            var folders = Tools.SessionTools.DiscoverDatapaths(root);
-            list.Add(folders.Count > 0
-                ? new HealthCheck("Data folders", "ok", folders.Count + " Lacerte data folder(s) under " + root + ".", null)
-                : new HealthCheck("Data folders", "warn", "No {YY}Tax\\{Module}Data folders under " + root + ".", "If Lacerte data lives elsewhere (for example a file server), set LACERTE_DATA_ROOT and restart."));
+            var watch = _dataRootWatch;
+            if (watch != null)
+            {
+                // Cached by the background check: a slow or dead share never holds up /healthz.
+                foreach (var row in watch.Rows(DateTime.UtcNow)) list.Add(new HealthCheck(row.Name, row.Status, row.Summary, row.Fix));
+            }
+            else
+            {
+                var root = DataRoot();
+                var folders = Tools.SessionTools.DiscoverDatapaths(root);
+                list.Add(folders.Count > 0
+                    ? new HealthCheck("Data folders", "ok", folders.Count + " Lacerte data folder(s) under " + root + ".", null)
+                    : new HealthCheck("Data folders", "warn", "No {YY}Tax\\{Module}Data folders under " + root + ".", "If Lacerte data lives elsewhere (for example a file server), set LACERTE_DATA_ROOT and restart."));
+            }
 
             if (deep || _tailscale.LastError != null)
             {
@@ -1261,6 +1281,20 @@ namespace LacertMCP.Server.Web
             }
         }
 
+        /// <summary>The data-root watch for this server's process env (live mode).</summary>
+        private Session.DataRootWatch CreateDataRootWatch()
+        {
+            var root = DataRoot();
+            var allowUnc = Environment.GetEnvironmentVariable("LACERTE_ALLOW_UNC") == "1";
+            var slow = TimeSpan.FromSeconds(10);
+            return new Session.DataRootWatch(root, allowUnc, DateTime.UtcNow,
+                r => Session.LacerteDataPaths.Reach(Session.NetworkPaths.ToUnc(r), slow),
+                r => Session.LacerteDataPaths.Judge(Session.NetworkPaths.ToUnc(r), Session.LacerteDataPaths.ScanThisPc(r),
+                    _session.SignInTaxYear(DateTime.UtcNow), p => Session.LacerteDataPaths.FolderNewest(p, slow), Session.NetworkPaths.DriveRemote),
+                r => Tools.SessionTools.DiscoverDatapaths(Session.NetworkPaths.ToUnc(r)).Count,
+                Session.NetworkPaths.DriveRemote);
+        }
+
         private static string DataRoot()
         {
             var env = Environment.GetEnvironmentVariable("LACERTE_DATA_ROOT");
@@ -1333,7 +1367,9 @@ namespace LacertMCP.Server.Web
                 orphanGrants = grants.Where(g => peers.All(p => p.StableId != g.StableId)).Select(g => new { g.StableId, g.Name, g.Level }),
                 proposals = ProposalCounts(),
                 dataRoot = DataRoot(),
-                dataFolders = Tools.SessionTools.DiscoverDatapaths(DataRoot()),
+                dataFolders = _dataRootWatch != null && !_dataRootWatch.LastOk
+                    ? new List<object>() // a share that isn't answering would hold up the page
+                    : Tools.SessionTools.DiscoverDatapaths(DataRoot()),
                 activity = _activity.Recent(300),
                 storage = new
                 {

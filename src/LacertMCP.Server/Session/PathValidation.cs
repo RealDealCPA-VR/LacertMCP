@@ -22,7 +22,8 @@ namespace LacertMCP.Server.Session
     ///   <item><description>Reject null / whitespace-only input.</description></item>
     ///   <item><description>Reject any control character (<c>c &lt; 0x20</c> or <c>0x7F</c>).</description></item>
     ///   <item><description>Reject literal <c>".."</c> segments (separator-bounded — a path like <c>"C:\\..foo"</c> is fine, <c>"C:\\..\\foo"</c> is not).</description></item>
-    ///   <item><description>Reject UNC prefixes (<c>"\\\\"</c> or <c>"//"</c>) unless <c>LACERTE_ALLOW_UNC=1</c>.</description></item>
+    ///   <item><description>On Windows, a path on a mapped network drive (<c>B:\…</c>) is first rewritten to its UNC form (<c>\\server\share\…</c>); so is a mapped-drive <c>LACERTE_DATA_ROOT</c>.</description></item>
+    ///   <item><description>Reject UNC prefixes (<c>"\\\\"</c> or <c>"//"</c>) unless <c>LACERTE_ALLOW_UNC=1</c> AND <c>LACERTE_DATA_ROOT</c> is set (UNC is only ever allowed under the data root).</description></item>
     ///   <item><description>Require <see cref="Path.IsPathRooted"/> + canonicalize via <see cref="Path.GetFullPath"/>.</description></item>
     ///   <item><description>If <c>LACERTE_DATA_ROOT</c> is set, require the canonical path to live under it (case-insensitive, trailing-separator-normalized).</description></item>
     /// </list>
@@ -52,11 +53,19 @@ namespace LacertMCP.Server.Session
         /// LACERTE_DATA_ROOT without process-wide mutation.
         /// </param>
         public static string ValidateDataPath(string? dataPath, IDictionary<string, string?>? env = null)
+            => ValidateDataPath(dataPath, env, Environment.OSVersion.Platform == PlatformID.Win32NT ? NetworkPaths.DriveRemote : (Func<char, string?>?)null);
+
+        /// <param name="driveRemote">
+        /// The share a drive letter is mapped to (null = not mapped). Null on
+        /// non-Windows hosts: no drive translation.
+        /// </param>
+        public static string ValidateDataPath(string? dataPath, IDictionary<string, string?>? env, Func<char, string?>? driveRemote)
         {
             if (string.IsNullOrWhiteSpace(dataPath))
             {
                 throw Reject(dataPath, "dataPath is required.");
             }
+            var asGiven = dataPath;
 
             // Control characters — null bytes, CR/LF, BEL, etc. have no place
             // in a filesystem path and are the highest-risk parser-confusion
@@ -84,16 +93,31 @@ namespace LacertMCP.Server.Session
                 }
             }
 
+            // Round 5 — a mapped network drive (B: = \\FileSrv\Office Files) is
+            // one Windows logon's view of a share and may not be connected when
+            // the server starts at logon. Compare and open the UNC form.
+            if (driveRemote != null)
+            {
+                dataPath = NetworkPaths.ToUnc(dataPath, driveRemote);
+            }
+
             // UNC gate. Windows UNC is "\\server\share"; POSIX-style "//host"
             // is rarely meaningful here but we treat it the same defensively.
+            // A UNC path needs LACERTE_ALLOW_UNC=1 and is then only allowed
+            // under LACERTE_DATA_ROOT (the root check below), so the escape
+            // hatch opens exactly the data root's share folder, never every server.
             bool isUnc = dataPath.StartsWith(@"\\", StringComparison.Ordinal)
                       || dataPath.StartsWith("//", StringComparison.Ordinal);
             if (isUnc)
             {
-                var allowUnc = ReadEnv(env, "LACERTE_ALLOW_UNC") == "1";
-                if (!allowUnc)
+                var also = asGiven != dataPath ? " (" + asGiven + " is " + dataPath + ")" : string.Empty;
+                if (ReadEnv(env, "LACERTE_ALLOW_UNC") != "1")
                 {
-                    throw Reject(dataPath, "UNC path rejected. Set LACERTE_ALLOW_UNC=1 to permit \\\\server\\share paths.");
+                    throw Reject(asGiven, "UNC path rejected" + also + ". The server must be set up for a network data root: LACERTE_DATA_ROOT = the share folder that holds the {YY}TAX folders, and LACERTE_ALLOW_UNC=1 (install-http.ps1 and `lacerte-mcp data-root --set` write both).");
+                }
+                if (string.IsNullOrWhiteSpace(ReadEnv(env, "LACERTE_DATA_ROOT")))
+                {
+                    throw Reject(asGiven, "UNC path rejected" + also + ": LACERTE_ALLOW_UNC=1 only allows paths under LACERTE_DATA_ROOT, which is not set.");
                 }
             }
 
@@ -152,7 +176,9 @@ namespace LacertMCP.Server.Session
                 string rootCanonical;
                 try
                 {
-                    rootCanonical = Path.GetFullPath(dataRoot!);
+                    var root = dataRoot!.Trim();
+                    if (driveRemote != null) root = NetworkPaths.ToUnc(root, driveRemote);
+                    rootCanonical = Path.GetFullPath(root);
                 }
                 catch
                 {
@@ -167,7 +193,9 @@ namespace LacertMCP.Server.Session
                     var pathWithSep = EnsureTrailingSeparator(canonical);
                     if (!pathWithSep.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
                     {
-                        throw Reject(dataPath, "dataPath is outside LACERTE_DATA_ROOT (" + rootCanonical + ").");
+                        throw Reject(asGiven, "dataPath is outside LACERTE_DATA_ROOT (" + rootCanonical + ")"
+                            + (asGiven != dataPath ? "; " + asGiven + " is " + dataPath : string.Empty)
+                            + ". lacerte_list_datapaths shows the folders Lacerte itself uses; if they are elsewhere, the operator sets the data root on the Lacerte PC (`lacerte-mcp data-root --from-lacerte`).");
                     }
 
                     // P17-016 — same reparse-point bypass applies to

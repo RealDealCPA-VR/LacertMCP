@@ -1,5 +1,26 @@
 # Handoff State
 
+## Last Session Summary (2026-12-09, round 5) — Lacerte's data on a network share (released as v0.2.15 on 2026-12-10)
+
+- v0.2.14 was released (4a29031, tag pushed). The PC run that followed found Lacerte 2025 keeps its data under a mapped drive to a file-server share, while the MCP's data root was `C:\Lacerte`, an old local copy: every read so far, and `ZZTEST1` / `ZZTEST2`, went to that copy. The operator pasted the round-5 fix brief; it is built, committed on master after 4a29031 and released as v0.2.15 on the operator's go-ahead (2026-12-10).
+- **Lacerte's own setting:** new `Session/LacerteDataPaths.cs` (read-only scan of `C:\Lacerte\{YY}tax\OPTION{YY}\OPT*.w{Y}` / `OPMaster.w{Y}` sections `[IND]`… key `1`, `NetDir.w{Y}`, the data root's option folders, `%APPDATA%\Lacerte\w{YY}tax.ini`; `Judge` → ok / warn / bad / unknown with which copy is older; `RootFromLacerte`). The file layout is from third-party sources: **unverified**.
+- **Network paths:** new `Session/NetworkPaths.cs` (mapped drive → UNC via `WNetGetConnection`, then `HKCU\Network`). `PathValidation` converts a drive path to UNC first; `LACERTE_ALLOW_UNC=1` now needs `LACERTE_DATA_ROOT` and only allows paths under it. `LauncherPatch` adds `LACERTE_ALLOW_UNC=1` for a UNC root; `WithDataRoot` rewrites the root.
+- **CLI:** new `lacerte-mcp data-root` (`Commands/DataRootCommand.cs`: show / `--from-lacerte` / `--set` / `--lacerte-root` / `--to-unc` / `--tax-year` / `--no-restart` / `--verbose`); it rewrites `install.json` (UTF-8 BOM) and the launcher, then restarts the launcher loop. Doctor rows "Lacerte data path" (red on mismatch or unreachable) and "Endpoint access" (no key or token; grants). `TaxYearDefault.InstalledYearsFor` falls back to `C:\Lacerte` when the root is a share.
+- **Installer:** detects the root from Lacerte (`data-root --lacerte-root`), asks when it differs from the saved one or can't tell, stores UNC; new `-AllowSdkCreate` (remembered; `:$false` turns it off).
+- **Server:** `DataRootWatch` (background reachability every maintenance pass, Lacerte verdict every 10 min) feeds `/healthz` rows "Data root", "Data folders", "Lacerte data path" (live on Windows only). `lacerte_list_datapaths` adds `configured` (empty in simulation). Live ODBC reads run under a watchdog: `LACERTE_READ_TIMEOUT_SECONDS` (default 120) → `9206 DataReadTimeout`, stuck reader dropped.
+- Docs: README (network bullets, "Tailscale ACL", "Lacerte data on a file server", env rows, tool/CLI rows, 9206, doctor rows, round-5 caveat, troubleshooting "The data root is not where Lacerte keeps its data"), INSTRUCTION_MANUAL (env rows, list_datapaths, 9013 / 9206), SKILL.md (9013 row; re-upload wherever installed), HTML guide, `.env.example`, 9013 remediation text, REGRESSION_CHECKLIST "Round-5 live items", DECISIONS "Round 5", Todo. The Intuit question is **on hold** (its premise may be the wrong folder). `docs/plans/lacerte-pc-resume-prompt.md` rewritten for round 5 (data-root check, switch, reads with staff in Lacerte, restart check, an operator-decided `ZZTEST4` create with `-AllowSdkCreate` then off again).
+- Tests: 2563 passed, 11 skipped, 0 failed (two runs after the last change, about 55 s each); build 0 warnings, 0 errors; `install-http.ps1` parses. New: `Session/NetworkDataRootTests.cs`.
+- **Not verified (no Lacerte here): everything live above.** Riskiest: the option-file layout and key `1`; ODBC driver and SDK with a UNC `DataDir`; the reparse-point walk on a share or DFS folder; read speed and locking over SMB with staff in Lacerte; the share being reachable when the server starts at logon.
+- Open decision for the operator: a bearer token on `/mcp` (today per-device Tailscale grants only).
+- Two untracked files at the repo root stay out of every commit (the repo is public): `lacerte-pc-phase-a-report.md`, `fix-brief-for-coding-agent.md`.
+- **Next:** confirm the v0.2.15 release asset is published (release workflow); the operator pastes `docs/plans/lacerte-pc-resume-prompt.md` on the Lacerte PC; read the run against REGRESSION_CHECKLIST "Round-5 live items"; decide on the Intuit question after the `ZZTEST4` result.
+
+### Verify Before Continuing (round 5)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2563 passed, 11 skipped, 0 failed.
+- [ ] `scripts/install-http.ps1` parses (`[System.Management.Automation.Language.Parser]::ParseFile`).
+
 ## Last Session Summary (2026-12-09, round 4) — SDK creates off by default; `lacerte_client_check`; launcher, health-year and TableNotFound fixes (released as v0.2.14)
 
 - Round 3 was committed as 8451f57 and released as v0.2.13 (tag `v0.2.13`, pushed). The PC run that followed created `ZZTEST2`: all three ODBC checks passed and Lacerte 2025 still did not show it. The operator's round-4 plan (pasted, approved behaviour change: live creates off) is built, committed on master after 8451f57 and released as v0.2.14 on the operator's go-ahead.

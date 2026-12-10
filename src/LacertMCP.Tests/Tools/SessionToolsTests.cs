@@ -273,16 +273,18 @@ namespace LacertMCP.Tests.Tools
         // mutation would race).
 
         [Fact]
-        public void ValidateDataPath_AllowsUnc_WhenEscapeHatchSet()
+        public void ValidateDataPath_AllowsUnc_WhenEscapeHatchSet_UnderTheDataRoot()
         {
+            // Round 5: LACERTE_ALLOW_UNC=1 opens only the data root's share folder
+            // (NetworkDataRootTests covers the refusals).
             var env = new System.Collections.Generic.Dictionary<string, string?>
             {
                 ["LACERTE_ALLOW_UNC"] = "1",
+                ["LACERTE_DATA_ROOT"] = @"\\localhost\lacertmcp-test-share",
             };
-            // Must not throw; UNC paths pass when the escape hatch is set.
-            // Don't assert on the canonical return — GetFullPath behavior on
-            // UNC is host-dependent.
-            LacertMCP.Server.Session.PathValidation.ValidateDataPath(@"\\server\share\IData", env);
+            // Must not throw. Don't assert on the canonical return — GetFullPath
+            // behavior on UNC is host-dependent.
+            LacertMCP.Server.Session.PathValidation.ValidateDataPath(@"\\localhost\lacertmcp-test-share\25TAX\IData", env);
         }
 
         [Fact]

@@ -279,13 +279,19 @@ namespace LacertMCP.Server.Tools
             });
 
         [McpServerTool]
-        [Description("Discover Lacerte data paths under the install root by scanning for {YY}Tax\\{Module}Data folders. Root is LACERTE_DATA_ROOT env var, falling back to C:\\Lacerte. Returns {path, taxYear, module} entries plus a `hint` field when the scan returns zero rows so the LLM can guide the operator to the correct env var or layout.")]
+        [Description("Discover Lacerte data paths: `rows` are the {YY}Tax\\{Module}Data folders under the data root (LACERTE_DATA_ROOT, else C:\\Lacerte), the only folders lacerte_set_context accepts. `configured` lists the data folders Lacerte's own settings on the Lacerte PC name (live mode; empty in simulation), with `underRoot` false for any the server can't open. Returns a `hint` when there is nothing usable or the two disagree.")]
         public Task<string> LacerteListDatapaths()
             => WrapToolHandler.Run(() =>
             {
                 var rootEnv = Environment.GetEnvironmentVariable("LACERTE_DATA_ROOT");
                 var root = string.IsNullOrEmpty(rootEnv) ? LacerteInstallRootFallback : rootEnv!;
-                return Task.FromResult(BuildListDatapathsPayload(root));
+                // Round 5: the folders Lacerte itself uses (its option files), so an
+                // agent can see when the data root is a stale copy. Live only: in
+                // simulation there is no Lacerte install to read.
+                var scan = _session.Mode == SessionMode.Live && Environment.OSVersion.Platform == PlatformID.Win32NT
+                    ? LacerteDataPaths.ScanThisPc(root)
+                    : null;
+                return Task.FromResult(BuildListDatapathsPayload(root, scan));
             });
 
         /// <summary>
@@ -305,10 +311,35 @@ namespace LacertMCP.Server.Tools
         /// </list>
         /// </para>
         /// </summary>
-        public static object BuildListDatapathsPayload(string root)
+        public static object BuildListDatapathsPayload(string root, LacerteDataPathScan? scan = null)
+            => BuildListDatapathsPayload(root, scan, Environment.OSVersion.Platform == PlatformID.Win32NT ? NetworkPaths.DriveRemote : (Func<char, string?>)(_ => null));
+
+        public static object BuildListDatapathsPayload(string root, LacerteDataPathScan? scan, Func<char, string?> driveRemote)
         {
             var rootExists = Directory.Exists(root);
             var entries = DiscoverDatapaths(root);
+            var configured = new List<object>();
+            var outside = 0;
+            if (scan != null)
+            {
+                foreach (var year in scan.Years)
+                {
+                    foreach (var p in scan.ForYear(year))
+                    {
+                        var under = NetworkPaths.IsUnder(p.Effective, root, driveRemote);
+                        if (!under) outside++;
+                        configured.Add(new
+                        {
+                            path = p.Effective,
+                            taxYear = p.TaxYear,
+                            module = p.Module.ToString(),
+                            writtenAs = string.Equals(p.Configured, p.Effective, StringComparison.OrdinalIgnoreCase) ? null : p.Configured,
+                            underRoot = under,
+                            source = p.Sources.Count > 0 ? p.Sources[0] : null,
+                        });
+                    }
+                }
+            }
             string? hint = null;
             if (!rootExists)
             {
@@ -317,6 +348,14 @@ namespace LacertMCP.Server.Tools
             else if (entries.Count == 0)
             {
                 hint = "Root '" + root + "' exists but contains no {YY}Tax\\{Module}Data subfolders. Either Lacerte is installed at a different root (set LACERTE_DATA_ROOT and restart), or this box uses the alternate shared-module layout C:\\Lacerte\\{YY}data\\ (in that case pass the leaf to lacerte_set_context directly — the scanner only finds the per-module shape).";
+            }
+            if (outside > 0)
+            {
+                // The round-5 finding: the root held a stale local copy while Lacerte
+                // used a network share. Reads from `rows` would be from the wrong copy.
+                hint = (hint == null ? string.Empty : hint + " ")
+                    + "Lacerte's own settings keep " + outside + " data folder(s) outside the data root '" + root
+                    + "' (see `configured`, underRoot=false), so the folders in `rows` may be an old copy. Don't read client data until the operator has run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC (it moves the data root to Lacerte's folder and restarts the server).";
             }
             // P16-024 — canonical `rows` key for cross-tool consistency.
             // `datapaths` retained as a v0.1 alias (removed in v0.2).
@@ -327,6 +366,7 @@ namespace LacertMCP.Server.Tools
                 count = entries.Count,
                 rows = entries,
                 datapaths = entries,
+                configured,
                 hint,
             };
         }

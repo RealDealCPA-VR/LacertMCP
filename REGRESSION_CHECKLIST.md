@@ -220,6 +220,20 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-5 live items (Lacerte's data on a file server; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp data-root --verbose` lists, for 2025, the folders Lacerte itself shows as its data path (OPERATOR compares with Lacerte's own setting), as network paths with "written as B:\…". If it finds nothing, the option-file layout is not what the third-party sources say: record what is in `C:\Lacerte\25tax\OPTION25` (names) and `NetDir.w5`.
+- [ ] With the old data root (`C:\Lacerte`), `data-root` and doctor's "Lacerte data path" row are red and say the local folder is the older copy.
+- [ ] `lacerte-mcp data-root --from-lacerte` stores the network path in `install.json` and the Startup launcher, adds `LACERTE_ALLOW_UNC=1`, restarts the server; `data-root` then says OK and doctor's row is green.
+- [ ] `/healthz` after a Windows restart: "Data root" ok (the share answered at logon, through the network path), "Lacerte data path" ok.
+- [ ] `lacerte_set_context` accepts the network IDATA path and the same folder written with the drive letter (the context holds the network path); refuses `C:\Lacerte\25Tax\IData` with 9013 "outside LACERTE_DATA_ROOT". The ODBC driver reads from a network `DataDir`.
+- [ ] `lacerte_client_find("McpClient")` finds `ZZTEST3` (only on the share); `lacerte_client_list` count matches the count Lacerte shows.
+- [ ] Reads and a field write to `ZZTEST3` while Lacerte has it open (and while another workstation has Lacerte open) work, with no 9206 DataReadTimeout; record how long the reads take over the share.
+- [ ] Doctor's "Endpoint access" row lists the device grants and says there is no key or token.
+- [ ] (Operator's decision) one SDK create, `ZZTEST4`, with `install-http.ps1 -AllowSdkCreate`, against the real folder: does Lacerte list and open it? Creates turned off again right after (`-AllowSdkCreate:$false`), and the 9025 gate check passes.
+
 ### Round-4 live items (v0.2.14; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

@@ -392,10 +392,10 @@ Returns the 9-module Lacerte catalog (I, C, P, S, F, R, T, N, B) with display na
 
 #### `lacerte_list_datapaths`
 
-Discovers Lacerte data paths under the install root by scanning for `{YY}Tax\{Module}Data` folders. Root resolves from `LACERTE_DATA_ROOT`, falling back to `C:\Lacerte`.
+Discovers Lacerte data paths under the install root by scanning for `{YY}Tax\{Module}Data` folders. Root resolves from `LACERTE_DATA_ROOT`, falling back to `C:\Lacerte`. `rows` are the only folders `lacerte_set_context` accepts.
 
 - Parameters: none.
-- Response: `{ root, rootExists, count, rows: [{ path, taxYear, module, moduleName }], datapaths: <alias>, hint? }`. `hint` is non-null when the scan returns zero rows.
+- Response: `{ root, rootExists, count, rows: [{ path, taxYear, module, moduleName }], datapaths: <alias>, configured: [{ path, taxYear, module, writtenAs, underRoot, source }], hint? }`. `configured` (live mode on Windows; always empty in simulation) lists the data folders Lacerte's own settings name, read from its option files on the Lacerte PC; `writtenAs` is the mapped-drive form when Lacerte names the folder by drive letter. `hint` is non-null when the scan returns zero rows, or when any `configured` folder is outside the data root (`underRoot: false`): then `rows` may be an old copy, and no client data should be read until the operator runs `lacerte-mcp data-root --from-lacerte`.
 
 #### `lacerte_health`
 
@@ -1108,7 +1108,7 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_AUTO_SIGNIN` | optional | on | Always-on server: start `lacerte-mcp login` on the desktop when there is no live Intuit sign-in (at most every 30 minutes) or under 4 hours are left (at most hourly). `0` turns it off. |
 | `LACERTE_APP_NAME` | recommended | `LacerteMCP` | Friendly name in the SDK consent dialog. |
 | `LACERTE_APP_ID` | runtime read-only | from Credential Manager | Source of truth is Windows Credential Manager (set via `lacerte-mcp register`). Used only as an emergency override; remediation strings call out this case. |
-| `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | Root scanned by `lacerte_list_datapaths` for `{YY}Tax\{Module}Data` folders. |
+| `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | The folder that holds Lacerte's `{YY}TAX` folders: the server only opens client data under it, and `lacerte_list_datapaths` scans it. On a file-server setup it is the network path; `lacerte-mcp data-root` compares it with Lacerte's own settings (README, "Lacerte data on a file server"). |
 | `LACERTE_DEBUG_WIRE` | optional | `0` | `1` logs COM + SQL to `logs/lacerte-YYYYMMDD.log`. Secrets redacted (disk scope — broader than wire scope). |
 | `LACERTE_DEBUG_LOG_PATH` | optional | `./logs` | Override the log directory. |
 | `LACERTE_DEBUG_LOG_MAX_BYTES` | optional | unset | Per-file size cap for log rotation. |
@@ -1120,8 +1120,9 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_HEARTBEAT_SECONDS` | optional | `30` | Heartbeat JSON write cadence to `%TEMP%/lacerte-mcp-heartbeat-{pid}.json`. `0`, a negative value, or an **unparseable** value disables the writer; values above **86400** (24h) are clamped down to 86400 (an over-clamp value would otherwise overflow `Task.Delay`). External watchers enumerate `lacerte-mcp-heartbeat-*.json` and read file mtime + JSON to check liveness + 24h-auth state without speaking MCP. |
 | `LACERTE_BULK_WRITE_MAX` | optional | `500` | Per-call entry cap shared by `lacerte_field_write_bulk` **and** `lacerte_detail_write_bulk`; exceeding throws 9020. |
 | `LACERTE_BULK_CREATE_MAX` | optional | `100` | Per-call entry cap on `lacerte_client_create_bulk` (creates are heavier than field writes); exceeding throws 9020. |
+| `LACERTE_READ_TIMEOUT_SECONDS` | optional | `120` | Seconds one live ODBC read may take before it fails with 9206 DataReadTimeout (a network share that stops answering, or a file Lacerte holds). |
 | `LACERTE_RECENT_LOG_CAPACITY` | optional | `256` | In-process WireLog ring capacity (clamped 16..4096). |
-| `LACERTE_ALLOW_UNC` | optional | unset | `1` permits `\\server\share` UNC dataPaths in `lacerte_set_context`; without it UNC paths are rejected with 9013. |
+| `LACERTE_ALLOW_UNC` | optional | unset | `1` permits network (`\\server\share`) dataPaths in `lacerte_set_context`, **only under `LACERTE_DATA_ROOT`** (no root set: refused with 9013). A path on a mapped drive (`B:\...`) is checked as its network path. `install-http.ps1` and `lacerte-mcp data-root --set` write it for a network data root. |
 | `LACERTE_IDEMPOTENCY_PERSIST` | optional | on | Idempotency-cache disk persistence (replay protection across restarts) is **default ON** — the safer posture for duplicate-write protection. Only the **exact string `0`** disables it (`"false"`/`"off"` leave it enabled; the startup validator warns on such values). |
 | `LACERTE_IDEMPOTENCY_PERSIST_PATH` | optional | `%APPDATA%/lacerte-mcp/idempotency-cache.json` | Override the persistence path. |
 | `LACERTE_SIM_EXPIRED` | testing only | unset | `1` simulates an expired 24h auth session. |
@@ -1325,7 +1326,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9008 | DetailWriteInvalid | preflight | `lacerte_detail_write` failed client-side validation. | Fix the failed field per the validation message. |
 | 9009 | ContextNotSet | preflight | Read/write tool called before `lacerte_set_context`. | Call `lacerte_list_datapaths` + `lacerte_list_modules` + `lacerte_set_context`. |
 | 9012 | UnknownFieldAccess | preflight | Field not in access map. | In-session: call `lacerte_field_access_map`. Permanent fix: operator confirms the field in Lacerte, runs `lacerte-mcp field-access set ... --access ReadWrite`, then `lacerte_reload_schema`. |
-| 9013 | InvalidDataPath | preflight | dataPath failed validation (relative, `..` traversal, control chars, UNC without `LACERTE_ALLOW_UNC=1`, outside `LACERTE_DATA_ROOT`). | Pass an absolute local path under the Lacerte install root. |
+| 9013 | InvalidDataPath | preflight | dataPath failed validation (relative, `..` traversal, control chars, a network path without `LACERTE_ALLOW_UNC=1` or outside the data root, outside `LACERTE_DATA_ROOT`). `context.reason` names the network path when a mapped drive was given. | Call `lacerte_list_datapaths` and pass one of its `rows` paths. If Lacerte's own folders (`configured`) are outside the data root, ask the operator to run `lacerte-mcp data-root --from-lacerte` on the Lacerte PC. |
 | 9014 | TaxYearTooNew | preflight | Tax year exceeds installed Lacerte coverage (above current year + 1). | Pass a `taxYear` at or before current calendar year. |
 | 9015 | FieldWriteInvalid | preflight | `lacerte_field_write` `value` was not a JSON-serializable scalar. | Pass a scalar — string, number, bool, or null. Use `lacerte_detail_write` for multi-field row payloads. |
 | 9016 | ContextMismatch | preflight | Caller-supplied `taxYear` or `readOnly` does not match active session context. | Re-set context OR drop the mismatching assertion. Do NOT re-set with the same value. Inspect `context.expectedTaxYear/actualTaxYear`. |
@@ -1344,6 +1345,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9203 | InternalServerError | bridge | MCP server raised an unexpected exception — not an SDK error. | Capture `exceptionType` from context. Enable `LACERTE_DEBUG_WIRE=1`, reproduce, file an issue with the log block. |
 | 9204 | DataDriverNotLoaded | bridge | The Lacerte ODBC driver could not load Lacerte's client-data component in the server (`[CLIDSI] (90) … COM class factory … 8007007e`). Not a missing table or client. | Restart Windows on the Lacerte PC (needed once after installing the Lacerte SDK), then `lacerte-mcp doctor`. Retrying before that gives the same answer. |
 | 9205 | TableNotFound | bridge | A table the read needs does not exist for this client (for example a client with no per-client detail tables, `<ClientNumber>-Detail-SubClientInfo` and so on). An error, not an empty result; `context` has `table`, `tablesTried`, `reason`, `clientNumber`. Was `DBNotSupported` before v0.2.14. | Check the client with `lacerte_client_find` and `lacerte_client_check`: a client the SDK created may have no tables. If Lacerte shows and opens the client, report `tablesTried`. |
+| 9206 | DataReadTimeout | bridge | A live ODBC read did not finish within `LACERTE_READ_TIMEOUT_SECONDS` (default 120): the data share may be slow or not answering, or Lacerte may hold the file. `context` has `dataPath`, `timeoutSeconds`. | Try once more in a minute. If it repeats, ask the operator to run `lacerte-mcp doctor` on the Lacerte PC ("Lacerte data path" row); for a slow share, raise `LACERTE_READ_TIMEOUT_SECONDS`. |
 
 ### "When you see X, do Y" mapping
 

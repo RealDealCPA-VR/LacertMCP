@@ -658,8 +658,8 @@ footer { margin-top: 48px; border-top: 2px solid var(--ink); padding-block: 22px
         <tbody>
           <tr data-group="mode"><td><code>LACERTE_LIVE</code></td><td class="def">unset</td><td><code>1</code> uses the real Lacerte SDK (Windows). The installer sets this.</td></tr>
           <tr data-group="mode"><td><code>LACERTE_SIMULATION</code></td><td class="def">1 off Windows</td><td><code>1</code> forces the built-in sample clients, even on Windows.</td></tr>
-          <tr data-group="data"><td><code>LACERTE_DATA_ROOT</code></td><td class="def">C:\Lacerte</td><td>Folder that holds the <code>{YY}Tax\{Module}Data</code> folders. Point it at a share for networked Lacerte.</td></tr>
-          <tr data-group="data"><td><code>LACERTE_ALLOW_UNC</code></td><td class="def">unset</td><td><code>1</code> allows <code>\\server\share</code> paths. The installer sets it when <code>-DataRoot</code> is a share.</td></tr>
+          <tr data-group="data"><td><code>LACERTE_DATA_ROOT</code></td><td class="def">C:\Lacerte</td><td>Folder that holds the <code>{YY}Tax\{Module}Data</code> folders; the server only opens clients under it. For networked Lacerte, the network path of the folder Lacerte uses (the installer reads it from Lacerte's settings; <code>lacerte-mcp data-root</code> checks it).</td></tr>
+          <tr data-group="data"><td><code>LACERTE_ALLOW_UNC</code></td><td class="def">unset</td><td><code>1</code> allows <code>\\server\share</code> paths, only under <code>LACERTE_DATA_ROOT</code>. The installer sets it when the data root is a share.</td></tr>
           <tr data-group="data"><td><code>LACERTE_DEFAULT_TAX_YEAR</code></td><td class="def">unset</td><td>Year to use when Claude sets a context without one.</td></tr>
           <tr data-group="data"><td><code>LACERTE_DATA_PATH</code></td><td class="def">unset</td><td>Shown in error hints and checked by <code>doctor</code>. Claude still sets the context per conversation.</td></tr>
           <tr data-group="data"><td><code>LACERTE_APP_NAME</code></td><td class="def">Operator Lacerte MCP</td><td>Name shown in Intuit's consent dialog; the CLI registers under the same name.</td></tr>
@@ -672,6 +672,7 @@ footer { margin-top: 48px; border-top: 2px solid var(--ink); padding-block: 22px
           <tr data-group="data"><td><code>LACERTE_DETAIL_SNAPSHOT_DIR</code></td><td class="def">%APPDATA%\lacerte-mcp\detail-snapshots</td><td>Where each client's detail rows are saved before the first write. Contains taxpayer data.</td></tr>
           <tr data-group="limits"><td><code>LACERTE_BULK_WRITE_MAX</code></td><td class="def">500</td><td>Most rows one bulk field or detail write may carry (more → 9020).</td></tr>
           <tr data-group="limits"><td><code>LACERTE_BULK_CREATE_MAX</code></td><td class="def">100</td><td>Most clients one bulk create may carry.</td></tr>
+          <tr data-group="limits"><td><code>LACERTE_READ_TIMEOUT_SECONDS</code></td><td class="def">120</td><td>Seconds one read from Lacerte may take before it gives up (9206), e.g. when the data share stops answering.</td></tr>
           <tr data-group="limits"><td><code>LACERTE_IDEMPOTENCY_PERSIST</code></td><td class="def">on</td><td>Remembers completed writes across restarts so a retried call can't write twice. Only <code>0</code> turns it off.</td></tr>
           <tr data-group="limits"><td><code>LACERTE_IDEMPOTENCY_PERSIST_PATH</code></td><td class="def">%APPDATA%\lacerte-mcp</td><td>Where that replay record lives.</td></tr>
           <tr data-group="logs"><td><code>LACERTE_DEBUG_WIRE</code></td><td class="def">0</td><td><code>1</code> writes every SDK and SQL call to <code>logs/lacerte-YYYYMMDD.log</code>, secrets masked. Also feeds <code>lacerte_field_history</code>.</td></tr>

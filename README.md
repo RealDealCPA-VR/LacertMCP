@@ -82,18 +82,44 @@ The Lacerte SDK only works on the PC that has Lacerte, so in the office the MCP 
 ```powershell
 # On the Lacerte PC, in the unzipped release folder, PowerShell as Administrator:
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1            # live mode
-powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -DataRoot \\fileserver\Lacerte   # data on a share
+powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -DataRoot \\fileserver\Lacerte   # data on a share (normally read from Lacerte's settings)
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -DefaultTaxYear 2025         # sign in for this tax year (default: newest installed)
 powershell -ExecutionPolicy Bypass -File .\install-http.ps1 -Uninstall
 ```
 
-* Runs `LacertMCP.Server.exe --http` (live) at logon, restarts it if it stops, answers on `http://<Tailscale IP>:8767` and `http://localhost:8767` only (it listens on `http://+:8767/`, the address the installer reserves, and refuses any request that arrives on another network address), firewall open to `100.64.0.0/10` only. The server only opens client data under the data root (`-DataRoot`, default `C:\Lacerte`). `-DataRoot`, `-Port` and `-Simulation` are remembered in `%LOCALAPPDATA%\LacertMCP\install.json`, so a re-run without them keeps them. Run the installer from the unzipped release folder, not from the install.
+* Runs `LacertMCP.Server.exe --http` (live) at logon, restarts it if it stops, answers on `http://<Tailscale IP>:8767` and `http://localhost:8767` only (it listens on `http://+:8767/`, the address the installer reserves, and refuses any request that arrives on another network address), firewall open to `100.64.0.0/10` only. The server only opens client data under the data root. Without `-DataRoot` the installer uses the folder Lacerte's own settings keep its data in (it asks when that differs from the saved one, or when it can't be told); see [Lacerte data on a file server](#lacerte-data-on-a-file-server). `-DataRoot`, `-Port` and `-Simulation` are remembered in `%LOCALAPPDATA%\LacertMCP\install.json`, so a re-run without them keeps them. Run the installer from the unzipped release folder, not from the install.
 * **Control page** at `http://<Tailscale IP>:8767/`: health (live/sim, 24h sign-in countdown, ODBC driver, SDK, writable-field map, data folders, Tailscale), *Sign in to Lacerte* / *Reconnect*, **Access** (per tailnet device: No access / Read only / Read & write), connected agents with the client file each is working in, data-folder test reads, activity timeline, storage.
 * **Workstations (easy way):** on the workstation, in PowerShell: `irm http://<Tailscale IP>:8767/setup.ps1 | iex`. It registers the Lacerte MCP with Claude Desktop (classic + Store installs), Claude Code and Codex on that PC: no admin, no Node. Claude Code connects over HTTP directly; Claude Desktop and Codex go through a small stdio-to-HTTP bridge (`%LOCALAPPDATA%\LacerteMcpClient\bridge.ps1`, Windows PowerShell only) that reconnects by itself if the Lacerte PC restarts. The workstation then shows as **Ran setup** on the Access tab: grant it Read only or Read & write there. Re-run to update; `$env:LACERTE_MCP_UNINSTALL='1'; irm ... | iex` removes it. The control page's **Agents** tab shows the exact line with a Copy button.
 * Agents (manual): `claude mcp add --transport http lacerte http://<Tailscale IP>:8767/mcp` (give the device access on the Access tab first).
+* **Who can call it:** there is no API key or token. A tailnet device is identified by Tailscale and gets nothing (403) until it is granted Read only or Read & write on the Access tab; callers on the Lacerte PC itself have write access. `lacerte-mcp doctor` shows the grants (**Endpoint access** row). Also limit the port in the Tailscale ACL (next section).
 * Each connection has its own active context, so two agents can't redirect each other's writes. Read-only devices can never write.
 * `GET /healthz` (loopback only) returns 200/503 with the same checks, for watchdogs.
 * **Updating:** `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update` pulls the latest GitHub release, verifies its SHA-256, backs up the install, stops the server, swaps the files, restarts it and checks `/healthz`. If the new version doesn't come up, it rolls back. No admin needed, and the writable-field map entries built on this PC are kept. To make it automatic, run `... update --schedule daily` once (a per-user scheduled task, 03:00 by default; `--schedule off` removes it). A new version reaches the PC when a `v*` tag is pushed (`.github/workflows/release.yml` publishes the release). See [`lacerte-mcp update`](#lacerte-mcp-update).
+
+### Tailscale ACL
+
+Tailnet membership alone should not reach the MCP. In the Tailscale admin console (Access controls), allow port 8767 on the Lacerte PC only from the AI server's device, for example (tag names are yours to choose):
+
+```json
+{
+  "tagOwners": { "tag:lacerte-pc": ["autogroup:admin"], "tag:ai-server": ["autogroup:admin"] },
+  "acls": [
+    { "action": "accept", "src": ["tag:ai-server"], "dst": ["tag:lacerte-pc:8767"] }
+  ]
+}
+```
+
+Check the result with Tailscale's policy preview before saving. If the policy file also has a broad rule (such as the default allow-all), the port stays open to everyone it covers: narrow that rule too. A workstation that runs `setup.ps1` needs its own entry. The per-device grants on the Access tab still apply on top of the ACL.
+
+### Lacerte data on a file server
+
+Many offices keep Lacerte's data on a file server, often through a mapped drive (Lacerte's data path `B:\Lacerte\25TAX\IDATA`, where `B:` is `\\server\share`). Then `C:\Lacerte` may still hold an old local copy, which the MCP must not read. The first real-data PC had exactly that.
+
+* **Data root** = the folder that holds Lacerte's `{YY}TAX` folders (in the example, `B:\Lacerte`). The installer reads it from Lacerte's own settings (`lacerte-mcp data-root --lacerte-root`). It stores the network path (`\\server\share\Lacerte`), because a drive letter belongs to one Windows sign-in and may not be connected when the server starts at logon, and sets `LACERTE_ALLOW_UNC=1`, which allows network paths **only under the data root**. Both go into `install.json` and the Startup launcher, and `lacerte-mcp update` keeps them.
+* `lacerte-mcp data-root` shows the data root next to the folders Lacerte's settings name, and says whether they agree and which copy is older. `lacerte-mcp data-root --from-lacerte` (or `--set <folder>`) changes it and restarts the server, without Administrator.
+* `lacerte-mcp doctor` (**Lacerte data path** row) and `/healthz` (**Data root**, **Data folders**, **Lacerte data path**) are red when the data root is not Lacerte's folder or the share can't be opened. `/healthz` also says how long after start the share first answered. `lacerte_list_datapaths` lists Lacerte's folders under `configured`, with `underRoot: false` for any outside the data root.
+* Reading Lacerte's settings: Intuit does not document where Lacerte stores its data path. The MCP reads (never writes) the option files in `C:\Lacerte\{YY}tax\OPTION{YY}` (`OPT*.w{Y}`, `OPMaster.w{Y}`: INI sections `[IND]`, `[PAR]`, … key `1`), the option folder named in `NetDir.w{Y}`, and `%APPDATA%\Lacerte\w{YY}tax.ini`. This layout comes from third-party sources and is **not yet confirmed on a real install**; `lacerte-mcp data-root --verbose` lists every file it read.
+* A live read that does not finish in 120 s (`LACERTE_READ_TIMEOUT_SECONDS`) fails with `9206 DataReadTimeout` instead of hanging, for example when the share stops answering.
 
 ## Install paths (per MCP client)
 
@@ -175,16 +201,17 @@ env:
 | `LACERTE_DEBUG_WIRE` | optional | `0` | `1` logs COM + SQL to `logs/lacerte-YYYYMMDD.log`. Secrets redacted. |
 | `LACERTE_DEBUG_LOG_PATH` | optional | `./logs` | Override the log directory. |
 | `LACERTE_LOG_LEVEL` | optional | `Information` | Minimum host log level (`Trace`..`Critical`/`None`). |
-| `LACERTE_ALLOW_UNC` | optional | unset | `1` permits `\\server\share` UNC paths for data paths / log dir; rejected otherwise. |
+| `LACERTE_ALLOW_UNC` | optional | unset | `1` permits network (`\\server\share`) paths, **only under `LACERTE_DATA_ROOT`** (unset root: refused). A path on a mapped drive is checked as its network path. `install-http.ps1` and `lacerte-mcp data-root --set` write it for a network data root. |
 | `LACERTE_DEBUG_LOG_MAX_BYTES` / `_MAX_DIR_BYTES` / `_RETENTION_DAYS` / `_RESULT_SAMPLE` / `_FULL_RESULTS` | optional | unset | Debug-log rotation caps, retention, result sampling. See `.env.example`. |
 | `LACERTE_HEARTBEAT_SECONDS` | optional | `30` | Heartbeat JSON write cadence to `%TEMP%/lacerte-mcp-heartbeat-{pid}.json` (per-process so multiple MCP hosts don't clobber each other; pid, mode, auth countdown, build version). `0`, negative, or an unparseable value disables; values above 86400 (24h) are clamped down to 86400. External watchers enumerate `lacerte-mcp-heartbeat-*.json` and read file mtime + JSON to check liveness + 24h-auth state without speaking MCP. |
 | `LACERTE_BULK_WRITE_MAX` | optional | `500` | Per-call entry cap shared by `lacerte_field_write_bulk` + `lacerte_detail_write_bulk`; exceeding throws 9020. |
 | `LACERTE_BULK_CREATE_MAX` | optional | `100` | Per-call entry cap for `lacerte_client_create_bulk`; exceeding throws 9020. |
+| `LACERTE_READ_TIMEOUT_SECONDS` | optional | `120` | Seconds one live ODBC read may take before it fails with 9206 DataReadTimeout (a network share that stops answering, or a file Lacerte holds). |
 | `LACERTE_RECENT_LOG_CAPACITY` | optional | `256` | In-process `lacerte_recent_log` ring capacity (clamped 16..4096). |
 | `LACERTE_IDEMPOTENCY_PERSIST` | optional | on | Idempotency-cache disk persistence (replay protection across restarts) is **default ON**; only the exact string `0` disables it. |
 | `LACERTE_IDEMPOTENCY_PERSIST_PATH` | optional | `%APPDATA%/lacerte-mcp/idempotency-cache.json` | Override the persisted idempotency-cache path. |
 | `LACERTE_SIM_EXPIRED` | testing only | unset | `1` simulates an expired 24h auth session. |
-| `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | Root scanned by `lacerte_list_datapaths` when discovering `{YY}Tax\{Module}Data` folders. |
+| `LACERTE_DATA_ROOT` | optional | `C:\Lacerte` | The folder that holds Lacerte's `{YY}TAX` folders: the server only opens client data under it, and `lacerte_list_datapaths` scans it. On a file-server setup this is the network path (see [Lacerte data on a file server](#lacerte-data-on-a-file-server)); `lacerte-mcp data-root` compares it with Lacerte's own settings. |
 | `LACERTE_SIGNIN_TIMEOUT_SECONDS` | optional | `60` | How long the server waits for one Lacerte sign-in call (10..600). With no live Intuit sign-in the call never answered on the hidden always-on server; after this long it gives up and says to run `lacerte-mcp login`. |
 | `LACERTE_AUTO_SIGNIN` | optional | on | Always-on server only. With no live Intuit sign-in, or under 4 hours left of the 24, the server starts `lacerte-mcp login` on the desktop itself (the Intuit window appears there) and reconnects when it finishes. `0` turns that off. |
 | `LACERTE_LIVE_DETAIL_WRITES` | optional | unset (off) | `1` enables live detail-row writes (income, deduction, K-1 amounts) through the Lacerte ODBC driver, run in a separate worker process with a per-client snapshot before the first write and a read-back after each. Off until verified on the Lacerte PC (REGRESSION_CHECKLIST "FP-2 live items"); while off, live detail writes return 9202. |
@@ -250,7 +277,7 @@ The server registers **54 MCP tools**, grouped below by the same categories `lac
 | `lacerte_session_status` | none | Snapshot of mode, registration, 24h expiry, active context, `nextSteps[]` hints. Zero wire I/O — call first. |
 | `lacerte_set_context` | `dataPath`, `module`, `taxYear?`, `readOnly?` | Set the active (dataPath, taxYear, module) triple; `readOnly: true` blocks all writes with 9001. |
 | `lacerte_list_modules` | none | The 9-module catalog (I/C/P/S/F/R/T/N/B) with names + ODBC ReturnType strings. |
-| `lacerte_list_datapaths` | none | Discover `{YY}Tax\{Module}Data` folders under `LACERTE_DATA_ROOT` (fallback `C:\Lacerte`). |
+| `lacerte_list_datapaths` | none | Discover `{YY}Tax\{Module}Data` folders under `LACERTE_DATA_ROOT` (fallback `C:\Lacerte`): `rows`, the only folders `lacerte_set_context` accepts. Live: `configured` lists the folders Lacerte's own settings name, `underRoot: false` for any outside the data root (then `hint` says not to read until the operator fixes the data root). |
 | `lacerte_can_use_new_apis` | `taxYear`, `module` | Whether (taxYear, module) supports TY21+ `UpdateTaxReturn`; cached per pair. |
 | `lacerte_health` | none | Health probe: `{ mode, status }` plus `{ heartbeatPath, heartbeatSeconds }` when the heartbeat writer is enabled. |
 
@@ -406,6 +433,8 @@ The `origin` field is either:
 - `"sdk"` — codes **0–204**, real Lacerte SDK TAPIStatus (0–28) or TPSDKStatus (200–204) state. Look up the code in Intuit's SDK documentation; remediation is **operator-side** (the operator typically needs to fix something in Lacerte itself, re-auth, or correct a tax-data input).
 - `"synthetic"` — codes **9001–9299**, minted by this MCP **before** any SDK call. Pre-flight validation (9001–9099), auth lifecycle (9100–9199), or COM bridge / runtime (9200–9299). Remediation is usually **MCP-side** (fix the tool call args, flip a server config flag, or run a CLI command like `lacerte-mcp register`).
 
+**9206 DataReadTimeout**: a live read did not finish within `LACERTE_READ_TIMEOUT_SECONDS` (default 120); try again, and if it repeats ask the operator to run `lacerte-mcp doctor` (the data share may be slow or down).
+
 Two codes belong to the approval workflow: **9023 ApprovalRequired** (a direct write tool was called while `LACERTE_REQUIRE_APPROVAL=1`; put the entry in a proposal) and **9024 ProposalConflict** (the proposal's status or version doesn't allow that step, e.g. editing a submitted proposal or committing one that changed after approval; also a missing / wrong / locked approval PIN, with `context.pinCheck`, and a commit refused because the client in the return no longer matches the approved one).
 
 Call the `lacerte_return_codes` tool for the full code catalog with names, severities, user messages, remediation strings, and the same `origin` discriminator per code. See `DECISIONS.md` 2026-05-30 "Synthetic statusCode range" + 2026-05-30 "Error envelope carries `origin` discriminator" for the design rationale.
@@ -427,6 +456,7 @@ TL;DR:
 | `lacerte-mcp field-access {set,list,discover}` | Manage the per-field access map. `discover` exits 3 with a pointer to the standalone `LacertMCP.FieldAccessDumper.exe`. |
 | `lacerte-mcp doctor` | Pre-flight probes for the install; exit 0/1/2 contract (3 reserved for "not implemented here", see `field-access discover`). |
 | `lacerte-mcp default-year [--data-root <path>] [--installed]` | Show the tax year `register`, `login` and the server sign in for when none is named, and where it comes from. `--installed` prints only the newest Lacerte year installed under the data root (exit 1 when none is found). |
+| `lacerte-mcp data-root [--from-lacerte \| --set <folder>] [--no-restart] [--tax-year Y] [--verbose]` | Show the always-on server's data root and the data folders Lacerte's own settings name, whether they agree, and which copy is older (exit 1 when the data root is not Lacerte's folder). `--from-lacerte` / `--set` change it (a mapped drive is stored as `\\server\share`, with `LACERTE_ALLOW_UNC=1` for a network root) in `install.json` and the Startup launcher, then restart the server; no Administrator needed. `--lacerte-root` and `--to-unc <path>` print one line for the installer. |
 | `lacerte-mcp sdk-inspect [--factories] [--out <file>]` | Print what the installed Lacerte SDK really exposes: the COM names it registered, its assemblies, and every public type with its methods, properties and enum values. Type information only (no client data is read, nothing is written). The server calls the SDK by name, so this is the check of those names against a real install; send the output to the developer when `doctor` or `register` fails on the SDK. |
 | `lacerte-mcp detail-restore {list,plan,apply}` | Undo the MCP's own live detail-row writes for a client from its write journal (`<backup>.journal.jsonl` next to the pre-write backup): `plan` shows which journaled rows are still present; `apply --confirm` removes exactly one copy per journaled row and verifies. Rows entered in Lacerte are never touched. ODBC DELETE on the Lacerte driver is unverified: try it on a TEST client first (REGRESSION_CHECKLIST "FP-2 restore live items"). |
 | `lacerte-mcp map-diff {snapshot,compare,record}` | Build the field dictionary on the Lacerte PC: snapshot a test client, enter ONE known value in Lacerte, snapshot again, `compare` shows what changed, `record` saves the mapping (only when exactly one cell or detail row changed). See `src/LacertMCP.Server/Schema/FieldDictionary/README.md`. |
@@ -528,6 +558,8 @@ A server that answers `/healthz` with 503 is **running, not ready**: the row say
 
 A **Startup launcher** row (install-http.ps1 installs) says whether the Startup-folder `LacertMCP.vbs` has the sign-in tax year and a working folder. Launchers written before v0.2.12 lack both, and updates run by older CLIs did not add them; since v0.2.14 the always-on server adds them itself when it starts (they are used from the next Windows sign-in). When it cannot write the file it records why in `%APPDATA%\lacerte-mcp\launcher-patch.txt`, and the row shows that text with what is missing. Fix: `lacerte-mcp setup`, or re-run `install-http.ps1` as Administrator.
 
+A **Lacerte data path** row (Windows) compares the always-on server's data root with the folders Lacerte's own settings name: red when they differ (with which copy is older), when the data root can't be opened from this console, or when a network data root lacks `LACERTE_ALLOW_UNC=1` in the launcher; yellow for a mapped-drive data root (store the network path) or when Lacerte's settings were not found. An **Endpoint access** row (install-http.ps1 installs) reports how the HTTP endpoint is protected: no key or token, per-device grants (listed), and the Tailscale ACL to add; yellow when more than two devices have a grant.
+
 - `0` — every probe green, no warnings.
 - `1` — at least one probe failed (e.g. fresh checkout with no AppID; ODBC DSN missing).
 - `2` — **PARTIAL**: at least one probe warned (advisory — its remediation line is printed) or was skipped (no fails). Skips are the typical off-Windows result since the Windows-only probes can't run; warn-only runs land here too (R6-29 — a warn-only box no longer claims "all probes green" with exit 0).
@@ -574,7 +606,8 @@ The setup involves an interactive Intuit consent dialog, a 24-hour ticket expiry
 - `lacerte_client_check` compares one client's client-list and status rows with those of other clients and lists the columns that are filled for (nearly) all of them but empty for this one (names only, no values). "gaps" points at a record Lacerte has not set up; "nothing found" does not prove Lacerte shows the client.
 
 **Do not** write to a client Lacerte does not show, and do not re-run a create that returned Success (it fails with `DuplicateClient`).
-**Cleanup:** the office PC has two such records, `ZZTEST1` and `ZZTEST2`. The SDK has no delete call, so the MCP cannot remove them; leave them alone and never reuse their IDs. **Never edit Lacerte's data files by hand** to remove or repair them (for TY2025 Individual that is `PTDATAI25.db`): the MCP never writes those files, and a hand edit can corrupt every return in the file. How to remove them is one of the questions for Intuit ([docs/plans/intuit-question-create-client.md](docs/plans/intuit-question-create-client.md)); until Intuit answers, the only other way is restoring the data folder from a backup taken before the create. Test clients are made by hand in Lacerte (`ZZTEST3`).
+**Round 5 caveat (2026-12):** the office PC's Lacerte keeps its data on a file server (`B:\…`), while the MCP was set to `C:\Lacerte`, an old local copy. `ZZTEST1` and `ZZTEST2` were most likely created in that copy, which Lacerte does not use, and that alone would explain why Lacerte did not show them. So the conclusion above is unproven: the SDK create is retested against Lacerte's real data folder (operator-run, `install-http.ps1 -AllowSdkCreate`, one client) before anything goes to Intuit, and live creates stay off until then.
+**Cleanup:** the office PC has two such records, `ZZTEST1` and `ZZTEST2` (most likely in the old `C:\Lacerte` copy, not in Lacerte's data). The SDK has no delete call, so the MCP cannot remove them; leave them alone and never reuse their IDs. **Never edit Lacerte's data files by hand** to remove or repair them (for TY2025 Individual that is `PTDATAI25.db`): the MCP never writes those files, and a hand edit can corrupt every return in the file. How to remove them is one of the questions for Intuit ([docs/plans/intuit-question-create-client.md](docs/plans/intuit-question-create-client.md)); until Intuit answers, the only other way is restoring the data folder from a backup taken before the create. Test clients are made by hand in Lacerte (`ZZTEST3`).
 
 ### `lacerte-mcp register` exits 2 with `PARTIAL` on stderr
 
@@ -623,6 +656,12 @@ The setup involves an interactive Intuit consent dialog, a 24-hour ticket expiry
 - **Fix (verify-then-refresh):**
   1. **Verify the write actually landed via the MCP.** Call `lacerte_client_read` or `lacerte_table_read` (whichever covers the field you wrote) against the same client and field. If the MCP read returns the new value, the write succeeded and the Lacerte UI is just stale — proceed to step 2. If the read still shows the old value, the write itself failed silently (escalate — check the wire log when `LACERTE_DEBUG_WIRE=1`).
   2. **Refresh the Lacerte UI.** In Lacerte, **File → Close Client** and reopen the client, or restart Lacerte. The editor will reread from disk and surface the new value.
+
+### The data root is not where Lacerte keeps its data
+
+**Symptom:** a client added in Lacerte is not found; reads show old data; `lacerte_set_context` answers `9013 InvalidDataPath` ("outside LACERTE_DATA_ROOT" or "UNC path rejected") for the folder Lacerte uses; doctor's **Lacerte data path** row is red.
+**Cause:** Lacerte's data is on a file server (often a mapped drive), and the MCP's data root points at another folder, typically an old copy in `C:\Lacerte`.
+**Fix:** on the Lacerte PC, in a normal PowerShell: `lacerte-mcp data-root` (shows both and which is older), then `lacerte-mcp data-root --from-lacerte` (or `--set \\server\share\Lacerte`). It stores the network path, sets `LACERTE_ALLOW_UNC=1` (network paths only under that root) and restarts the server. Then `lacerte-mcp setup`. Never copy or edit Lacerte's data files to "sync" the two folders.
 
 ### `lacerte_list_datapaths` returns an empty list on a known-good install
 
