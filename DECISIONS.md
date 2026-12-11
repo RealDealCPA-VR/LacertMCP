@@ -1079,7 +1079,7 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - The DELETE and COUNT worked: count 1, 1 row removed in 1.3 s, verified.
 - The sign-in window belonged to a helper process (Intuit's `AccountServer`), so the read stopped at 120 s, and each run left a window open (round 13).
 
-## 2026-12-12 — Round 13: Intuit's sign-in window, the CLI's own sign-in, the installer's data root
+## 2026-12-11 — Round 13: Intuit's sign-in window, the CLI's own sign-in, the installer's data root
 
 **Context:** Run 17b on v0.2.22 passed Stage 5 end to end. Three things were left:
 - Before `lacerte-mcp login`, `detail-restore plan` ran 153 s and stopped at the 120 s limit (exit 5), not at once. The "Sign In" window belonged to Intuit's `AccountServer` (pid 25812), which already had three such windows from earlier runs; the run added a fourth.

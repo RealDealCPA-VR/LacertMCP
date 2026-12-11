@@ -1,6 +1,6 @@
 # Handoff State
 
-## Last Session Summary (2026-12-12, round 13) — Intuit's sign-in window, the CLI's own sign-in, the installer's data root (released as v0.2.23 on 2026-12-12)
+## Last Session Summary (2026-12-11, round 13) — Intuit's sign-in window, the CLI's own sign-in, the installer's data root (released as v0.2.23 on 2026-12-11)
 
 - **Run 17b (v0.2.22) passed Stage 5 end to end:** COUNT 1, DELETE 1 row in 1.3 s, verified; writes off again. The operator pasted what was left:
   1. `plan` stopped at 120 s (exit 5), not at once: the "Sign In" window was Intuit's `AccountServer`, and every run left one more open;
