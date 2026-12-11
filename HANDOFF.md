@@ -1,5 +1,33 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 14) — amounts Lacerte calculates; compare names the changed column; the W-2 entries ship (released as v0.2.24 on 2026-12-11)
+
+- **The v0.2.23 run mapped W-2 codes 5 and 7.** The operator pasted four items:
+  1. ship `1040.w2.ss_wages` (11:5) and `1040.w2.medicare_wages` (11:7) from the PC's `individual.json`;
+  2. derived 5 / 7 carry `ImportSrc "isCalculated,,,"`, which a typed value clears and the MCP can't set: warn or skip?
+  3. `map-diff compare` printed "Amount 123457 -> 123457" without naming the column;
+  4. brief: Ctrl+A adds a form instance.
+- **Item 1:** the operator pasted the PC's `individual.json`. `1040.w2.wages` (11:3), `1040.w2.ss_wages` (11:5) and `1040.w2.medicare_wages` (11:7) were added to `src/LacertMCP.Server/Schema/FieldDictionary/individual.json` as pasted, except `verifiedOn`: "TY2025 on the Lacerte PC, 2026-12-11", with no machine name. On `update` the release's copy wins for the same id (`FieldDictionaryMerge`). The dictionary README, README, manual and brief Stage 5 intro are updated; `FieldDictionaryLoaderTests` pins all four entries.
+- **Item 2:** a new status, `9029 FieldCalculatedByLacerte`.
+  - Code: `DetailRowWriter.IsCalculated` / `CalculatedRowAt` / `RefuseOverCalculated`.
+  - Live: checked in the dry run (`LivePreviewDetailRow` now reads the series' rows) and in the commit (after the baseline read, before the backup).
+  - Sim: checked on append, in `ApplySimDetailWriteWithUndo`.
+  - Catalog, README tool row, SKILL and manual tables, and the return-entry prompt (W-2 boxes 3 / 5) are updated.
+- **Item 3:** `MapDiffCommand.DescribeColumnChanges` writes a "changed:" line under each changed detail row and in "Also changed" / "Left out". `DescribeDetail` shows ImportSrc when it is set.
+- **Item 4:** brief "Hands-off runs" has the Ctrl+A note. Stage 6 item 4 now covers the ImportSrc flag, restoring Lacerte's calculation, and 9029.
+- **Tests:**
+  - new `Session/Round14Tests.cs`: the flag, the place, live dry and real refused with nothing run, a new instance allowed, sim parity, the catalog, the compare text;
+  - `LiveDetailWriteTests.DryRun_…` now expects one SELECT, still no worker or backup.
+- **Docs:** DECISIONS round 14, REGRESSION_CHECKLIST round-14 items (round-13 codes 5/7 checked), Todo, README status v0.2.24.
+- **Next:**
+  1. Released as v0.2.24 (the two root report/brief files stay untracked).
+  2. Then write a round-14 PC prompt: update; a 9029 dry run on W-2 #1; a bulk write of codes 3 / 5 / 7 on a new W-2 and its undo (writes on, then off).
+
+### Verify Before Continuing (round 14)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2774 passed, 11 skipped, 0 failed (two runs).
+
 ## Last Session Summary (2026-12-11, round 13) — Intuit's sign-in window, the CLI's own sign-in, the installer's data root (released as v0.2.23 on 2026-12-11)
 
 - **Run 17b (v0.2.22) passed Stage 5 end to end:** COUNT 1, DELETE 1 row in 1.3 s, verified; writes off again. The operator pasted what was left:

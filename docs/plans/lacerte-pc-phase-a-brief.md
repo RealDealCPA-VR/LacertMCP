@@ -30,6 +30,7 @@ When you drive Lacerte's screens yourself (screen control) instead of asking the
   - ending the TeamViewer session locked the PC once ("Lock remote computer" on session end).
 
   What worked: OPERATOR sets TeamViewer's lock on session end to Never, disconnects TeamViewer, and drives the session over Claude Remote Control. Ask for that before a hands-off run.
+- **Ctrl+A in Lacerte adds a form instance** (on the W-2 screen, a new W-2). It is not "select all". Don't press it to select a field's text: select with the mouse or Shift+arrow keys. If an extra instance appears, tell the operator. Don't try to remove it yourself.
 - **The Intuit sign-in lasts 24 hours** and must be renewed by a person: the operator runs `lacerte-mcp setup` (or `lacerte-mcp login`) and finishes the Intuit window. Check `/healthz` ("Lacerte sign-in") before a long run, and stop and ask when it says the sign-in has run out. Never type the operator's Intuit password.
 - **The server's sign-in is not the CLI's.** "Lacerte sign-in" on the control page is the server's. `lacerte-mcp` commands that read Lacerte (`map-diff snapshot`, `detail-restore plan / apply`, `lock-check`) need a sign-in of their own: in Run 17b the control page said "Signed in (23 h left)" while they needed `lacerte-mcp login`. Since v0.2.23 the control page and `doctor` show it on a row of its own, "CLI sign-in (lacerte-mcp)" (`doctor` tries a one-row read). Check that row before the CLI steps.
 
@@ -108,7 +109,7 @@ If item 5 returns anything other than `verified: true`: record the full response
 
 ## Stage 5: map one line, write one amount, undo it
 
-Live amount writes are refused unless the target is in the field dictionary, and the release ships only the taxpayer first name (`C1_2`). So one amount mapping is recorded first.
+Live amount writes are refused unless the target is in the field dictionary. Since v0.2.24 the release ships the W-2's wages, Social Security wages and Medicare wages (Series 11 Codes 3, 5 and 7, TY2025, recorded on the office PC). On another PC or tax year, record the wages mapping first anyway: it confirms the code. Recording the same mapping again only merges it.
 
 1. Snapshot (`<dataPath>` is the Individual data folder from Stage 3; work in an empty scratch folder):
 
@@ -187,7 +188,15 @@ One exception: a `9102 IdempotencyConflict` is refused before anything is sent t
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.medicare_wages --concept "W-2 box 5 Medicare wages" --form W-2 --line 5 --expect 121001 --code 11:7 --screen "<screen title>" --label "<field label>"
    ```
 
-   Use the codes F1 shows if they differ. Record both outputs. Then OPERATOR types both fields back to `123457` and closes the client. Delete the two snapshots.
+   Use the codes F1 shows if they differ. Record both outputs. The compare shows each change with the column that changed (since v0.2.24). For codes 5 and 7 that is `ImportSrc "isCalculated,,," -> (blank)`: Lacerte had calculated them from the wages, and a typed amount clears that flag.
+
+   Then OPERATOR deletes what they typed in both fields and closes the client. Then:
+   - Does Lacerte fill in 123457 again by itself? A snapshot shows whether ImportSrc says `isCalculated` again.
+   - If not, OPERATOR types `123457` in both. Record which it was.
+
+   Delete the snapshots.
+
+   Writing codes 5 and 7: since v0.2.24 a detail write is refused (`9029 FieldCalculatedByLacerte`, dry run included) where Lacerte calculates the amount on that form, as on a hand-entered W-2. A detail write only adds rows and can't set the flag back. A W-2 the MCP adds (a new Prefix) has no calculated rows, so its codes 3, 5 and 7 can all be written.
 
 ## Report format
 

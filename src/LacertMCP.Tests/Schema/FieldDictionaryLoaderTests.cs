@@ -172,8 +172,9 @@ namespace LacertMCP.Tests.Schema
         {
             // Inventing field / detail codes is forbidden: a file ships only
             // entries recorded with map-diff on the Lacerte PC. Round 8: the
-            // Individual taxpayer first name (C1_2, TY2025); every other
-            // module ships empty.
+            // Individual taxpayer first name (C1_2, TY2025); round 14: W-2
+            // boxes 1, 3 and 5 (Series 11 Codes 3, 5, 7); every other module
+            // ships empty.
             var root = FieldDictionaryLoader.GetRoot();
             Assert.True(Directory.Exists(root), "dictionary folder missing from build output: " + root);
             foreach (var m in Modules.All)
@@ -196,7 +197,12 @@ namespace LacertMCP.Tests.Schema
                     continue;
                 }
 
-                var e = Assert.Single(loaded.Entries);
+                Assert.Equal(new[] { "1040.taxpayer_first_name", "1040.w2.medicare_wages", "1040.w2.ss_wages", "1040.w2.wages" },
+                    loaded.Entries.Select(x => x.Id).ToArray());
+                // No machine name in the public repo.
+                Assert.All(loaded.Entries, x => Assert.StartsWith("TY2025 on the Lacerte PC, ", x.VerifiedOn));
+
+                var e = loaded.Entries[0];
                 Assert.Equal("1040.taxpayer_first_name", e.Id);
                 Assert.Equal(FieldDictionaryLoader.KindField, e.Kind);
                 Assert.Equal(1, e.Table);

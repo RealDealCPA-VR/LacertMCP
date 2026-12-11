@@ -403,8 +403,10 @@ namespace LacertMCP.Tests.Session
         // ---------------------------------------------------------------
 
         [Fact]
-        public async Task DryRun_Enabled_ValidatesOnly_NeverSpawns_NoReadNoBackup()
+        public async Task DryRun_Enabled_ValidatesOnly_NeverSpawns_ReadsOnly_NoBackup()
         {
+            // Round 13 — a dry run now reads the rows (one SELECT) to refuse what the
+            // real write would: an amount Lacerte calculates at that place (9029).
             var db = new FakeDetailDb();
             db.For("SMIT");
             var runner = new FakeDetailWriteRunner();
@@ -417,7 +419,8 @@ namespace LacertMCP.Tests.Session
             Assert.Null(outcome.Snapshot);
             Assert.Contains("Dry run", outcome.VerificationNote);
             Assert.Empty(runner.Calls);
-            Assert.Empty(db.Sql);
+            Assert.All(db.Sql, sql => Assert.StartsWith("SELECT", sql.TrimStart(), StringComparison.OrdinalIgnoreCase));
+            Assert.Single(db.Sql);
             Assert.Empty(Directory.GetFiles(_dir));
         }
 

@@ -201,6 +201,15 @@ namespace LacertMCP.Server.Errors
         // Context carries {clientNumber, lockFile}.
         public const int ClientOpenInLacerte = 9028;
 
+        // 9029 — round 13: Lacerte calculates the amount at that place on the form
+        // (the row's ImportSrc says "isCalculated", e.g. a W-2's Social Security and
+        // Medicare wages, which follow its wages). Detail writes only add rows, so
+        // a write would put a second row next to Lacerte's, and ImportSrc is read-only,
+        // so the calculation could not be turned back on. Checked before anything is
+        // sent to Lacerte, dry run included. Context carries {clientNumber, series,
+        // prefix, code, suffix, calculatedAmount, importSrc, reason}.
+        public const int FieldCalculatedByLacerte = 9029;
+
         // ---- 9100–9199: auth lifecycle ----
         // 9101 reserved for the architecture-doc cross-reference (re-auth surfacing path).
         // 9102 idempotency-conflict per session manager design in Todo.md task #31.
@@ -412,6 +421,12 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "The client is open in Lacerte (its lock file is next to the data), so nothing was written: a write now would race Lacerte's own save of the return.",
                 "Ask the operator to close the client in Lacerte (on every PC that has it open), then try again. If no one has it open, the operator opens and closes the client in Lacerte once; never delete Lacerte's files."),
+
+            [FieldCalculatedByLacerte] = new StatusInfo(
+                "FieldCalculatedByLacerte",
+                Severity.Error,
+                "Lacerte calculates this amount on this form (its row's ImportSrc says isCalculated): it follows another entry, as a W-2's Social Security and Medicare wages follow its wages. A detail write only adds rows, so it would put a second row next to Lacerte's, and the calculation could not be turned back on. Nothing was written.",
+                "If the source document's amount equals what Lacerte shows (context.calculatedAmount), leave it: there is nothing to write. If it differs, ask the operator to type the amount on that form in Lacerte (typing it is how Lacerte stops calculating it). A new form instance (a Prefix with no rows yet) is not affected."),
 
             [ReAuthRequired] = new StatusInfo(
                 "ReAuthRequired",

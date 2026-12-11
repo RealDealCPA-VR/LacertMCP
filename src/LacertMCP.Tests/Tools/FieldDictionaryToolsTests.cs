@@ -47,22 +47,28 @@ namespace LacertMCP.Tests.Tools
         }
 
         [Fact]
-        public async Task ShippedIndividualDictionary_HoldsTheVerifiedFirstName()
+        public async Task ShippedIndividualDictionary_HoldsTheVerifiedEntries()
         {
-            // Round 8: the one entry recorded with map-diff on the Lacerte PC.
+            // Entries recorded with map-diff on the Lacerte PC, all TY2025:
+            // round 8 the taxpayer first name (C1_2); round 14 W-2 boxes 1, 3
+            // and 5 (Series 11 Codes 3, 5, 7).
             FieldDictionaryLoader.ReloadCaches();
             var r = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I"));
-            Assert.Equal(1, r.GetProperty("count").GetInt32());
-            Assert.Equal(1, r.GetProperty("totalEntries").GetInt32());
-            var e = Assert.Single(r.GetProperty("entries").EnumerateArray());
-            Assert.Equal("1040.taxpayer_first_name", e.GetProperty("id").GetString());
-            Assert.Equal("C1_2", e.GetProperty("field").GetString());
+            Assert.Equal(4, r.GetProperty("count").GetInt32());
+            Assert.Equal(4, r.GetProperty("totalEntries").GetInt32());
+            var entries = r.GetProperty("entries").EnumerateArray().ToArray();
+            Assert.Equal(new[] { "1040.taxpayer_first_name", "1040.w2.medicare_wages", "1040.w2.ss_wages", "1040.w2.wages" },
+                entries.Select(x => x.GetProperty("id").GetString()).ToArray());
+            Assert.Equal("C1_2", entries[0].GetProperty("field").GetString());
             Assert.False(r.TryGetProperty("note", out _));
             Assert.False(r.TryGetProperty("loadError", out _));
 
+            var w2 = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", search: "W-2"));
+            Assert.Equal(3, w2.GetProperty("count").GetInt32());
+
             var other = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", taxYear: 2024));
             Assert.Equal(0, other.GetProperty("count").GetInt32());
-            Assert.Equal(1, other.GetProperty("totalEntries").GetInt32());
+            Assert.Equal(4, other.GetProperty("totalEntries").GetInt32());
         }
 
         [Theory]

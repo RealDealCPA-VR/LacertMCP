@@ -220,7 +220,13 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-13 live items (v0.2.23; none verified on the Lacerte PC yet)
+### Round-14 live items (v0.2.24; none verified on the Lacerte PC yet)
+
+- [ ] `lacerte_detail_write` dry run of code 5 on the hand-entered W-2 (#1, Lacerte calculates it) → `9029 FieldCalculatedByLacerte` with `calculatedAmount`; on a new W-2 (Prefix 2) → passes.
+- [ ] `map-diff compare` of a typed-over calculated amount prints `changed: ImportSrc "isCalculated,,," -> (blank)`.
+- [ ] The shipped `1040.w2.ss_wages` / `1040.w2.medicare_wages` entries load on the PC after `update` (no conflict file).
+
+### Round-13 live items (v0.2.23; run on the Lacerte PC)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 13).
 
@@ -230,7 +236,7 @@ Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 
 - [ ] The control page's "CLI sign-in (lacerte-mcp)" row shows `lacerte-mcp login` and the last read.
 - [ ] `field-access list --module I --table 1` shows `C1_2` writable; `update --schedule off` with no task says "nothing … to remove", exit 0.
 - [ ] `lock-check` in four states (client list, client open, just saved, closed again): results recorded; a "not signed in" result is never reported as Lacerte holding the file.
-- [ ] W-2 codes 5 and 7 recorded (`1040.w2.ss_wages`, `1040.w2.medicare_wages`).
+- [x] W-2 codes 5 and 7 recorded (`1040.w2.ss_wages`, `1040.w2.medicare_wages`). Lacerte marks them `isCalculated` when it derives them: round 14.
 - [ ] A re-run of the installer without `-DataRoot` keeps the saved data root and asks nothing.
 
 ### Round-12 live items (v0.2.22; run on the Lacerte PC, Run 17b)

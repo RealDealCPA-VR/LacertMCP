@@ -509,6 +509,7 @@ Step 6 — Build a proposal (nothing is written to the return yet)
   • Create it with `lacerte_proposal_create` (client number; it uses the active context; title e.g. ""1040 {titleYear} from <source>"").
   • Work through the inventory one document at a time. For every box or line that has a value, find the dictionary entry by concept, form and box / line.
   • One line per box per document: three W-2s are three sets of lines, never one total. Do not add, net, annualize or round: enter the figure as printed and let Lacerte do the math.
+  • A W-2 added by these lines (a new form instance) gets only the boxes you give it: Lacerte does not fill boxes 3 and 5 (Social Security and Medicare wages) from box 1 then, so give them as printed when the dictionary maps them. On a W-2 already entered in Lacerte, an amount Lacerte calculates is refused (`9029 FieldCalculatedByLacerte`): if the document differs from it, make it a manual item for the preparer.
   • On a joint return set the detail row's `tsj` (Taxpayer / Spouse / Joint) from who the document belongs to on the inventory; if you can't tell whose it is, ask. State amounts (W-2 boxes 15–17, state withholding on a 1099) carry the `stateAbbrev`.
   • Use the employer's or payer's name as the detail `description`, so the preparer can match the row to the document.
 {ProposalLineRules}

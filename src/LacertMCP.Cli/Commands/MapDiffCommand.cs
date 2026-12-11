@@ -836,6 +836,7 @@ namespace LacertMCP.Cli.Commands
             {
                 w.WriteLine($"  detail changed: {DescribeDetail(d.Before!)}");
                 w.WriteLine($"              ->  {DescribeDetail(d.After!)}");
+                w.WriteLine($"              changed: {DescribeColumnChanges(d.Before!, d.After!)}");
             }
             if (diff.Dropped.Count > 0)
             {
@@ -855,8 +856,7 @@ namespace LacertMCP.Cli.Commands
             var d = x.Detail!;
             if (d.Before != null && d.After != null)
             {
-                return "detail changed: " + DescribeDetail(d.Before) + " -> Amount " + Show(d.After.Amount) +
-                       " Description " + (d.After.Description.Length == 0 ? "(blank)" : "\"" + d.After.Description + "\"");
+                return "detail changed: " + DescribeDetail(d.Before) + "; changed: " + DescribeColumnChanges(d.Before, d.After);
             }
             return d.After != null ? "detail added: " + DescribeDetail(d.After) : "detail removed: " + DescribeDetail(d.Before!);
         }
@@ -916,12 +916,46 @@ namespace LacertMCP.Cli.Commands
             if (d.CityAbbr.Length > 0) sb.Append($" City {d.CityAbbr}");
             if (d.Tsj.Length > 0) sb.Append($" TSJ {d.Tsj}");
             if (d.Source.Length > 0) sb.Append($" Source {d.Source}");
+            if (d.ImportSrc.Length > 0) sb.Append($" ImportSrc \"{d.ImportSrc}\"");
             sb.Append($" Amount {Show(d.Amount)}");
             sb.Append($" Description {(d.Description.Length == 0 ? "(blank)" : "\"" + d.Description + "\"")}");
             return sb.ToString();
         }
 
         private static string Show(string? v) => v == null ? "(null)" : v.Length == 0 ? "(blank)" : v;
+
+        /// <summary>
+        /// Round 13 — which columns of a changed detail row changed, by name. On the
+        /// office PC compare printed "Amount 123457 -> 123457" for a row whose only
+        /// change was ImportSrc ("isCalculated,,," -> blank: Lacerte's calculated
+        /// value became a typed one), so the change looked like nothing.
+        /// </summary>
+        internal static string DescribeColumnChanges(SnapshotDetailRow before, SnapshotDetailRow after)
+        {
+            static string Q(string? v) => v == null ? "(null)" : v.Length == 0 ? "(blank)" : "\"" + v + "\"";
+            var parts = new List<string>();
+            void Col(string name, string? b, string? a, bool quote = true)
+            {
+                if (string.Equals(b, a, StringComparison.Ordinal)) return;
+                parts.Add(name + " " + (quote ? Q(b) : Show(b)) + " -> " + (quote ? Q(a) : Show(a)));
+            }
+            Col("StateAbbr", before.StateAbbr, after.StateAbbr);
+            Col("CityAbbr", before.CityAbbr, after.CityAbbr);
+            Col("Source", before.Source, after.Source);
+            Col("TSJ", before.Tsj, after.Tsj);
+            Col("ImportSrc", before.ImportSrc, after.ImportSrc);
+            Col("Amount", before.Amount, after.Amount, quote: false);
+            Col("Description", before.Description, after.Description);
+            if (parts.Count == 0) return "no column differs";
+            var text = string.Join("; ", parts);
+            var wasCalculated = DetailRowWriter.IsCalculated(before.ImportSrc);
+            var isCalculated = DetailRowWriter.IsCalculated(after.ImportSrc);
+            if (wasCalculated && !isCalculated)
+                text += " (Lacerte's calculated flag was cleared: the amount is now a typed one and no longer follows what it was calculated from)";
+            else if (!wasCalculated && isCalculated)
+                text += " (Lacerte now calculates this amount)";
+            return text;
+        }
 
         private static string Describe(ClientSnapshot s) => $"module {s.Module}, TY{s.TaxYear}, client {s.Client}, tables {s.TableForm}";
 

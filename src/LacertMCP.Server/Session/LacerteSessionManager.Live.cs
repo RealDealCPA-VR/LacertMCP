@@ -988,6 +988,19 @@ namespace LacertMCP.Server.Session
             DetailRowWriter.RequireLiveSuffix(row);
             RequireDictionaryDetail(ctx, row);
             DetailRowWriter.BuildInsertSql(key, row);
+            // Round 13 — a dry run refuses what the real write would (9029): read
+            // this series' rows for an amount Lacerte calculates at that place.
+            IReadOnlyList<DetailRow> existing;
+            try
+            {
+                existing = LiveReadDetail(ctx, key,
+                    int.TryParse(row.Series, NumberStyles.Integer, CultureInfo.InvariantCulture, out var series) ? series : (int?)null);
+            }
+            catch (LacerteSDKError ex) when (ex.StatusCode == StatusCodes.DBNotSupported)
+            {
+                existing = Array.Empty<DetailRow>();
+            }
+            DetailRowWriter.RefuseOverCalculated(key, row, existing);
             return new DetailWriteOutcome(StatusCodes.Success, KnownDetailSnapshot(ctx, key), null,
                 "Dry run: the row passed validation and the INSERT was built; nothing was written and no backup was taken.");
         }
@@ -1031,6 +1044,10 @@ namespace LacertMCP.Server.Session
                     c["reason"] = "Refused before writing: the client's detail rows could not be read, so no backup or read-back baseline could be taken. Nothing was written. (" + ex.StatusName + ")";
                     throw new LacerteSDKError(ex.StatusCode, c, ex);
                 }
+
+                // Round 13 — never next to an amount Lacerte calculates (9029):
+                // refused before the backup, so nothing at all happens.
+                DetailRowWriter.RefuseOverCalculated(key, row, before);
 
                 // 2. Backup before the first write to this client in this process.
                 var snapshot = EnsureDetailSnapshot(ctx, key, before);

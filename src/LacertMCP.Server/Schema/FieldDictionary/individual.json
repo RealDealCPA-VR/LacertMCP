@@ -19,6 +19,66 @@
       ],
       "verifiedOn": "TY2025 on the Lacerte PC, 2026-12-10",
       "source": "map-diff"
+    },
+    {
+      "id": "1040.w2.medicare_wages",
+      "concept": "W-2 box 5 Medicare wages",
+      "form": "W-2",
+      "line": "5",
+      "kind": "detail",
+      "series": 11,
+      "code": 7,
+      "suffix": 1000,
+      "needsSubclient": false,
+      "needsState": true,
+      "dataType": "amount",
+      "screen": "10 Wages, Salaries, Tips",
+      "label": "(5) Medicare wages and tips",
+      "taxYears": [
+        2025
+      ],
+      "verifiedOn": "TY2025 on the Lacerte PC, 2026-12-11",
+      "source": "map-diff"
+    },
+    {
+      "id": "1040.w2.ss_wages",
+      "concept": "W-2 box 3 Social Security wages",
+      "form": "W-2",
+      "line": "3",
+      "kind": "detail",
+      "series": 11,
+      "code": 5,
+      "suffix": 1000,
+      "needsSubclient": false,
+      "needsState": true,
+      "dataType": "amount",
+      "screen": "10 Wages, Salaries, Tips",
+      "label": "(3) Social security wages",
+      "taxYears": [
+        2025
+      ],
+      "verifiedOn": "TY2025 on the Lacerte PC, 2026-12-11",
+      "source": "map-diff"
+    },
+    {
+      "id": "1040.w2.wages",
+      "concept": "W-2 box 1 wages",
+      "form": "W-2",
+      "line": "1",
+      "kind": "detail",
+      "series": 11,
+      "code": 3,
+      "suffix": 1000,
+      "needsSubclient": false,
+      "needsState": true,
+      "dataType": "amount",
+      "screen": "10 Wages, Salaries, Tips",
+      "label": "(1) Wages, tips, etc. (Ctrl+E if multi-state)",
+      "taxYears": [
+        2025
+      ],
+      "verifiedOn": "TY2025 on the Lacerte PC, 2026-12-11",
+      "source": "map-diff"
     }
   ]
 }

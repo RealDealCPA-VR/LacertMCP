@@ -2,7 +2,14 @@
 
 FP-3 of `docs/plans/filing-preparation.md`. Maps tax concepts ("1120 gross receipts", "1065 guaranteed payments", K-1 boxes) to where Lacerte stores them: a DATA1–DATA4 column or a detail-file Series/Code. Claude reads it through the `lacerte_field_dictionary(module, search?, taxYear?)` tool.
 
-**A file ships only entries recorded on the Lacerte PC.** Since v0.2.18 `individual.json` ships one: `1040.taxpayer_first_name` (DATA1 `C1_2`, TY2025, screen "1 - Client Information", label "Taxpayer first name", 20 characters), recorded with `map-diff record` on 2026-12-10. Every other file ships with zero entries. An entry is added only after the mapping has been observed with `lacerte-mcp map-diff` (below), and is shipped exactly as `record` wrote it (the PC's machine name is left out of `verifiedOn`). An `update` then reports the PC's own copy as "now shipped by the release". Never add an entry from memory, a forum post or a guess: a wrong field or code makes Claude write the wrong cell on a real return.
+**A file ships only entries recorded on the Lacerte PC.** `individual.json` ships four, all TY2025:
+- since v0.2.18, `1040.taxpayer_first_name` (DATA1 `C1_2`, screen "1 - Client Information", label "Taxpayer first name", 20 characters), recorded with `map-diff record` on 2026-12-10;
+- since v0.2.24, the W-2's boxes 1, 3 and 5, recorded on 2026-12-11. They are detail rows on screen "10 Wages, Salaries, Tips", Series 11, Suffix 1000, every W-2 (no Prefix):
+  - `1040.w2.wages`: Code 3, "(1) Wages, tips, etc. (Ctrl+E if multi-state)";
+  - `1040.w2.ss_wages`: Code 5, "(3) Social security wages";
+  - `1040.w2.medicare_wages`: Code 7, "(5) Medicare wages and tips".
+
+Every other file ships with zero entries. An entry is added only after the mapping has been observed with `lacerte-mcp map-diff` (below), and is shipped exactly as `record` wrote it (the PC's machine name is left out of `verifiedOn`). An `update` then reports the PC's own copy as "now shipped by the release". Never add an entry from memory, a forum post or a guess: a wrong field or code makes Claude write the wrong cell on a real return.
 
 ## Files
 

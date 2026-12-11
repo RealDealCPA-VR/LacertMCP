@@ -1110,4 +1110,27 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** that closing the `AccountServer` window ends the driver's wait (if not, the process still ends); that `lacerte-mcp login` is what signs the CLI in (Run 17b suggests so).
 
+## 2026-12-11 — Round 14: amounts Lacerte calculates (W-2 codes 5 and 7); compare names the changed column
+
+**Context:** the v0.2.23 run mapped W-2 codes 5 and 7 (`1040.w2.ss_wages`, `1040.w2.medicare_wages`).
+- When Lacerte derives them from the wages, their rows carry `ImportSrc = "isCalculated,,,"`.
+- A typed value clears that flag, and the MCP can't set it back (ImportSrc is read-only).
+- `map-diff compare` printed "Amount 123457 -> 123457" for a row whose only change was that flag.
+
+**Chosen:**
+- **Refuse, don't warn:** a detail write where a row at the same place (Series, Prefix, Code, Suffix; State / City where both name one) has `isCalculated` is refused with the new `9029 FieldCalculatedByLacerte`.
+  - The check runs before the backup, and in the dry run too: the live dry run now reads that series' rows.
+  - Simulation does the same for appends.
+  - Live detail writes only INSERT, so a write there would not replace Lacerte's value. It would put a second row for that field next to it, and the flag could never come back. A warning would still have written that second row.
+  - The context carries `calculatedAmount`. The message says to leave it when the document agrees, and otherwise to have the operator type it in Lacerte.
+- **Not skipped silently:** a bulk write or a proposal line gets the same error. A skip would make the result differ from what was previewed, and would hide a difference from the document.
+- **A W-2 the MCP adds** (a new Prefix) has no calculated rows: Lacerte doesn't fill 5 and 7 for it (Run 15), so writing them there is allowed and is how they get filled. The return-entry prompt now says so.
+- **`map-diff compare`** names every changed column of a changed detail row (`DescribeColumnChanges`), shows ImportSrc when it is set, and says when Lacerte's calculated flag was cleared or set.
+
+**Rejected:**
+- **Writing 5 and 7 from code 3 automatically:** boxes 3 and 5 can differ from box 1.
+- **Refusing every write to a place that already has a typed row** (the append would also duplicate it): the user asked about calculated amounts only. Whether one field can legitimately hold several rows is not known yet, so this is left as a question.
+
+**Shipped entries:** `individual.json` now also ships `1040.w2.wages` (11:3), `1040.w2.ss_wages` (11:5) and `1040.w2.medicare_wages` (11:7). They are copied from the PC's file as the operator pasted it, except `verifiedOn`: "TY2025 on the Lacerte PC, 2026-12-11", because the PC's machine name stays out of the public repo. `update` then reports the PC's copies as now shipped by the release.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

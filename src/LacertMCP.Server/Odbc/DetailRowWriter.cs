@@ -452,6 +452,56 @@ namespace LacertMCP.Server.Odbc
         /// Number of rows in <paramref name="rows"/> equal to <paramref name="written"/>
         /// on every column the INSERT writes (see <see cref="RowMatches"/>).
         /// </summary>
+        /// <summary>Round 13 — the ImportSrc flag Lacerte sets on an amount it calculates ("isCalculated,,,").</summary>
+        public const string CalculatedFlag = "isCalculated";
+
+        /// <summary>Round 13 — ImportSrc carries <see cref="CalculatedFlag"/> (one of its comma-separated parts).</summary>
+        public static bool IsCalculated(string? importSrc)
+            => !string.IsNullOrEmpty(importSrc)
+               && importSrc!.Split(',').Any(t => string.Equals(t.Trim(), CalculatedFlag, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Round 13 — a row Lacerte calculates at the place <paramref name="row"/> would go:
+        /// the same Series, Prefix (form instance), Code and Suffix, and the same State /
+        /// City where both name one. Null when there is none.
+        /// </summary>
+        public static DetailRow? CalculatedRowAt(IEnumerable<DetailRow> rows, DetailRow row)
+        {
+            // The key columns compare as RowMatches does (a blank Prefix / Suffix is 0).
+            static bool SameOrBlank(string? a, string? b)
+                => string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)
+                   || string.Equals(a!.Trim(), b!.Trim(), StringComparison.OrdinalIgnoreCase);
+            return (rows ?? Enumerable.Empty<DetailRow>()).FirstOrDefault(r =>
+                IsCalculated(r.ImportSrc)
+                && IntEquals(row.Series, r.Series, blankMatchesZero: false)
+                && IntEquals(row.Prefix, r.Prefix, blankMatchesZero: true)
+                && IntEquals(row.Code, r.Code, blankMatchesZero: false)
+                && IntEquals(row.Suffix, r.Suffix, blankMatchesZero: true)
+                && SameOrBlank(r.StateAbbr, row.StateAbbr) && SameOrBlank(r.CityAbbr, row.CityAbbr));
+        }
+
+        /// <summary>Round 13 — throws <c>9029 FieldCalculatedByLacerte</c> when Lacerte calculates the amount there.</summary>
+        public static void RefuseOverCalculated(string clientNumber, DetailRow row, IEnumerable<DetailRow> existing)
+        {
+            var calculated = CalculatedRowAt(existing, row);
+            if (calculated == null) return;
+            throw new LacerteSDKError(SyntheticStatusCodes.FieldCalculatedByLacerte, new Dictionary<string, object?>
+            {
+                ["op"] = "WriteDetail",
+                ["clientNumber"] = clientNumber,
+                ["series"] = row.Series,
+                ["prefix"] = row.Prefix,
+                ["code"] = row.Code,
+                ["suffix"] = row.Suffix,
+                ["calculatedAmount"] = calculated.Amount,
+                ["importSrc"] = calculated.ImportSrc,
+                ["reason"] = "Lacerte calculates Series " + row.Series + " Code " + row.Code + " on form instance (Prefix) "
+                    + (string.IsNullOrEmpty(row.Prefix) ? "(blank)" : row.Prefix) + " (it shows "
+                    + (calculated.Amount.HasValue ? calculated.Amount.Value.ToString("0.##", CultureInfo.InvariantCulture) : "no amount")
+                    + "). Writing would add a second row for that amount next to Lacerte's, and the MCP can't turn Lacerte's calculation back on. Nothing was written.",
+            });
+        }
+
         public static int CountMatching(IEnumerable<DetailRow> rows, DetailRow written)
             => rows.Count(r => RowMatches(written, r));
 

@@ -2782,6 +2782,9 @@ namespace LacertMCP.Server.Session
             }
             lock (list)
             {
+                // Round 13 — like live: an appended row never goes next to an
+                // amount Lacerte calculates (9029).
+                if (!replaceIndex.HasValue) Odbc.DetailRowWriter.RefuseOverCalculated(clientNumber, row, list);
                 if (replaceIndex.HasValue)
                 {
                     var i = replaceIndex.Value;
