@@ -220,6 +220,18 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-9 live items (v0.2.19; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp update` to v0.2.19 prints "Now for every instance of the form: 1040.w2.wages (was Prefix 1)", and `lacerte_field_dictionary(I)` shows the entry without `prefix`.
+- [ ] `server-run.json` `settings` and the "Lacerte MCP started" activity detail show `liveDetailWrites=on` after the update.
+- [ ] `/healthz` "Writable fields" counts the detail code ("1 detail code(s) can be written (live detail writes are on)").
+- [ ] A dry-run detail write to an unmapped code returns 9012 whose `userMessage`, `remediation` and `context.reason` all point to the field dictionary / `map-diff record`, not `field-access set`.
+- [ ] Brief Stage 5.7: a second W-2 (Series 11 Code 3 **Prefix 2** Suffix 1000) to `ZZTEST3`: dry run, then real, `verified: true`; Lacerte shows two W-2s and the first is unchanged; replay; detail-restore leaves only the hand-entered W-2.
+- [ ] `update --schedule off` with no task: exit 0, "There is no … scheduled task to remove".
+- [ ] `record` again on the W-2 snapshots: "updated", `C1_G84` in "Left out".
+
 ### Round-8 live items (v0.2.18; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

@@ -51,6 +51,8 @@ namespace LacertMCP.Server.Web
             [JsonPropertyName("pid")] public int Pid { get; set; }
             [JsonPropertyName("version")] public string Version { get; set; } = string.Empty;
             [JsonPropertyName("startedUtc")] public DateTime StartedUtc { get; set; }
+            /// <summary>Round 9 — the startup banner's settings (liveDetailWrites=, requireApproval=, …).</summary>
+            [JsonPropertyName("settings")] public string? Settings { get; set; }
             [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
             [JsonPropertyName("endedUtc")] public DateTime? EndedUtc { get; set; }
             [JsonPropertyName("endReason")] public string? EndReason { get; set; }
@@ -93,7 +95,7 @@ namespace LacertMCP.Server.Web
         /// Starts this run's record. Returns what the activity log should say about
         /// the previous run (title, detail), or null when there is nothing to add.
         /// </summary>
-        public (string Title, string Detail)? Begin(int pid, string version, DateTime nowUtc)
+        public (string Title, string Detail)? Begin(int pid, string version, DateTime nowUtc, string? settings = null)
         {
             lock (_gate)
             {
@@ -105,7 +107,7 @@ namespace LacertMCP.Server.Web
                 {
                     message = Describe(previous, note);
                 }
-                _current = new RunState { Pid = pid, Version = version, StartedUtc = nowUtc, LastSeenUtc = nowUtc };
+                _current = new RunState { Pid = pid, Version = version, StartedUtc = nowUtc, LastSeenUtc = nowUtc, Settings = settings };
                 _lastAliveWriteUtc = nowUtc;
                 Save();
                 return message;

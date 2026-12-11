@@ -114,7 +114,7 @@ namespace LacertMCP.Server.Tools
             // string so the common W-2 happy path can omit them. C# requires
             // defaulted params come last; required params (clientNumber,
             // series, code, amount, description) reorder above.
-            [Description("Prefix (SDK type Integer): blank or a whole number. Defaults to empty.")] string prefix = "",
+            [Description("Prefix (SDK type Integer): the form's instance number: 1 for the first W-2 (or other repeating form) on the return, 2 for a second one. Blank or a whole number; defaults to empty. A dictionary entry without a prefix applies to every instance.")] string prefix = "",
             [Description("Suffix (SDK type Integer; the SDK notes standard fields start at 1000, suffixed fields at 1): blank or a whole number. Defaults to empty.")] string suffix = "",
             // P16-025/P16-045 — operator-facing wire name is `stateAbbrev`
             // (matches every other write tool). DetailRow.StateAbbr (the

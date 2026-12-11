@@ -1,33 +1,36 @@
-# Resume prompt for the agent on the Lacerte PC (round 8: v0.2.18, record the W-2 wages, finish Stage 5, retest the lock)
+# Resume prompt for the agent on the Lacerte PC (round 9: v0.2.19, retry Stage 5.7 as a second W-2)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Your fix brief from the 2026-12-11 run is built into v0.2.18. I'm the operator and I'm at the keyboard.
+Your fix brief from the v0.2.18 run (Stage 5.7 refused with 9012) is built into v0.2.19. I'm the operator and I'm at the keyboard. The PC is as you left it: v0.2.18, live detail writes on, `ZZTEST3` holding the one hand-entered W-2, and your MCP context set read-only.
 
-**What changed in v0.2.18.** None of it has run against a real Lacerte; this run is the first check.
+**What changed in v0.2.19.** None of it has run against a real Lacerte; this run is the first check.
 
-- **`map-diff record --code`.** When one entry changes several detail rows, `--code <series>:<code>` (e.g. `--code 11:3`) records the row you typed the value in. The other changes are listed as "Also changed by this entry" and not recorded. When `record` refuses, it names the `--code` values of the rows that hold `--expect`.
-- **Left out by themselves:**
-  - Lacerte's save counter: Series 95 Code 798 and Series 1 Code 1000110084.
-  - The checksum: Series 1 Code 1000110082.
-  - `C1_42`, next to the Series 95 Code 799 row, `C1_22` and `C1_37` that were already left out.
-- **The first-name entry ships in the release** (`1040.taxpayer_first_name`, DATA1 `C1_2`, TY2025, 20 characters), as `record` wrote it here except that `verifiedOn` no longer names this PC. `update` reports that the release now ships this PC's entry.
-- **`field-access list`** uses the server's own lookup. That is the base map, the year's overlay and the fields recorded with `map-diff`. It marks which fields can be written.
-- **MCP connections:**
-  - An idle connection is kept 24 hours (it was 60 minutes).
-  - A call on a closed connection gets "Session not found" with the reason and what to do.
-- **`update` prints a "Note, data root" line** when the server's data root leaves out folders Lacerte uses.
+- **The Prefix is the form's instance number.**
+  - `map-diff record` no longer stores the Prefix of the row typed. A detail entry then applies to every instance of the form: Prefix 1 is the first W-2, Prefix 2 a second one.
+  - `update` drops the Prefix from detail entries that `record` wrote before v0.2.19. That fixes `1040.w2.wages` here. The update output says so: "Now for every instance of the form: 1040.w2.wages (was Prefix 1)".
+- **The 9012 for a detail row** now says the same thing in `userMessage`, `remediation` and `context.reason`:
+  - the row must be in the verified field dictionary;
+  - which entry nearly matched, and why it didn't;
+  - `map-diff record` adds a code;
+  - `field-access set` does not apply to detail rows.
+- **The startup settings are kept.** The banner line (`liveDetailWrites=`, `requireApproval=`, `sdkCreate=` and the rest) is now also written in two places:
+  - the `settings` value in `%APPDATA%\lacerte-mcp\server-run.json`;
+  - the detail of the "Lacerte MCP started" entry in `%APPDATA%\lacerte-mcp\activity.jsonl`.
+- **`/healthz` "Writable fields"** counts the mapped detail codes too, and says whether live detail writes are on.
+- **`update --schedule off`** with no scheduled task says there is nothing to remove, and exits 0.
+- **`C1_G84`**, Lacerte's save counter (the same count as Series 1 Code 1000110084), is left out by `map-diff record` with the other bookkeeping.
 
-**Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Read its new "Hands-off runs" section if you drive Lacerte's screens yourself. In short:
+**Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Its "Hands-off runs" section applies if you drive Lacerte's screens yourself. In short:
 
 - **Test client only.**
   - Write only to `ZZTEST3`. Never write to `ZZTEST1` or `ZZTEST2`.
   - Never write to, rename or delete a real client's return.
 - **Client data stays on this PC.**
   - No real client's name, SSN, EIN, address, amount or client number goes into the report, or into anything that leaves this PC. Folder paths and counts are fine.
-  - Write `<share>` for the file server's name. Leave out the firm's client count.
+  - Write `<share>` for the file server's name. Leave out the firm's client count and this PC's name.
   - Don't commit, push or open an issue.
 - **Approval PIN and installer switches.**
   - Never set, reset, ask for or type the approval PIN.
@@ -50,78 +53,67 @@ Your fix brief from the 2026-12-11 run is built into v0.2.18. I'm the operator a
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   Record the whole output and the exit code. Expected: "Updated v0.2.17 -> v0.2.18".
-   - Expected about the dictionary: "1 of this PC's dictionary entry is now shipped by the release", plus "Kept …" for any other entries recorded here.
+   Record the whole output and the exit code. Expected:
+   - "Updated v0.2.18 -> v0.2.19".
+   - About the dictionary:
+     - "Kept 1 field-dictionary entry recorded on this PC." (the W-2 wages);
+     - "1 of this PC's dictionary entry is now shipped by the release" (the first name);
+     - "Now for every instance of the form: 1040.w2.wages (was Prefix 1). …".
    - If a "Conflict" line appears, record it word for word.
-   - If a "Note, data root" line appears, record it and leave the data root as it is. I decide separately whether the other return types are needed.
 
-2. Check that the CLI and the server agree.
+2. Check the update kept live detail writes on.
+   1. Read the `settings` value in `%APPDATA%\lacerte-mcp\server-run.json`, and the detail of the newest "Lacerte MCP started" entry in `%APPDATA%\lacerte-mcp\activity.jsonl`. Record the line. It should contain `liveDetailWrites=on`. If it says `off`, stop and tell me.
+   2. Open `/healthz` and record the "Writable fields" line. Expected: "1 field(s) can be written: … 1 detail code(s) can be written (live detail writes are on); other detail codes are refused."
+
+3. Check the entry.
+   1. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`.
+   2. Record the `1040.w2.wages` entry. Expected: Series 11, Code 3, Suffix 1000, and **no** `prefix`.
+   3. If it still has `"prefix": 1`, stop and report.
+
+4. Check the new 9012 wording without writing anything: call `lacerte_detail_write` to `ZZTEST3` with Series 11, **Code 99**, Prefix 2, Suffix 1000, State `US`, amount `1`, `dryRun: true`.
+   - Expected: `9012`.
+   - `userMessage`, `remediation` and `context.reason` should all speak of the field dictionary and `map-diff record`. None should tell you to run `field-access set`.
+   - Record the whole response. (If the context is still read-only you get `9001` instead: do step 5.1 first, then this.)
+
+5. Finish the brief's Stage 5 from step 7.
+   1. Your context is read-only. Call `lacerte_set_context` again for `ZZTEST3`'s Individual folder and year, with `readOnly: false`.
+   2. Brief step 7: `lacerte_detail_write` to `ZZTEST3` as a **second W-2**:
+      - Series 11, Code 3, **Prefix 2**, Suffix 1000, State `US`;
+      - amount `2345.67`, description `MCP TEST`;
+      - an `idempotencyKey`.
+
+      Send it with `dryRun: true` first, then for real. Record both responses in full. Expected: `verified: true` and a `snapshot` path.
+   3. Continue with brief steps 8 (OPERATOR checks the second W-2 in Lacerte, and that the first is unchanged), 9 (same-key replay) and 10 (`detail-restore list` / `plan` / `apply`; OPERATOR confirms only the hand-entered W-2 is left).
+   4. Brief step 11: OPERATOR re-runs the installer with `-LiveDetailWrites:$false`. Then read `server-run.json` again: `liveDetailWrites=off`.
+   5. Call `lacerte_set_context` with `readOnly: true` again.
+
+   Follow the brief's stop rules. If step 7 fails or returns `9022 WriteNotVerified`, record the whole response and have OPERATOR check in Lacerte whether a row landed anyway. Do not retry with a new idempotency key.
+
+6. Small checks.
    1. Run:
 
       ```powershell
-      & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" field-access list --module I --table 1 --year 2025
+      & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off
       ```
 
-      Expected: a `C1_2` line with `effective=ReadWrite` and `writable: screen "1 - Client Information", label "Taxpayer first name", 20 characters`, and a last line `# 1 field(s) can be written here: C1_2.` (or more, if more were recorded).
-   2. Call `lacerte_field_access_map` (module I, table 1, 2025) and compare its `writable` list with the CLI's.
-   3. Record both, and say plainly whether they agree.
+      Expected: exit 0 and "There is no "LacertMCP auto-update" scheduled task to remove: nightly updates were already off." Record the output.
+   2. If the W-2 snapshots (`before.json` / `after.json`) are still here, run the brief's step 4 `record` command again. Expected:
+      - exit 0, "updated '1040.w2.wages'";
+      - the Prefix line;
+      - `C1_G84` in the "Left out" list as a save counter, not in "Also changed".
 
-3. Record the W-2 wages with the snapshots from the 2026-12-11 run (Stage 5.1–5.3, before and after the W-2 entry).
-   - If those files are gone, redo Stage 5.1–5.3 of the brief first.
-   - OPERATOR presses F1 in the Wages field on the W-2 screen. Record what Help shows (expected "Screen 10; Code 3"), and the screen's title and the field's label as Lacerte shows them.
+      Then delete the snapshots, as the brief says.
 
-   1. Without `--code`:
+7. Only if the v0.2.18 run didn't get to them, do these too. They are read-only; skip them if time is short.
+   - **The lock retest.** Read `ZZTEST3` (`lacerte_table_read`, table 1) and run `lacerte-mcp lock-check` with Lacerte (a) at the client list, (b) on another client (opened and closed without changes), and (c) on `ZZTEST3`. Report a table: case, read time, result, lock-check result.
+   - **Print to PDF.** Record `PDFFolder=` from the `[PDF]` section of `%APPDATA%\Lacerte\w25tax.ini`, without changing anything. Then OPERATOR tries:
+     - Client > Export > Export to File… from the client list, with no return open;
+     - Print > Tax Return… with only File (PDF) ticked, after Lacerte has calculated `ZZTEST3`.
 
-      ```powershell
-      & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before "<before file>" --after "<after file>" --id 1040.w2.wages --concept "W-2 box 1 wages" --form W-2 --line 1 --expect 123457 --screen "<screen title>" --label "<field label>"
-      ```
-
-      Expected:
-      - Exit 1, naming `--code 11:3, --code 11:5, --code 11:7`.
-      - No `--ignore` suggestion.
-      - A "Left out" list holding Series 95 Codes 798 and 799, and Series 1 Codes 1000110082 and 1000110084.
-
-      Record the output.
-   2. The same command with `--code 11:3` added. If F1 or the compare output point to a different row, use that series and code, and say why. Expected:
-      - Exit 0, "added '1040.w2.wages' -> detail Series 11 Code 3 Prefix 1 Suffix 1000".
-      - "Also changed by this entry (--code 11:3; not recorded)" listing codes 5, 6, 7, 8, 800, 810 and 850.
-
-      Record the output.
-   3. If the first-name snapshots from the v0.2.16 run are still on this PC, run their `record` again without `--ignore`, with the same `--id`, `--screen`, `--label` and `--expect` as before. Expected:
-      - Exit 0, "updated '1040.taxpayer_first_name'".
-      - `C1_42` in the "Left out" list as "a flag Lacerte sets by itself".
-
-      If the files are gone, skip this and say so.
-   4. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`. Record both entries.
-
-4. Continue the brief's Stage 5 from step 5. That covers live detail writes on, the detail write to `ZZTEST3`, the replay, `detail-restore`, and live detail writes off again. Follow the brief's stop rules. In step 7, use the Series, Code, Prefix and Suffix from the `1040.w2.wages` entry.
-
-5. Retest the lock. Lacerte open, reading `ZZTEST3`.
-   1. **a.** OPERATOR opens Lacerte 2025 and leaves it at the client list, with no client open.
-   2. **b.** OPERATOR opens a client other than `ZZTEST3`, and closes it again after this case without changing anything. Use a test client if Lacerte lists one; a real client is fine to open and close without changes.
-   3. **c.** OPERATOR opens `ZZTEST3`.
-
-   In each case:
-   1. Call `lacerte_table_read` (table 1, client `ZZTEST3`) and record the time it took and the result (status and error code only, no values).
-   2. Run `lacerte-mcp lock-check` and record its exit code, the read time and the result line.
-
-   In case **c**, also make a dry-run `lacerte_field_write` to `C1_2` on `ZZTEST3`. Expected: `9028 ClientOpenInLacerte`.
-
-   OPERATOR closes the client and Lacerte afterwards. Report a small table: case, read time, result, lock-check result.
-
-6. Connections.
-   - If any call during this run failed with "Session not found", record the whole message (it now says why).
-   - At the end, if the agent has been idle for more than an hour at some point, say whether calls still worked afterwards.
-
-7. Print to PDF (lower priority, read-only; skip if time is short). Find out where Lacerte writes a return as a file, without changing any Lacerte setting.
-   1. Read `%APPDATA%\Lacerte\w25tax.ini` and record the `[PDF]` section's `PDFFolder=` value (a path only).
-   2. OPERATOR, from the client list with no return open, selects `ZZTEST3` and tries Client > Export > Export to File…. What does it offer, does it ask for a folder, and what file appears where?
-   3. OPERATOR opens `ZZTEST3`, lets Lacerte calculate the return, then Print > Tax Return… with only File (PDF) ticked. Does a PDF appear in `PDFFolder`, in Documents, or next to the data? Does Lacerte ask for a Save As? Record the menu path and the dialogs (no client data).
-   4. Delete any PDF or export file of `ZZTEST3` this step made, once it is recorded. Never delete anything Lacerte made before this run.
+     Report where a file appeared, if anywhere, and which dialogs came up. Delete any `ZZTEST3` file this made, once it is recorded.
 
 **Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`. Number it after your last one and use the same shape as the earlier runs; keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular:
-- whether `field-access list` and the server agree (step 2);
-- whether `record --code` accepted the W-2 wages, and what F1 showed (step 3);
-- how far Stage 5 got (step 4);
-- the lock table (step 5);
-- where Lacerte wrote the PDF or export, if anywhere (step 7).
+- whether the update dropped the Prefix (steps 1 and 3);
+- the `liveDetailWrites` line (step 2);
+- the 9012 wording (step 4);
+- how Stage 5 went from step 7 (step 5).

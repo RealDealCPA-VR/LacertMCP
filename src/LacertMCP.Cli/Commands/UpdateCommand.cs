@@ -636,6 +636,14 @@ namespace LacertMCP.Cli.Commands
             if (mode == "off")
             {
                 (code, output) = env.Schtasks($"/Delete /F /TN \"{ScheduledTaskName}\"");
+                // Round 9 — no task to remove is not a failure. schtasks' message is
+                // in Windows' language, so ask it whether the task exists instead of
+                // reading the text.
+                if (code != 0 && env.Schtasks($"/Query /TN \"{ScheduledTaskName}\"").Code != 0)
+                {
+                    stdout.WriteLine($"There is no \"{ScheduledTaskName}\" scheduled task to remove: nightly updates were already off.");
+                    return 0;
+                }
             }
             else if (mode == "daily")
             {

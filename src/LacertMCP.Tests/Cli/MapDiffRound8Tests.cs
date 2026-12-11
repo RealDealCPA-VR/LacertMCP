@@ -174,7 +174,7 @@ namespace LacertMCP.Tests.Cli
             Assert.Equal(FieldDictionaryLoader.KindDetail, entry.Kind);
             Assert.Equal(11, entry.Series);
             Assert.Equal(3, entry.Code);
-            Assert.Equal(1, entry.Prefix);
+            Assert.Null(entry.Prefix); // round 9: every W-2, not only W-2 #1
             Assert.Equal(1000, entry.Suffix);
             Assert.Equal("amount", entry.DataType);
             Assert.Equal("10 - Wages, Salaries, Tips", entry.Screen);
@@ -218,7 +218,9 @@ namespace LacertMCP.Tests.Cli
 
             var named = Run((w, e) => MapDiffCommand.RunRecord(Opts(Save(Before()), Save(twice()), "11:3", prefix: 1), w, e));
             Assert.True(named.exit == 0, named.stderr);
-            Assert.Equal(1, Assert.Single(Individual()).Prefix);
+            // --prefix picks the row to record; the entry still applies to every W-2 (round 9).
+            Assert.Null(Assert.Single(Individual()).Prefix);
+            Assert.Contains("Prefix 1 is the form's instance number", named.stdout);
         }
 
         [Theory]

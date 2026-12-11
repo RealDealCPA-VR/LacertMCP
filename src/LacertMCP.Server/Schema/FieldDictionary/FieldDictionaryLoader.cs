@@ -70,7 +70,12 @@ namespace LacertMCP.Server.Schema
         public int? Series { get; }
         /// <summary>kind=detail: Code (input field on the screen).</summary>
         public int? Code { get; }
-        /// <summary>kind=detail: observed Prefix (optional).</summary>
+        /// <summary>
+        /// kind=detail: the Prefix the entry is limited to (optional). In Lacerte the
+        /// Prefix is the form's instance number (W-2 #1 is Prefix 1, a second W-2 is
+        /// Prefix 2), so an entry without one applies to every instance; round 9:
+        /// <c>map-diff record</c> no longer stores it.
+        /// </summary>
         public int? Prefix { get; }
         /// <summary>kind=detail: observed Suffix (optional).</summary>
         public int? Suffix { get; }
@@ -104,6 +109,24 @@ namespace LacertMCP.Server.Schema
         /// The storage target the entry points at — two entries with the same
         /// target and overlapping years are a conflict.
         /// </summary>
+        /// <summary>
+        /// Round 9 — this entry without its Prefix: the same field on every instance
+        /// of the form. Returns this entry when it has none.
+        /// </summary>
+        public FieldDictionaryEntry WithoutPrefix()
+            => !Prefix.HasValue ? this : new FieldDictionaryEntry(Id, Concept, Form, Line, Kind,
+                Table, Field, Series, Code, null, Suffix, NeedsSubclient, NeedsState, DataType, Notes,
+                TaxYears, VerifiedOn, Source, Screen, Label, MaxLength);
+
+        /// <summary>
+        /// Round 9 — true when <paramref name="other"/> is this detail entry limited
+        /// to one Prefix (same Series, Code and Suffix), i.e. this entry is the same
+        /// mapping for every instance of the form.
+        /// </summary>
+        public bool IsUnpinnedFormOf(FieldDictionaryEntry other)
+            => !IsField && !other.IsField && !Prefix.HasValue && other.Prefix.HasValue
+               && Series == other.Series && Code == other.Code && Suffix == other.Suffix;
+
         public string TargetKey => IsField
             ? "field|" + Table!.Value.ToString(CultureInfo.InvariantCulture) + "|" + Field
             : "detail|" + Series!.Value.ToString(CultureInfo.InvariantCulture)

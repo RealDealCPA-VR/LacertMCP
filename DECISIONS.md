@@ -960,4 +960,38 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** that the counter and checksum codes are the same in other modules and years; that `--code 11:3` is right for every W-2 (a second W-2 is Prefix 2); that clients start a new session after the clearer 404.
 
+## 2026-12-11 — Round 9: a detail entry covers every instance of the form; one story in the detail-row 9012; startup settings kept
+
+**Context:** the v0.2.18 run on the office PC.
+- `map-diff record --code 11:3` worked, but the entry kept `"prefix": 1`, the W-2 typed. Stage 5.7 then wrote a second W-2 (Series 11 Code 3 **Prefix 2** Suffix 1000, dry run). `RequireDictionaryDetail` matched an entry's Prefix exactly, so it refused with 9012: the MCP could add rows to the first W-2 only.
+- The 9012's `userMessage` and `remediation` (the catalog text) sent people to `field-access set`, which is for fields; only `context.reason` mentioned the dictionary.
+- Brief step 5.5 asked for the `liveDetailWrites=` banner line, which the hidden server writes only to stderr.
+- `/healthz` "Writable fields" counted fields only.
+- `update --schedule off` failed (exit 1) when there was no task.
+- `record` listed DATA1 `C1_G84` (43 → 48) as "also changed": the same save counter as Series 1 Code 1000110084.
+
+**Chosen:**
+- **The Prefix is the form's instance number** (W-2 #1 is Prefix 1, a second W-2 Prefix 2; the K-1 tests already called it "numbers the partner").
+  - `record` no longer stores it: the entry applies to every instance. It prints the instance it saw.
+  - Recording again over an entry that differs only by a pinned Prefix is an update, not a conflict.
+  - `update` (FieldDictionaryMerge) drops the Prefix from this PC's `source: map-diff` detail entries ("Now for every instance of the form: … (was Prefix 1)"). That fixes the PC's `1040.w2.wages` without re-recording. It skips an entry when another entry already maps the same row for every instance (the loader would reject the file).
+  - The server still honours a Prefix that is present, so a hand-written (`manual`) entry can limit itself to one instance on purpose.
+- **Detail-row 9012:** a `LacerteSDKError` constructor with its own message and fix (status name, severity and origin still from the code). `DetailNotInDictionary` builds one text for `userMessage`, `remediation` and `context.reason`:
+  - the row (Series, Code, Prefix, Suffix), module and year;
+  - the near miss, if an entry has the same Series/Code ("limited to Prefix 1" and how that is fixed);
+  - `map-diff record`, `lacerte_reload_schema`, and that `field-access set` does not apply to detail rows.
+  The field-level 9012 keeps the catalog text.
+- **Startup settings:** `EnvValidator.StartupSettings` keeps the banner line. HttpServer writes it as the detail of the "Lacerte MCP started" activity entry, and `ServerRunRecord` keeps it as `settings` in `server-run.json`.
+- **`/healthz` "Writable fields"** adds the dictionary's detail codes: "N detail code(s) can be written (live detail writes are on)", or "mapped, but live detail writes are off". Detail codes alone that can be written make the check ok.
+- **`update --schedule off`:** when `/Delete` fails, `/Query` decides. If there is no task, it says nothing is there to remove and exits 0. schtasks' text is localized, so it isn't parsed.
+- **`C1_G84`** (Individual DATA1) is left out as Lacerte's save counter.
+- The brief's steps 5.4 / 5.5 / 5.7 (Prefix 2 for a second W-2; read `server-run.json`) and the round-9 PC prompt.
+
+**Rejected:**
+- The server ignoring every entry's Prefix. It would make a deliberate one-instance mapping impossible, and leave the stored entry saying Prefix 1 while meaning any.
+- Asking the PC to re-record the W-2 to fix the entry: the snapshots may be gone, and `update` can correct what our own tool wrote.
+- Matching schtasks' "cannot find the file" text.
+
+**Unverified (no Lacerte here):** that the Prefix means the instance for every repeating detail screen (seen for the W-2 only); that the second W-2 written with Prefix 2 shows in Lacerte as a separate W-2; that `update` keeps `LACERTE_LIVE_DETAIL_WRITES=1`.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

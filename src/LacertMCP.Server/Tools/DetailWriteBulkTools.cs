@@ -120,7 +120,7 @@ namespace LacertMCP.Server.Tools
             [Description("Free-form description for the row. Required.")]
             public string Description { get; set; } = string.Empty;
 
-            [Description("Prefix (SDK type Integer): blank or a whole number. Defaults to empty.")]
+            [Description("Prefix (SDK type Integer): the form's instance number: 1 for the first W-2 (or other repeating form) on the return, 2 for a second one. Blank or a whole number; defaults to empty. A dictionary entry without a prefix applies to every instance.")]
             public string Prefix { get; set; } = string.Empty;
 
             [Description("Suffix (SDK type Integer; the SDK notes standard fields start at 1000, suffixed fields at 1): blank or a whole number. Defaults to empty.")]

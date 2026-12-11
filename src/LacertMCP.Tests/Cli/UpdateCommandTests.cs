@@ -612,6 +612,39 @@ namespace LacertMCP.Tests.Cli
         }
 
         [Fact]
+        public async Task Schedule_Off_WithNoTask_SaysNothingToRemove_AndExits0()
+        {
+            // Round 9: `--schedule off` on a PC that never scheduled it exited 1 with
+            // "schtasks failed: The system cannot find the file specified".
+            var install = MakeInstall("0.1.0");
+            var calls = new List<string>();
+            Func<string, (int, string)> schtasks = a =>
+            {
+                calls.Add(a);
+                return (1, "ERROR: The system cannot find the file specified.");
+            };
+            var (code, output, err) = await Run(new UpdateCommand.Options { Schedule = "off" }, new FakeSource(),
+                Path.Combine(install, "cli"), "0.1.0", schtasks: schtasks);
+            Assert.True(code == 0, output + err);
+            Assert.Contains("There is no \"" + UpdateCommand.ScheduledTaskName + "\" scheduled task to remove: nightly updates were already off.", output);
+            Assert.Equal(new[] { "/Delete /F /TN \"" + UpdateCommand.ScheduledTaskName + "\"", "/Query /TN \"" + UpdateCommand.ScheduledTaskName + "\"" }, calls);
+            Assert.Equal(string.Empty, err);
+        }
+
+        [Fact]
+        public async Task Schedule_Off_TaskThereButNotRemoved_StillFails()
+        {
+            var install = MakeInstall("0.1.0");
+            Func<string, (int, string)> schtasks = a => a.StartsWith("/Query", StringComparison.Ordinal)
+                ? (0, "LacertMCP auto-update  Ready")
+                : (1, "ERROR: Access is denied.");
+            var (code, _, err) = await Run(new UpdateCommand.Options { Schedule = "off" }, new FakeSource(),
+                Path.Combine(install, "cli"), "0.1.0", schtasks: schtasks);
+            Assert.Equal(1, code);
+            Assert.Contains("schtasks failed: ERROR: Access is denied.", err);
+        }
+
+        [Fact]
         public async Task ConcurrentUpdate_Refused()
         {
             var install = MakeInstall("0.1.0");

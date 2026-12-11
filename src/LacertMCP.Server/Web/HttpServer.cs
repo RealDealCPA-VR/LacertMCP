@@ -165,13 +165,16 @@ namespace LacertMCP.Server.Web
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _activity.Record("info", "system", "Lacerte MCP started (" + _session.Mode.ToString().ToLowerInvariant() + " mode, build " + BuildInfo.Version + ")");
+            // Round 9 — the startup banner (liveDetailWrites=, requireApproval=, …)
+            // goes to stderr, which the hidden server has none of: keep it here.
+            var settings = Startup.EnvValidator.StartupSettings;
+            _activity.Record("info", "system", "Lacerte MCP started (" + _session.Mode.ToString().ToLowerInvariant() + " mode, build " + BuildInfo.Version + ")", null, settings);
             var run = RunRecord;
             if (run != null)
             {
                 int pid;
                 using (var self = System.Diagnostics.Process.GetCurrentProcess()) pid = self.Id;
-                var previous = run.Begin(pid, BuildInfo.Version, DateTime.UtcNow);
+                var previous = run.Begin(pid, BuildInfo.Version, DateTime.UtcNow, settings);
                 if (previous != null) _activity.Record("warn", "system", previous.Value.Title, null, previous.Value.Detail);
                 HookExitReasons(run);
             }
@@ -1145,7 +1148,8 @@ namespace LacertMCP.Server.Web
                 if (dataAccess != null) list.Add(dataAccess);
             }
 
-            list.Add(WritableFieldCheck());
+            list.Add(WritableFieldCheck(Path.Combine(Schema.FieldAccessMapLoader.GetSchemaRoot(), "base"), DictionaryLabelledFields(),
+                DictionaryDetailCodes(), _session.Mode == SessionMode.Live ? _session.LiveDetailWritesEnabled : (bool?)null));
 
             var watch = _dataRootWatch;
             if (watch != null)
@@ -1268,9 +1272,6 @@ namespace LacertMCP.Server.Web
         /// (none for C/S/F), so surface that instead of letting every write fail
         /// with 9012 and nobody knowing why.
         /// </summary>
-        private static HealthCheck WritableFieldCheck()
-            => WritableFieldCheck(Path.Combine(Schema.FieldAccessMapLoader.GetSchemaRoot(), "base"));
-
         /// <summary>The source the shipped, hand-curated shard rows carry (from the SDK PDF).</summary>
         internal const string CuratedFieldSource = "sdk-pdf";
 
@@ -1283,6 +1284,24 @@ namespace LacertMCP.Server.Web
         /// that instead of reporting the curated rows as a loaded map.
         /// </summary>
         internal static HealthCheck WritableFieldCheck(string dir) => WritableFieldCheck(dir, DictionaryLabelledFields());
+
+        /// <summary>Round 9 — field-dictionary detail entries (Series/Code), all modules.</summary>
+        private static int DictionaryDetailCodes()
+        {
+            var n = 0;
+            try
+            {
+                foreach (var m in Schema.Modules.All)
+                {
+                    n += Schema.FieldDictionaryLoader.GetEntries(m.Char).Count(e => !e.IsField);
+                }
+            }
+            catch (Exception)
+            {
+                // Unreadable dictionary: counted as none.
+            }
+            return n;
+        }
 
         /// <summary>Round 6 — field-dictionary field entries with a recorded Lacerte screen and label (all modules).</summary>
         private static int DictionaryLabelledFields()
@@ -1309,6 +1328,15 @@ namespace LacertMCP.Server.Web
         /// is counted.
         /// </summary>
         internal static HealthCheck WritableFieldCheck(string dir, int labelledInDictionary)
+            => WritableFieldCheck(dir, labelledInDictionary, 0, null);
+
+        /// <summary>
+        /// Round 9 — also counts the field dictionary's detail codes (income,
+        /// deduction and W-2 amounts). They are written in live mode only while live
+        /// detail writes are on (<paramref name="liveDetailWrites"/>; null in
+        /// simulation, where detail rows are always written).
+        /// </summary>
+        internal static HealthCheck WritableFieldCheck(string dir, int labelledInDictionary, int detailCodes, bool? liveDetailWrites)
         {
             int entries = 0, readWrite = 0, labelled = 0;
             try
@@ -1340,13 +1368,24 @@ namespace LacertMCP.Server.Web
             var fix = "On the Lacerte PC, with a test client: lacerte-mcp map-diff snapshot ... --out before.json, enter ONE value on ONE Lacerte screen and close the client, " +
                       "snapshot again (--out after.json), then lacerte-mcp map-diff record --before before.json --after after.json ... --expect <value> --screen \"<screen>\" --label \"<label>\"; " +
                       "then call lacerte_reload_schema (or restart).";
+            string details;
+            var detailsWritable = detailCodes > 0 && liveDetailWrites != false;
+            if (detailCodes <= 0)
+                details = " No detail code (income, deduction or W-2 amount) is mapped, so every live detail write is refused.";
+            else if (liveDetailWrites == false)
+                details = " " + detailCodes + " detail code(s) are mapped, but live detail writes are off (" + Bridge.Writer.LiveDetailWritesEnvVar + "=1 turns them on), so they are not written.";
+            else
+                details = " " + detailCodes + " detail code(s) can be written" + (liveDetailWrites == true ? " (live detail writes are on)" : "") + "; other detail codes are refused.";
+
             if (labelled > 0)
-                return new HealthCheck("Writable fields", "ok", labelled + " field(s) can be written: each has a recorded Lacerte screen and label (" + entries + " field rules loaded, " + readWrite + " ReadWrite). Writes to any other field are refused.", null);
+                return new HealthCheck("Writable fields", "ok", labelled + " field(s) can be written: each has a recorded Lacerte screen and label (" + entries + " field rules loaded, " + readWrite + " ReadWrite). Writes to any other field are refused." + details, null);
+            if (detailsWritable)
+                return new HealthCheck("Writable fields", "ok", "No field can be written yet (none has a recorded Lacerte screen and label)." + details, null);
             if (readWrite > 0)
-                return new HealthCheck("Writable fields", "warn", "No field can be written yet: the " + readWrite + " ReadWrite field rule(s) loaded have no recorded Lacerte screen and label, so every field write is refused (reads work).", fix);
+                return new HealthCheck("Writable fields", "warn", "No field can be written yet: the " + readWrite + " ReadWrite field rule(s) loaded have no recorded Lacerte screen and label, so every field write is refused (reads work)." + details, fix);
             if (entries > 0)
-                return new HealthCheck("Writable fields", "warn", entries + " field rules loaded, none writable, so every field write is refused (reads work).", fix);
-            return new HealthCheck("Writable fields", "warn", "The field access map is empty, so every field write is refused (reads work).", fix);
+                return new HealthCheck("Writable fields", "warn", entries + " field rules loaded, none writable, so every field write is refused (reads work)." + details, fix);
+            return new HealthCheck("Writable fields", "warn", "The field access map is empty, so every field write is refused (reads work)." + details, fix);
         }
 
         private static string Prop(JsonElement e, string name)

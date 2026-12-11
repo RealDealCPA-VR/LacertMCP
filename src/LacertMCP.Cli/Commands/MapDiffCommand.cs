@@ -188,7 +188,7 @@ namespace LacertMCP.Cli.Commands
                 "Leave a change out of the diff (repeatable): a column (e.g. C1_42; its detail-row copy is left out with it) " +
                 "or a detail row as series:code (e.g. 95:799, or 95:* for a whole series). Lacerte's own bookkeeping " +
                 "(series 95 codes 798 and 799, series 1 codes 1000110082 and 1000110084), detail-row copies of a changed cell " +
-                "and the Individual columns Lacerte sets itself (C1_22, C1_37, C1_42) are left out without it.");
+                "and the Individual columns Lacerte sets itself (C1_22, C1_37, C1_42, the save counter C1_G84) are left out without it.");
 
         /// <summary>Round 7 — an <c>--ignore</c> value that is neither a column nor <c>series:code</c>, or null.</summary>
         private static string? BadIgnoreToken(IEnumerable<string> ignore)
@@ -560,6 +560,7 @@ namespace LacertMCP.Cli.Commands
 
             FieldDictionaryEntry entry;
             string inferredNote = string.Empty;
+            int? instancePrefix = null;
             var years = o.AllYears ? Array.Empty<int>() : new[] { b.TaxYear };
             var verifiedOn = $"TY{b.TaxYear} on {o.MachineName}, {o.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
             var line = string.IsNullOrWhiteSpace(o.Line) ? null : o.Line!.Trim();
@@ -605,7 +606,10 @@ namespace LacertMCP.Cli.Commands
                     stderr.WriteLine($"Refusing: the detail row's Series '{row.Series}' / Code '{row.Code}' are not integers.");
                     return 1;
                 }
-                int? prefix = TryInt(row.Prefix, out var p) ? p : (int?)null;
+                // Round 9 — the Prefix is the form's instance number (W-2 #1 is
+                // Prefix 1, a second W-2 Prefix 2). Pinning the one typed made the
+                // server refuse every other instance (9012), so it isn't recorded.
+                instancePrefix = TryInt(row.Prefix, out var p) ? p : (int?)null;
                 int? suffix = TryInt(row.Suffix, out var s) ? s : (int?)null;
                 if (dataType == null)
                 {
@@ -613,7 +617,7 @@ namespace LacertMCP.Cli.Commands
                     inferredNote = " (inferred: the row has an amount → amount, else text; pass --data-type to override)";
                 }
                 entry = new FieldDictionaryEntry(id, concept, form, line, FieldDictionaryLoader.KindDetail,
-                    null, null, series, code, prefix, suffix,
+                    null, null, series, code, null, suffix,
                     needsSubclient: false,
                     needsState: !string.IsNullOrEmpty(row.StateAbbr),
                     dataType, notes, years, verifiedOn, FieldDictionaryLoader.SourceMapDiff,
@@ -643,9 +647,11 @@ namespace LacertMCP.Cli.Commands
             var prior = existing.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
             if (prior != null)
             {
-                if (prior.TargetKey == entry.TargetKey && !o.Replace)
+                if ((prior.TargetKey == entry.TargetKey || entry.IsUnpinnedFormOf(prior)) && !o.Replace)
                 {
                     // Same mapping re-verified (e.g. for another year): widen the years.
+                    // Round 9: an entry recorded before v0.2.19 kept the Prefix of the
+                    // instance typed; recording it again drops it (same mapping).
                     var merged = prior.TaxYears.Count == 0 || entry.TaxYears.Count == 0
                         ? Array.Empty<int>()
                         : prior.TaxYears.Union(entry.TaxYears).OrderBy(y => y).ToArray();
@@ -702,6 +708,15 @@ namespace LacertMCP.Cli.Commands
                 {
                     stdout.WriteLine("  Lacerte also keeps it as detail row " + DescribeDetail(copy) + " (the same entry; not recorded separately).");
                 }
+            }
+            if (instancePrefix.HasValue)
+            {
+                stdout.WriteLine($"  Prefix {instancePrefix} is the form's instance number ({entry.Form} #{instancePrefix}); it is not recorded, so the entry applies to every instance " +
+                                 $"(write Prefix 1 for the first {entry.Form}, 2 for a second one).");
+            }
+            if (prior != null && entry.IsUnpinnedFormOf(prior))
+            {
+                stdout.WriteLine($"  The earlier entry was limited to Prefix {prior.Prefix}; it now applies to every instance.");
             }
             if (alsoChanged != null && alsoChanged.Count > 0)
             {
@@ -1125,6 +1140,9 @@ namespace LacertMCP.Cli.Commands
         internal const string BookkeepingReason = "Lacerte's own bookkeeping: series 95 code 799 changes on every save";
         internal const string FilledInReason = "Lacerte fills it in from the name fields";
         internal const string FlagReason = "a flag Lacerte sets by itself when the name is entered (0 -> 1)";
+        // Round 9 — the W-2 run's record listed DATA1 C1_G84 43 -> 48 as "also
+        // changed": the same save counter as Series 1 Code 1000110084 (its detail-row copy).
+        internal const string SaveCounterReason = "Lacerte's own bookkeeping: a save counter (the same count as series 1 code 1000110084 and series 95 code 798)";
 
         /// <summary>Lacerte's bookkeeping detail rows: they change on every save (observed on TY2025 Individual).</summary>
         internal static readonly IReadOnlyList<(long Series, long Code, string What)> BookkeepingRows = new[]
@@ -1141,12 +1159,14 @@ namespace LacertMCP.Cli.Commands
 
         /// <summary>
         /// Why a column is left out as set by Lacerte itself, or null: the Individual
-        /// full and sort names (<c>C1_22</c>, <c>C1_37</c>) and the <c>C1_42</c> flag.
+        /// full and sort names (<c>C1_22</c>, <c>C1_37</c>), the <c>C1_42</c> flag and
+        /// the save counter <c>C1_G84</c>.
         /// </summary>
         internal static string? SetByLacerte(char module, int table, string column)
         {
             if (IsFilledInByLacerte(module, table, column)) return FilledInReason;
             if (module == 'I' && table == 1 && string.Equals(column, "C1_42", StringComparison.OrdinalIgnoreCase)) return FlagReason;
+            if (module == 'I' && table == 1 && string.Equals(column, "C1_G84", StringComparison.OrdinalIgnoreCase)) return SaveCounterReason;
             return null;
         }
 

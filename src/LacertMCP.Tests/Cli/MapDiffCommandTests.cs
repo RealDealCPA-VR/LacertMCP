@@ -466,7 +466,9 @@ namespace LacertMCP.Tests.Cli
             Assert.Equal(FieldDictionaryLoader.KindDetail, e0.Kind);
             Assert.Equal(40, e0.Series);
             Assert.Equal(4, e0.Code);
-            Assert.Equal(1, e0.Prefix);
+            // Round 9: the Prefix is the form's instance (here the partner): not recorded.
+            Assert.Null(e0.Prefix);
+            Assert.Contains("Prefix 1 is the form's instance number", r.stdout);
             Assert.Equal(1000, e0.Suffix);
             Assert.True(e0.NeedsState);
             Assert.Equal("amount", e0.DataType);

@@ -37,7 +37,7 @@ One file per module, named by `Modules.FileBasenameFor`: `individual`, `corporat
 
 (The example values are illustrative only — they are not a verified mapping.)
 
-A `kind: "detail"` entry has `series` and `code` (integers) and optional `prefix` / `suffix` instead of `table` / `field`. For detail entries, `needsState` is true when the observed row carried a state.
+A `kind: "detail"` entry has `series` and `code` (integers) and optional `prefix` / `suffix` instead of `table` / `field`. The Prefix is the form's instance number (W-2 #1 is Prefix 1, a second W-2 Prefix 2): an entry without one applies to every instance, and one with a `prefix` is limited to that instance (the server refuses the others with 9012). For detail entries, `needsState` is true when the observed row carried a state.
 
 The loader is strict. Any of the following rejects the **whole file**, which then loads as empty (fail-closed) and `lacerte_field_dictionary` reports a `loadError`:
 
@@ -101,7 +101,7 @@ Run this on the Lacerte PC against a **test client**, never a real taxpayer.
 
 One entry in Lacerte changes more than the field. These are left out by themselves (`compare` lists them under "Left out" with the reason):
 
-- **Lacerte's bookkeeping**, which changes on every save: detail rows Series 95 Code 799, the save counter Series 95 Code 798 and its copy Series 1 Code 1000110084, and the checksum Series 1 Code 1000110082.
+- **Lacerte's bookkeeping**, which changes on every save: detail rows Series 95 Code 799, the save counter Series 95 Code 798, its copy Series 1 Code 1000110084 and the same count in the Individual DATA1 column `C1_G84` (since v0.2.19), and the checksum Series 1 Code 1000110082.
 - **Lacerte's copy of the field as a detail row:** Series 1 with the cell's code (DATA1 `C1_n` is Code `1000100000 + n`, e.g. `C1_2` → `1000100002`), or an added or changed detail row whose description is exactly the cell's new text (not a number). It belongs to that cell's change, and is left out with the cell when the cell is `--ignore`d.
 - **Columns Lacerte sets itself** (Individual `C1_22` full name and `C1_37` sort name, built from the first and last name, and the flag `C1_42`, set 0 → 1 when the first name was entered).
 
@@ -117,7 +117,7 @@ Other rules:
 - **`--expect` (required).** Proves the recorded cell or detail row holds the value you typed.
 - **Width.** Snapshots taken with v0.2.16 or later record each text column's width; `record` stores the recorded field's width as `maxLength` (override with `--max-length`) and refuses when the stored value is already longer than it. Snapshots from older versions carry no widths: pass `--max-length`, or the field is written without a length check.
 - **Tax years.** By default an entry covers only the snapshots' tax year. Recording the same mapping for another year widens `taxYears`. If the id is already mapped to a different target, `record` refuses: Lacerte may have moved the field that year, so use a year-specific id. `--all-years` records the mapping for every year, and `--replace` overwrites a wrong mapping.
-- **Detail rows.** The observed `prefix` and `suffix` are recorded as seen. Per the SDK, Suffix starts at 1000 for standard fields. Prefix may number repeated entries (for example, the second W-2), so note that in `--notes` if you know it.
+- **Detail rows.** The observed `suffix` is recorded as seen; per the SDK, Suffix starts at 1000 for standard fields. The `prefix` is not recorded (since v0.2.19): it is the form's instance number (the v0.2.18 run's second W-2 was refused because the entry kept Prefix 1), so the entry applies to every instance. `record` prints the instance it saw. `lacerte-mcp update` drops the `prefix` from detail entries `record` wrote before v0.2.19 ("Now for every instance of the form: …"); a hand-written (`manual`) entry keeps its `prefix`.
 - **Where it writes.** Like `field-access set`, it writes to the tree the MCP server reads: `..\server\Schema\FieldDictionary` in the release layout, or the server's build output in a dev checkout. `--schema-dir` overrides this. Call `lacerte_reload_schema` in a running server to pick up the change; it reloads the dictionary too.
 - **Making it permanent.** On an install, `lacerte-mcp update` and installer re-runs carry recorded entries into the new release (the release wins on the same id; conflicting entries are kept aside in `<module>.this-pc-conflicts.json.txt`, which the server doesn't load). In a dev checkout a server rebuild replaces the build-output copy. To ship an entry to every install, copy it into this folder in the source tree and commit it.
 

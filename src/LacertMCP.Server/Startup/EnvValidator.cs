@@ -352,10 +352,20 @@ namespace LacertMCP.Server.Startup
             var requireApproval = Get(env, "LACERTE_REQUIRE_APPROVAL") == "1";
             var sdkCreate = Get(env, "LACERTE_ALLOW_SDK_CREATE") == "1";
 
-            stderr.WriteLine(
-                $"[startup] LacertMCP {asmVersion} mode={mode.ToString().ToLowerInvariant()} dataRoot={Nz(dataRoot)} defaultTaxYear={Nz(defaultTaxYear)} debugWire={(debugWire ? "on" : "off")} debugLogPath={Nz(logPath)} liveDetailWrites={(liveDetailWrites ? "on" : "off")} requireApproval={(requireApproval ? "on" : "off")} sdkCreate={(sdkCreate ? "on" : "off")}");
+            var settings = $"LacertMCP {asmVersion} mode={mode.ToString().ToLowerInvariant()} dataRoot={Nz(dataRoot)} defaultTaxYear={Nz(defaultTaxYear)} debugWire={(debugWire ? "on" : "off")} debugLogPath={Nz(logPath)} liveDetailWrites={(liveDetailWrites ? "on" : "off")} requireApproval={(requireApproval ? "on" : "off")} sdkCreate={(sdkCreate ? "on" : "off")}";
+            StartupSettings = settings;
+            stderr.WriteLine("[startup] " + settings);
             return mode;
         }
+
+        /// <summary>
+        /// Round 9 — the startup banner's settings ("LacertMCP v… mode=live …
+        /// liveDetailWrites=on requireApproval=off sdkCreate=off"), from the last
+        /// <see cref="Validate"/>. The always-on server runs hidden, so stderr goes
+        /// nowhere: it also writes this to the activity log ("Lacerte MCP started")
+        /// and to server-run.json ("settings").
+        /// </summary>
+        public static string? StartupSettings { get; private set; }
 
         private static string Nz(string? s) => string.IsNullOrEmpty(s) ? "<unset>" : s!;
 

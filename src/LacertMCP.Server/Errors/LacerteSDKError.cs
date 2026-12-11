@@ -60,6 +60,23 @@ namespace LacertMCP.Server.Errors
             Context = context ?? EmptyContext;
         }
 
+        /// <summary>
+        /// Round 9 — a refusal whose message and fix differ from the code's catalog
+        /// text (9012 for a detail row: the catalog's fix, `field-access set`, is for
+        /// fields). The status name, severity and origin still come from the code.
+        /// </summary>
+        public LacerteSDKError(int code, IReadOnlyDictionary<string, object?> context, string userMessage, string? remediation)
+            : base("[" + LookupStatusInfo(code).Name + "] " + userMessage)
+        {
+            var info = LookupStatusInfo(code);
+            StatusCode = code;
+            StatusName = info.Name;
+            Severity = info.Severity;
+            UserMessage = userMessage;
+            Remediation = remediation;
+            Context = context ?? EmptyContext;
+        }
+
         public LacerteSDKError(int code, IReadOnlyDictionary<string, object?> context, Exception innerException)
             : base(BuildMessage(code), innerException)
         {

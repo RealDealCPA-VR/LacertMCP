@@ -11,9 +11,10 @@ namespace LacertMCP.Cli.Update
     public sealed class FieldDictionaryMergeResult
     {
         public FieldDictionaryMergeResult(int kept, int superseded, IReadOnlyList<string> conflicts, IReadOnlyList<string> unreadable,
-            IReadOnlyList<string>? sideFiles = null)
+            IReadOnlyList<string>? sideFiles = null, IReadOnlyList<string>? unpinned = null)
         {
             SideFiles = sideFiles ?? Array.Empty<string>();
+            Unpinned = unpinned ?? Array.Empty<string>();
             Kept = kept;
             Superseded = superseded;
             Conflicts = conflicts;
@@ -35,12 +36,20 @@ namespace LacertMCP.Cli.Update
         /// <summary>Installed dictionary files that didn't load (the release's copy is taken).</summary>
         public IReadOnlyList<string> Unreadable { get; }
 
+        /// <summary>
+        /// Round 9 — this PC's map-diff detail entries whose Prefix was dropped
+        /// ("1040.w2.wages (was Prefix 1)"): the Prefix is the form's instance number.
+        /// </summary>
+        public IReadOnlyList<string> Unpinned { get; }
+
         public IReadOnlyList<string> Describe()
         {
             var lines = new List<string>();
             if (Kept > 0) lines.Add($"Kept {Kept} field-dictionary entr{(Kept == 1 ? "y" : "ies")} recorded on this PC.");
             if (Superseded > 0) lines.Add($"{Superseded} of this PC's dictionary entr{(Superseded == 1 ? "y is" : "ies are")} now shipped by the release (the release's copy is used).");
             foreach (var c in Conflicts) lines.Add("Conflict, the release's mapping is used: " + c + ".");
+            if (Unpinned.Count > 0)
+                lines.Add($"Now for every instance of the form: {string.Join(", ", Unpinned)}. In Lacerte the Prefix is the form's instance number (Prefix 2 is a second W-2), and `map-diff record` before v0.2.19 kept the one typed.");
             foreach (var f in SideFiles) lines.Add("This PC's conflicting entries are kept for review (not loaded) in " + f + "; to keep one, fix it and record it again.");
             foreach (var u in Unreadable) lines.Add("This PC's " + u + " was not a valid field dictionary; took the release's copy.");
             return lines;
@@ -68,6 +77,7 @@ namespace LacertMCP.Cli.Update
             var sideFiles = new List<string>();
             var conflicts = new List<string>();
             var unreadable = new List<string>();
+            var unpinned = new List<string>();
             var plans = new List<(string Path, string Json)>();
             if (!Directory.Exists(installedDir)) return new FieldDictionaryMergeResult(0, 0, conflicts, unreadable);
 
@@ -123,7 +133,7 @@ namespace LacertMCP.Cli.Update
                         sideCopies.Add(e);
                         continue;
                     }
-                    merged.Add(e);
+                    merged.Add(Unpin(e, release, installed.Entries, unpinned));
                     added++;
                 }
                 if (sideCopies.Count > 0)
@@ -148,7 +158,26 @@ namespace LacertMCP.Cli.Update
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
-            return new FieldDictionaryMergeResult(kept, superseded, conflicts, unreadable, sideFiles);
+            return new FieldDictionaryMergeResult(kept, superseded, conflicts, unreadable, sideFiles, unpinned);
+        }
+
+        /// <summary>
+        /// Round 9 — a detail entry <c>map-diff record</c> wrote before v0.2.19 kept the
+        /// Prefix of the instance typed (W-2 #1), so the server refused a second W-2
+        /// (9012). The Prefix is the form's instance number: drop it, unless another
+        /// entry already maps the same row for every instance (the loader would reject
+        /// the file). Hand-written entries keep their Prefix.
+        /// </summary>
+        private static FieldDictionaryEntry Unpin(FieldDictionaryEntry e, IReadOnlyList<FieldDictionaryEntry> release,
+            IReadOnlyList<FieldDictionaryEntry> installed, List<string> unpinned)
+        {
+            if (e.IsField || !e.Prefix.HasValue || !string.Equals(e.Source, FieldDictionaryLoader.SourceMapDiff, StringComparison.Ordinal)) return e;
+            var open = e.WithoutPrefix();
+            var clash = release.Concat(installed.Where(x => !ReferenceEquals(x, e)))
+                .Any(x => x.TargetKey == open.TargetKey && FieldDictionaryLoader.YearsOverlap(x, open));
+            if (clash) return e;
+            unpinned.Add(e.Id + " (was Prefix " + e.Prefix.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+            return open;
         }
 
         private static string YearsText(FieldDictionaryEntry e)

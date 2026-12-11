@@ -924,16 +924,58 @@ namespace LacertMCP.Server.Session
                 && e.AppliesToYear(ctx.Year));
             if (match != null) return;
 
-            throw new LacerteSDKError(SyntheticStatusCodes.UnknownFieldAccess, new Dictionary<string, object?>
+            throw DetailNotInDictionary(ctx.Module, ctx.Year, row, entries);
+        }
+
+        /// <summary>
+        /// Round 9 — the 9012 for a detail row. The catalog's 9012 text sends people
+        /// to `field-access set`, which is for fields; here the message, the fix and
+        /// context.reason all say the same thing: the row's Series/Code (Prefix,
+        /// Suffix) must be in the verified field dictionary for the module and year,
+        /// and a near miss (an entry for the same Series/Code limited to another
+        /// Prefix, Suffix or year) is named.
+        /// </summary>
+        internal static LacerteSDKError DetailNotInDictionary(char module, int taxYear, DetailRow row, IReadOnlyList<Schema.FieldDictionaryEntry> entries)
+        {
+            int.TryParse((row.Series ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var series);
+            int.TryParse((row.Code ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code);
+            var target = "Series " + (row.Series ?? "").Trim() + " Code " + (row.Code ?? "").Trim()
+                + (string.IsNullOrWhiteSpace(row.Prefix) ? "" : " Prefix " + row.Prefix!.Trim())
+                + (string.IsNullOrWhiteSpace(row.Suffix) ? "" : " Suffix " + row.Suffix!.Trim());
+            var message = "Detail row " + target + " is not in the verified field dictionary for module " + module + ", TY"
+                + taxYear.ToString(CultureInfo.InvariantCulture) + ", so it is not written to a real return.";
+
+            var near = entries.FirstOrDefault(e => !e.IsField && e.Series == series && e.Code == code);
+            string? nearMiss = null;
+            if (near != null)
+            {
+                nearMiss = "The dictionary maps Series " + series.ToString(CultureInfo.InvariantCulture) + " Code " + code.ToString(CultureInfo.InvariantCulture)
+                    + " as '" + near.Id + "' (" + near.DescribeTarget()
+                    + (near.TaxYears.Count > 0 ? ", TY" + string.Join(",", near.TaxYears) : "") + "), which this row doesn't match"
+                    + (near.Prefix.HasValue ? ": that entry is limited to Prefix " + near.Prefix.Value.ToString(CultureInfo.InvariantCulture)
+                        + " (the Prefix is the form's instance number; `lacerte-mcp update` to v0.2.19 or later, or recording it again with `map-diff record`, makes it apply to every instance)" : "")
+                    + ".";
+            }
+
+            var fix = "Call lacerte_field_dictionary(module, taxYear) and use a mapped detail code; the Prefix is the form's instance number "
+                + "(1 for the first W-2, 2 for a second). A code that isn't mapped is added by the operator on the Lacerte PC with "
+                + "`lacerte-mcp map-diff record` (it records the Series/Code Lacerte stores; Phase A brief Stage 5), then lacerte_reload_schema. "
+                + "`lacerte-mcp field-access set` is for fields and does not apply to detail rows. Enter this amount in Lacerte meanwhile.";
+
+            var context = new Dictionary<string, object?>
             {
                 ["op"] = "WriteDetail",
-                ["module"] = ctx.Module.ToString(),
-                ["taxYear"] = ctx.Year,
+                ["module"] = module.ToString(),
+                ["taxYear"] = taxYear,
                 ["series"] = row.Series,
                 ["code"] = row.Code,
-                ["reason"] = "This detail Series/Code isn't in the verified field dictionary for this module and year, so it isn't written to a real return. "
-                    + "Check lacerte_field_dictionary for the mapped codes; an operator adds new ones on the Lacerte PC with `lacerte-mcp map-diff`. Enter this amount in Lacerte meanwhile.",
-            });
+                ["prefix"] = row.Prefix,
+                ["suffix"] = row.Suffix,
+                ["reason"] = message + (nearMiss == null ? "" : " " + nearMiss) + " " + fix,
+            };
+            if (near != null) context["dictionaryEntry"] = near.Id;
+            return new LacerteSDKError(SyntheticStatusCodes.UnknownFieldAccess, context,
+                message + (nearMiss == null ? "" : " " + nearMiss), fix);
         }
 
         /// <summary>

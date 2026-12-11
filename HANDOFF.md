@@ -1,5 +1,43 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 9) — a detail entry covers every instance of the form; one story in the detail-row 9012; startup settings kept (released as v0.2.19 on 2026-12-11)
+
+- v0.2.18 (round 8, d67a528) was released and run on the office PC. `map-diff record --code 11:3` added `1040.w2.wages` with `"prefix": 1`, and Stage 5.7's second W-2 (Prefix 2, dry run) was refused with 9012; nothing was written. The operator pasted a 6-item fix list; item 1 was the blocker. Built on master and released as v0.2.19 on the operator's go-ahead.
+- **Prefix = the form's instance number:**
+  - `Cli/Commands/MapDiffCommand.cs`: `record` stores no Prefix for detail rows and prints the instance it saw. Re-recording over an entry that differs only by a pinned Prefix is an update (`FieldDictionaryEntry.IsUnpinnedFormOf`).
+  - `Cli/Update/FieldDictionaryMerge.cs`: `update` drops the Prefix from this PC's `map-diff` detail entries (`Unpin`; result `Unpinned`; "Now for every instance of the form: …"), unless another entry already covers every instance.
+  - `FieldDictionaryEntry.WithoutPrefix()`. The server's `RequireDictionaryDetail` is unchanged: a Prefix that is present still limits the entry.
+  - The detail write tools' `prefix` descriptions say it is the instance.
+- **Detail-row 9012** (`Session/LacerteSessionManager.Live.cs` `DetailNotInDictionary`, new `LacerteSDKError(code, context, userMessage, remediation)`): one text for `userMessage` / `remediation` / `context.reason`, with the near miss ("limited to Prefix 1") and `map-diff record`. It says `field-access set` does not apply. The context has `prefix`, `suffix` and `dictionaryEntry`.
+- **Startup settings:** `EnvValidator.StartupSettings` holds the banner line. It goes into the "Lacerte MCP started" activity entry's detail and into `settings` in `server-run.json` (`Web/ServerRunRecord.cs`, `Web/HttpServer.cs`).
+- **`/healthz` "Writable fields"** (`HttpServer.WritableFieldCheck(dir, labelled, detailCodes, liveDetailWrites)`) counts the dictionary's detail codes and says whether live detail writes are on.
+- **`update --schedule off`:** when `/Delete` fails and `/Query` finds no task, it says nothing is there to remove and exits 0.
+- **`C1_G84`** (Individual DATA1) is left out by `map-diff` as the save counter (`MapDiff.SaveCounterReason`).
+- **Docs:**
+  - README: status v0.2.19, the map-diff row, `server-run.json` settings, `--schedule off`.
+  - README troubleshooting: the 9012 section's body was separated from its heading by the round-7/8 sections (Session not found, 9207, server restarted). Those sections are moved after it, and a detail-row bullet is added.
+  - INSTRUCTION_MANUAL (prefix, Workflow H), SKILL.md (`lacerte_detail_write` prefix and 9012; re-upload wherever installed), FieldDictionary README.
+  - Brief Stage 5: step 4 expected output, step 5 reads `server-run.json`, step 7 is a second W-2 with **Prefix 2**.
+  - The PC prompt is rewritten for round 9.
+  - DECISIONS "Round 9", REGRESSION_CHECKLIST "Round-9 live items", Todo.
+- **Tests:**
+  - New `Cli/Round9Tests.cs`: record without Prefix; C1_G84 left out; re-record over a pinned entry; merge unpin, keep and clash; live dry run with Prefix 2 accepted and refused with the new texts; healthz detail counts; startup settings in `server-run.json`.
+  - `UpdateCommandTests`: schedule off with no task, and with a task that can't be removed.
+  - The round-8 and MapDiffCommand tests now expect no stored Prefix.
+- **Not verified (no Lacerte here):**
+  - that the Prefix is the instance on every repeating screen;
+  - that a Prefix 2 row shows as a second W-2;
+  - that `update` keeps `LACERTE_LIVE_DETAIL_WRITES=1`.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 9) on the Lacerte PC.
+  2. Then work the report: REGRESSION_CHECKLIST "Round-9 live items (v0.2.19…)".
+
+### Verify Before Continuing (round 9)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2671 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 8) — record one row of a multi-row entry; counter/checksum rows; CLI reads what the server reads; sessions kept a day (released as v0.2.18 on 2026-12-11)
 
 - v0.2.17 (round 7, 9fe8b12) was released and run on the office PC on 2026-12-11. The operator pasted "Fix brief … after v0.2.17" (11 items). Built on master and released as v0.2.18 on the operator's go-ahead.
