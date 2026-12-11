@@ -309,6 +309,10 @@ Invoke the `lacerte_client_intake` prompt, or manually:
 4. `lacerte_field_write` for each seed field with idempotencyKey `"intake-{clientId}-{field}"` (DIFFERENT per field — never reuse).
 5. `lacerte_client_read(clientNumber)` to verify.
 
+### "Session not found" (HTTP 404)
+
+The always-on server closed this connection (idle 24 hours, a restart or an update; the message says which). Nothing was done. Start a new session: most clients reconnect by themselves; otherwise ask the user to reconnect the Lacerte connector or restart the client. Then call `lacerte_set_context` again before any write.
+
 ### Debug a failed call
 
 1. Read the `cid` from the error envelope.

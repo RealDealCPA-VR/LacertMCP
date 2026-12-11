@@ -187,8 +187,8 @@ namespace LacertMCP.Cli.Commands
             => new Option<string[]>("--ignore", () => Array.Empty<string>(),
                 "Leave a change out of the diff (repeatable): a column (e.g. C1_42; its detail-row copy is left out with it) " +
                 "or a detail row as series:code (e.g. 95:799, or 95:* for a whole series). Lacerte's own bookkeeping " +
-                "(series 95 code 799), detail-row copies of a changed cell and the Individual name columns Lacerte fills in " +
-                "(C1_22, C1_37) are left out without it.");
+                "(series 95 codes 798 and 799, series 1 codes 1000110082 and 1000110084), detail-row copies of a changed cell " +
+                "and the Individual columns Lacerte sets itself (C1_22, C1_37, C1_42) are left out without it.");
 
         /// <summary>Round 7 — an <c>--ignore</c> value that is neither a column nor <c>series:code</c>, or null.</summary>
         private static string? BadIgnoreToken(IEnumerable<string> ignore)
@@ -231,8 +231,9 @@ namespace LacertMCP.Cli.Commands
         private static Command BuildRecordCommand()
         {
             var c = new Command("record",
-                "Record the single change between two snapshots as a field-dictionary entry. Refuses unless the diff is " +
-                "exactly one changed field cell or one added/changed detail row.");
+                "Record the single change between two snapshots as a field-dictionary entry. Refuses unless, after leaving out " +
+                "what Lacerte changes by itself, the diff is exactly one changed field cell or one added/changed detail row, " +
+                "or --code picks the detail row you typed the value in.");
             var beforeOpt = new Option<string>("--before", "Snapshot taken before entering the value.") { IsRequired = true };
             var afterOpt = new Option<string>("--after", "Snapshot taken after entering the value.") { IsRequired = true };
             var idOpt = new Option<string>("--id", "Stable entry id, e.g. 1120.gross_receipts.") { IsRequired = true };
@@ -258,12 +259,19 @@ namespace LacertMCP.Cli.Commands
             var allowErrOpt = new Option<bool>("--allow-read-errors", () => false,
                 "Record even though a table could not be read in a snapshot (the change might really be in that table). Requires --expect.");
             var ignoreOpt = BuildIgnoreOption();
+            var codeOpt = new Option<string?>("--code", () => null,
+                "When one entry changed several detail rows, the row to record: series:code (e.g. 11:3 for W-2 wages), or just the code " +
+                "when only one changed row has it. Lacerte's Help (F1) on the field shows its code (\"Code 3\"); its screen number is not the series. " +
+                "The row must hold --expect; the other changes are listed and not recorded.");
+            var prefixOpt = new Option<int?>("--prefix", () => null, "With --code: the row's Prefix, when several changed rows share the series and code.");
+            var suffixOpt = new Option<int?>("--suffix", () => null, "With --code: the row's Suffix, when several changed rows share the series and code.");
             var schemaDirOpt = new Option<string?>("--schema-dir", () => null,
                 "Field-dictionary folder to write (the folder holding <module>.json, a Schema folder containing FieldDictionary, " +
                 "or an install folder containing Schema\\FieldDictionary). Default: the tree the MCP server reads - the release " +
                 "layout's ..\\server\\Schema\\FieldDictionary, or in a dev checkout the server's build output.");
             foreach (var o in new Option[] { beforeOpt, afterOpt, idOpt, conceptOpt, formOpt, lineOpt, dataTypeOpt, notesOpt,
-                         screenOpt, labelOpt, maxLengthOpt, expectOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, schemaDirOpt })
+                         screenOpt, labelOpt, maxLengthOpt, expectOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, codeOpt, prefixOpt, suffixOpt,
+                         schemaDirOpt })
             {
                 c.AddOption(o);
             }
@@ -288,6 +296,9 @@ namespace LacertMCP.Cli.Commands
                     Replace = r.GetValueForOption(replaceOpt),
                     AllowReadErrors = r.GetValueForOption(allowErrOpt),
                     Ignore = r.GetValueForOption(ignoreOpt) ?? Array.Empty<string>(),
+                    Code = r.GetValueForOption(codeOpt),
+                    Prefix = r.GetValueForOption(prefixOpt),
+                    Suffix = r.GetValueForOption(suffixOpt),
                     SchemaDir = r.GetValueForOption(schemaDirOpt),
                     MachineName = Environment.MachineName,
                     Today = DateTime.Now,
@@ -320,6 +331,12 @@ namespace LacertMCP.Cli.Commands
             public bool Replace { get; set; }
             public bool AllowReadErrors { get; set; }
             public IReadOnlyCollection<string> Ignore { get; set; } = Array.Empty<string>();
+            /// <summary>Round 8 — <c>--code series:code</c> (or a bare code): the detail row to record when one entry changed several.</summary>
+            public string? Code { get; set; }
+            /// <summary>Round 8 — with <see cref="Code"/>: the row's Prefix.</summary>
+            public int? Prefix { get; set; }
+            /// <summary>Round 8 — with <see cref="Code"/>: the row's Suffix.</summary>
+            public int? Suffix { get; set; }
             public string? SchemaDir { get; set; }
             public string MachineName { get; set; } = Environment.MachineName;
             public DateTime Today { get; set; } = DateTime.Now;
@@ -380,6 +397,22 @@ namespace LacertMCP.Cli.Commands
                 stderr.WriteLine($"--max-length must be 1..4000 (got {o.MaxLength}).");
                 return 1;
             }
+            // Round 8 — which detail row, when one entry changed several (a W-2's
+            // wages are copied into its Social Security and Medicare wages).
+            DetailPick? pick = null;
+            if (!string.IsNullOrWhiteSpace(o.Code))
+            {
+                if (!DetailPick.TryParse(o.Code!, o.Prefix, o.Suffix, out pick))
+                {
+                    stderr.WriteLine($"--code '{o.Code}' is not series:code (e.g. 11:3) or a code (e.g. 3).");
+                    return 1;
+                }
+            }
+            else if (o.Prefix.HasValue || o.Suffix.HasValue)
+            {
+                stderr.WriteLine("--prefix and --suffix only narrow --code; pass --code series:code as well.");
+                return 1;
+            }
             string? dataType = string.IsNullOrWhiteSpace(o.DataType) ? null : o.DataType!.Trim().ToLowerInvariant();
             if (dataType != null && !FieldDictionaryLoader.DataTypes.Contains(dataType))
             {
@@ -411,21 +444,50 @@ namespace LacertMCP.Cli.Commands
             }
 
             var diff = MapDiff.Compute(b, a, o.Ignore);
-            var valueCells = diff.CellChanges.Where(c => !c.InRemovedRow).ToList();
-            var single = diff.CellChanges.Count + diff.DetailAdded.Count + diff.DetailChanged.Count + diff.DetailRemoved.Count == 1
-                         && diff.RowsRemoved.Count == 0
-                         // An added DATA2-4 row is part of the change: allowed only
-                         // when the one changed cell is inside that same new row.
-                         && (diff.RowsAdded.Count == 0
-                             || (diff.RowsAdded.Count == 1 && valueCells.Count == 1 && valueCells[0].InAddedRow
-                                 && valueCells[0].Table == diff.RowsAdded[0].Table && valueCells[0].RowKey == diff.RowsAdded[0].RowKey));
             CellChange? cell = null;
             DetailChange? detail = null;
-            if (single)
+            List<string>? alsoChanged = null;
+            if (pick != null)
             {
-                if (valueCells.Count == 1 && !MapDiff.IsBlank(valueCells[0].New)) cell = valueCells[0];
-                else if (diff.DetailAdded.Count == 1) detail = diff.DetailAdded[0];
-                else if (diff.DetailChanged.Count == 1) detail = diff.DetailChanged[0];
+                var candidates = diff.DetailAdded.Concat(diff.DetailChanged).Where(d => pick.Matches(d.After!)).ToList();
+                if (candidates.Count != 1)
+                {
+                    var leftOut = diff.Dropped.FirstOrDefault(x => x.Detail?.After != null && pick.Matches(x.Detail.After));
+                    if (candidates.Count == 0 && leftOut != null)
+                    {
+                        stderr.WriteLine($"Refusing: --code {pick} is a row Lacerte changes by itself ({leftOut.Reason}), so it can't be the value you entered:");
+                    }
+                    else if (candidates.Count == 0)
+                    {
+                        stderr.WriteLine($"Refusing: --code {pick} matches no added or changed detail row. What changed:");
+                    }
+                    else
+                    {
+                        stderr.WriteLine($"Refusing: --code {pick} matches {candidates.Count} changed detail rows; name one (--code series:code, and --prefix / --suffix):");
+                        foreach (var c in candidates) stderr.WriteLine("  " + DescribeDetail(c.After!));
+                    }
+                    WriteDiff(diff, stderr);
+                    return 1;
+                }
+                detail = candidates[0];
+                alsoChanged = DescribeOtherChanges(diff, detail);
+            }
+            else
+            {
+                var valueCells = diff.CellChanges.Where(c => !c.InRemovedRow).ToList();
+                var single = diff.CellChanges.Count + diff.DetailAdded.Count + diff.DetailChanged.Count + diff.DetailRemoved.Count == 1
+                             && diff.RowsRemoved.Count == 0
+                             // An added DATA2-4 row is part of the change: allowed only
+                             // when the one changed cell is inside that same new row.
+                             && (diff.RowsAdded.Count == 0
+                                 || (diff.RowsAdded.Count == 1 && valueCells.Count == 1 && valueCells[0].InAddedRow
+                                     && valueCells[0].Table == diff.RowsAdded[0].Table && valueCells[0].RowKey == diff.RowsAdded[0].RowKey));
+                if (single)
+                {
+                    if (valueCells.Count == 1 && !MapDiff.IsBlank(valueCells[0].New)) cell = valueCells[0];
+                    else if (diff.DetailAdded.Count == 1) detail = diff.DetailAdded[0];
+                    else if (diff.DetailChanged.Count == 1) detail = diff.DetailChanged[0];
+                }
             }
             if (cell == null && detail == null)
             {
@@ -439,10 +501,25 @@ namespace LacertMCP.Cli.Commands
                 }
                 stderr.WriteLine("Refusing: after leaving out Lacerte's own changes, the diff must contain exactly ONE changed field cell (with a non-blank new value) or ONE added/changed detail row, so the mapping is unambiguous. It contains:");
                 WriteDiff(diff, stderr);
+                // Round 8 — one W-2 entry put the wages in codes 3, 5 and 7 and
+                // filled in others: the operator names the row with --code.
+                var picks = MapDiff.PickHints(diff, o.Expect!);
+                var holders = MapDiff.ChangesHolding(diff, o.Expect!);
                 var hints = MapDiff.IgnoreHints(diff, o.Expect!);
-                stderr.WriteLine(hints.Count > 0
-                    ? "If Lacerte changed the others by itself when you entered the value, run record again with: " + string.Join(" ", hints.Select(h => "--ignore " + h))
-                    : "Re-take the snapshots with only one value entered.");
+                if (picks.Count > 0)
+                {
+                    stderr.WriteLine((picks.Count == 1 ? "This detail row holds '" : "These detail rows hold '") + o.Expect + "': " + string.Join(", ", picks.Select(x => "--code " + x)) + ".");
+                    stderr.WriteLine("If you typed the value once and Lacerte changed the rest itself, run record again with --code for the row you typed it in. " +
+                                     "Lacerte's Help (F1) on that field shows its code (e.g. \"Code 3\"; its screen number is not the series). The other changes are listed and not recorded.");
+                }
+                if (hints.Count > 0 && holders == 1 && picks.Count == 0)
+                {
+                    stderr.WriteLine("If Lacerte changed the others by itself when you entered the value, run record again with: " + string.Join(" ", hints.Select(h => "--ignore " + h)));
+                }
+                else if (picks.Count == 0)
+                {
+                    stderr.WriteLine("Re-take the snapshots with only one value entered.");
+                }
                 return 1;
             }
 
@@ -473,7 +550,9 @@ namespace LacertMCP.Cli.Commands
                 }
                 if (!ok)
                 {
-                    stderr.WriteLine($"Refusing: the only change does not hold the expected value '{o.Expect}':");
+                    stderr.WriteLine(pick != null
+                        ? $"Refusing: the row --code {pick} picked does not hold the expected value '{o.Expect}' in a column that changed:"
+                        : $"Refusing: the only change does not hold the expected value '{o.Expect}':");
                     WriteDiff(diff, stderr);
                     return 1;
                 }
@@ -624,6 +703,10 @@ namespace LacertMCP.Cli.Commands
                     stdout.WriteLine("  Lacerte also keeps it as detail row " + DescribeDetail(copy) + " (the same entry; not recorded separately).");
                 }
             }
+            if (alsoChanged != null && alsoChanged.Count > 0)
+            {
+                stdout.WriteLine($"  Also changed by this entry (--code {pick}; not recorded): " + string.Join("; ", alsoChanged));
+            }
             if (diff.Dropped.Count > 0)
             {
                 stdout.WriteLine("  Left out: " + string.Join("; ", diff.Dropped.Select(x => DescribeDropped(x) + " [" + x.Reason + "]")));
@@ -744,6 +827,53 @@ namespace LacertMCP.Cli.Commands
                        " Description " + (d.After.Description.Length == 0 ? "(blank)" : "\"" + d.After.Description + "\"");
             }
             return d.After != null ? "detail added: " + DescribeDetail(d.After) : "detail removed: " + DescribeDetail(d.Before!);
+        }
+
+        /// <summary>Round 8 — every change in the diff except the picked row, one line each.</summary>
+        private static List<string> DescribeOtherChanges(SnapshotDiff diff, DetailChange picked)
+        {
+            var lines = new List<string>();
+            foreach (var r in diff.RowsAdded) lines.Add($"DATA{r.Table} [{r.RowKey}] row added");
+            foreach (var r in diff.RowsRemoved) lines.Add($"DATA{r.Table} [{r.RowKey}] row removed");
+            foreach (var c in diff.CellChanges) lines.Add($"DATA{c.Table} [{c.RowKey}] {c.Field}: {Show(c.Old)} -> {Show(c.New)}");
+            foreach (var d in diff.DetailAdded.Concat(diff.DetailChanged).Concat(diff.DetailRemoved))
+            {
+                if (ReferenceEquals(d, picked)) continue;
+                lines.Add(DescribeDropped(new DroppedChange { Detail = d }));
+            }
+            return lines;
+        }
+
+        /// <summary>Round 8 — <c>--code</c>: the detail row to record (series optional; prefix / suffix narrow it).</summary>
+        internal sealed class DetailPick
+        {
+            public long? Series { get; private set; }
+            public long Code { get; private set; }
+            public int? Prefix { get; private set; }
+            public int? Suffix { get; private set; }
+
+            public static bool TryParse(string text, int? prefix, int? suffix, out DetailPick? pick)
+            {
+                pick = null;
+                var t = (text ?? string.Empty).Trim();
+                var parts = t.Split(':');
+                long series = 0;
+                if (parts.Length > 2 || (parts.Length == 2 && !long.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out series))) return false;
+                if (!long.TryParse(parts[parts.Length - 1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)) return false;
+                pick = new DetailPick { Series = parts.Length == 2 ? series : (long?)null, Code = code, Prefix = prefix, Suffix = suffix };
+                return true;
+            }
+
+            public bool Matches(SnapshotDetailRow row)
+                => MapDiff.TryLong(row.Code, out var c) && c == Code
+                   && (Series == null || (MapDiff.TryLong(row.Series, out var s) && s == Series.Value))
+                   && (Prefix == null || (MapDiff.TryLong(row.Prefix, out var p) && p == Prefix.Value))
+                   && (Suffix == null || (MapDiff.TryLong(row.Suffix, out var x) && x == Suffix.Value));
+
+            public override string ToString()
+                => (Series.HasValue ? Series.Value.ToString(CultureInfo.InvariantCulture) + ":" : string.Empty) + Code.ToString(CultureInfo.InvariantCulture)
+                   + (Prefix.HasValue ? " --prefix " + Prefix.Value.ToString(CultureInfo.InvariantCulture) : string.Empty)
+                   + (Suffix.HasValue ? " --suffix " + Suffix.Value.ToString(CultureInfo.InvariantCulture) : string.Empty);
         }
 
         private static string DescribeDetail(SnapshotDetailRow d)
@@ -963,7 +1093,7 @@ namespace LacertMCP.Cli.Commands
                         // Kept aside (not dropped silently) so a detail-row copy of it
                         // can be left out with it.
                         if (ignore.Contains(col)) diff.Dropped.Add(new DroppedChange { Reason = "--ignore " + col, Cell = change });
-                        else if (IsFilledInByLacerte(module, table, col)) diff.Dropped.Add(new DroppedChange { Reason = FilledInReason, Cell = change });
+                        else if (SetByLacerte(module, table, col) is string why) diff.Dropped.Add(new DroppedChange { Reason = why, Cell = change });
                         else diff.CellChanges.Add(change);
                     }
                 }
@@ -986,11 +1116,39 @@ namespace LacertMCP.Cli.Commands
         // (Series 1 Code 1000100042) and Series 95 Code 799 ("1026" -> "1106",
         // which changes on every save). Observed on TY2025 Individual only.
 
+        // Round 8 (v0.2.17 run, a W-2 entry on ZZTEST3): every save also moves a
+        // counter, Series 1 Code 1000110084 and its mirror Series 95 Code 798
+        // (43 -> 48 over the test), and a checksum in Series 1 Code 1000110082.
+        // The first-name entry set C1_42 0 -> 1; the operator asked for it to be
+        // left out like C1_22 / C1_37.
+
         internal const string BookkeepingReason = "Lacerte's own bookkeeping: series 95 code 799 changes on every save";
         internal const string FilledInReason = "Lacerte fills it in from the name fields";
+        internal const string FlagReason = "a flag Lacerte sets by itself when the name is entered (0 -> 1)";
 
-        /// <summary>Lacerte's bookkeeping detail rows: they change on every save (series 95 code 799, observed).</summary>
-        internal static readonly IReadOnlyList<(long Series, long Code)> BookkeepingRows = new[] { (95L, 799L) };
+        /// <summary>Lacerte's bookkeeping detail rows: they change on every save (observed on TY2025 Individual).</summary>
+        internal static readonly IReadOnlyList<(long Series, long Code, string What)> BookkeepingRows = new[]
+        {
+            (95L, 799L, "changes on every save"),
+            (95L, 798L, "is a save counter"),
+            (1L, 1_000_110_084L, "is a save counter (the same count as series 95 code 798)"),
+            (1L, 1_000_110_082L, "is a checksum that changes on every save"),
+        };
+
+        /// <summary>Why a bookkeeping row is left out, e.g. "Lacerte's own bookkeeping: series 95 code 798 is a save counter".</summary>
+        internal static string BookkeepingReasonFor(long series, long code, string what)
+            => "Lacerte's own bookkeeping: series " + series.ToString(CultureInfo.InvariantCulture) + " code " + code.ToString(CultureInfo.InvariantCulture) + " " + what;
+
+        /// <summary>
+        /// Why a column is left out as set by Lacerte itself, or null: the Individual
+        /// full and sort names (<c>C1_22</c>, <c>C1_37</c>) and the <c>C1_42</c> flag.
+        /// </summary>
+        internal static string? SetByLacerte(char module, int table, string column)
+        {
+            if (IsFilledInByLacerte(module, table, column)) return FilledInReason;
+            if (module == 'I' && table == 1 && string.Equals(column, "C1_42", StringComparison.OrdinalIgnoreCase)) return FlagReason;
+            return null;
+        }
 
         /// <summary>
         /// Columns Lacerte fills in from other entries, never typed: the Individual
@@ -1051,7 +1209,17 @@ namespace LacertMCP.Cli.Commands
             => TryLong(row.Series, out var s) && s == series
                && (code == null || (TryLong(row.Code, out var c) && c == code.Value));
 
-        internal static bool IsBookkeeping(SnapshotDetailRow row) => BookkeepingRows.Any(b => RowIs(row, b.Series, b.Code));
+        internal static bool IsBookkeeping(SnapshotDetailRow row) => BookkeepingReasonOf(row) != null;
+
+        /// <summary>The bookkeeping reason for <paramref name="row"/>, or null when it is not one of Lacerte's bookkeeping rows.</summary>
+        internal static string? BookkeepingReasonOf(SnapshotDetailRow row)
+        {
+            foreach (var b in BookkeepingRows)
+            {
+                if (RowIs(row, b.Series, b.Code)) return BookkeepingReasonFor(b.Series, b.Code, b.What);
+            }
+            return null;
+        }
 
         /// <summary>
         /// Moves detail changes that are not entries of their own to
@@ -1080,7 +1248,7 @@ namespace LacertMCP.Cli.Commands
                             break;
                         }
                     }
-                    if (reason == null && IsBookkeeping(row)) reason = BookkeepingReason;
+                    if (reason == null) reason = BookkeepingReasonOf(row);
                     if (reason == null)
                     {
                         var owner = CopyOwner(d, row, cells);
@@ -1140,6 +1308,40 @@ namespace LacertMCP.Cli.Commands
                 if (!hints.Contains(token)) hints.Add(token);
             }
             return hints;
+        }
+
+        /// <summary>
+        /// Round 8 — <c>--code series:code</c> for every added / changed detail row
+        /// still in the diff whose changed amount or description holds the expected value.
+        /// </summary>
+        internal static List<string> PickHints(SnapshotDiff diff, string expected)
+        {
+            var picks = new List<string>();
+            foreach (var d in diff.DetailAdded.Concat(diff.DetailChanged))
+            {
+                if (!HoldsInChangedColumn(d, expected)) continue;
+                var row = d.After!;
+                if (!TryLong(row.Series, out var s) || !TryLong(row.Code, out var c)) continue;
+                var token = s.ToString(CultureInfo.InvariantCulture) + ":" + c.ToString(CultureInfo.InvariantCulture);
+                if (!picks.Contains(token)) picks.Add(token);
+            }
+            return picks;
+        }
+
+        /// <summary>Round 8 — how many changes still in the diff hold the expected value.</summary>
+        internal static int ChangesHolding(SnapshotDiff diff, string expected)
+            => diff.CellChanges.Count(c => ValueMatches(c.New, expected))
+               + diff.DetailAdded.Concat(diff.DetailChanged).Count(d => HoldsInChangedColumn(d, expected));
+
+        private static bool HoldsInChangedColumn(DetailChange d, string expected)
+        {
+            var a = d.After;
+            if (a == null) return false;
+            var b = d.Before;
+            bool amountChanged = b == null || !Equals(b.Amount, a.Amount);
+            bool descriptionChanged = b == null
+                || !string.Equals((b.Description ?? string.Empty).Trim(), (a.Description ?? string.Empty).Trim(), StringComparison.Ordinal);
+            return (amountChanged && ValueMatches(a.Amount, expected)) || (descriptionChanged && ValueMatches(a.Description, expected));
         }
 
         private static void CompareDetails(List<SnapshotDetailRow> before, List<SnapshotDetailRow> after, SnapshotDiff diff)

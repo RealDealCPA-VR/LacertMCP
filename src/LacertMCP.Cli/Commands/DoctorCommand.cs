@@ -1158,7 +1158,7 @@ namespace LacertMCP.Cli.Commands
             public bool LacerteInstalled { get; set; } = Directory.Exists(LacertMCP.Server.Session.LacerteDataPaths.ProgramRoot);
         }
 
-        private static ProbeResult? ProbeLacerteDataPath(int? year)
+        internal static ProbeResult? ProbeLacerteDataPath(int? year)
         {
             try
             {

@@ -23,7 +23,6 @@ namespace LacertMCP.Tests.Tools
         }
 
         [Theory]
-        [InlineData("I")]
         [InlineData("c")]
         [InlineData("P")]
         [InlineData("S")]
@@ -45,6 +44,25 @@ namespace LacertMCP.Tests.Tools
             Assert.Contains("lacerte-mcp map-diff", note);
             Assert.Contains("Do not guess", note);
             Assert.False(r.TryGetProperty("loadError", out _));
+        }
+
+        [Fact]
+        public async Task ShippedIndividualDictionary_HoldsTheVerifiedFirstName()
+        {
+            // Round 8: the one entry recorded with map-diff on the Lacerte PC.
+            FieldDictionaryLoader.ReloadCaches();
+            var r = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I"));
+            Assert.Equal(1, r.GetProperty("count").GetInt32());
+            Assert.Equal(1, r.GetProperty("totalEntries").GetInt32());
+            var e = Assert.Single(r.GetProperty("entries").EnumerateArray());
+            Assert.Equal("1040.taxpayer_first_name", e.GetProperty("id").GetString());
+            Assert.Equal("C1_2", e.GetProperty("field").GetString());
+            Assert.False(r.TryGetProperty("note", out _));
+            Assert.False(r.TryGetProperty("loadError", out _));
+
+            var other = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", taxYear: 2024));
+            Assert.Equal(0, other.GetProperty("count").GetInt32());
+            Assert.Equal(1, other.GetProperty("totalEntries").GetInt32());
         }
 
         [Theory]

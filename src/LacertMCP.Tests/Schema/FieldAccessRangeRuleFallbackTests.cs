@@ -11,7 +11,7 @@ namespace LacertMCP.Tests.Schema
     /// <summary>
     /// FP-1a — the SDK range-rule fallback in <see cref="FieldAccessMapLoader"/>,
     /// gated by the field dictionary. Literal entries and overlays always win;
-    /// with the shipped (empty) dictionaries nothing changes.
+    /// the shipped dictionaries change only the fields they name, in their years.
     /// </summary>
     [Collection(LacertMCP.Tests.AccessMapMutationCollection.Name)]
     public class FieldAccessRangeRuleFallbackTests : IDisposable
@@ -69,15 +69,23 @@ namespace LacertMCP.Tests.Schema
         }
 
         /// <summary>
-        /// The FP-1a safety proof: with the shipped dictionaries (all empty) every
-        /// cataloged field — and a wide grid of uncataloged ones — resolves exactly
-        /// as the pre-FP-1a lookup (universal rule → exact-year overlay → base →
-        /// Unknown) computed from the raw shard files.
+        /// The FP-1a safety proof: with the shipped dictionaries every cataloged
+        /// field — and a wide grid of uncataloged ones — resolves exactly as the
+        /// pre-FP-1a lookup (universal rule → exact-year overlay → base → Unknown)
+        /// computed from the raw shard files. The one exception is a field a
+        /// shipped dictionary entry names (round 8: Individual C1_2, TY2025 only),
+        /// which the range rule makes ReadWrite in that entry's years when the
+        /// shards say nothing about it.
         /// </summary>
         [Fact]
-        public void ShippedEmptyDictionaries_EveryFieldResolvesExactlyAsBefore()
+        public void ShippedDictionaries_ChangeOnlyTheirOwnFields_EveryOtherFieldResolvesExactlyAsBefore()
         {
-            foreach (var m in Modules.All) Assert.Empty(FieldDictionaryLoader.GetEntries(m.Char));
+            var shipped = new List<(char Module, FieldDictionaryEntry Entry)>();
+            foreach (var m in Modules.All)
+                foreach (var e in FieldDictionaryLoader.GetEntries(m.Char))
+                    if (e.Kind == FieldDictionaryLoader.KindField) shipped.Add((m.Char, e));
+            Assert.Equal(new[] { "I|1|C1_2" },
+                shipped.Select(s => s.Module + "|" + s.Entry.Table + "|" + s.Entry.Field!.ToUpperInvariant()).ToArray());
 
             var root = FieldAccessMapLoader.GetSchemaRoot();
             var baseMaps = new Dictionary<char, IReadOnlyDictionary<string, FieldEntry>>();
@@ -123,6 +131,13 @@ namespace LacertMCP.Tests.Schema
             }
             Assert.True(probes.Count > 10000);
 
+            bool NamedByShipped(char module, int table, string field, int year) => shipped.Any(s =>
+                s.Module == module && s.Entry.Table == table
+                && string.Equals(s.Entry.Field, field, StringComparison.OrdinalIgnoreCase)
+                && s.Entry.AppliesToYear(year));
+
+            foreach (var s in shipped) probes.Add((s.Module, s.Entry.Table!.Value, s.Entry.Field!.ToUpperInvariant()));
+
             var mismatches = new List<string>();
             foreach (var (module, table, field) in probes)
             {
@@ -130,13 +145,24 @@ namespace LacertMCP.Tests.Schema
                 {
                     var expected = Legacy(module, table, field, y);
                     var resolution = FieldAccessMapLoader.ResolveFieldAccess(module, table, field, y);
-                    if (resolution.Access != expected || resolution.Source == FieldAccessMapLoader.SourceSdkRangeRule)
+                    if (expected == FieldAccess.Unknown && NamedByShipped(module, table, field, y))
+                    {
+                        if (resolution.Access != FieldAccess.ReadWrite || resolution.Source != FieldAccessMapLoader.SourceSdkRangeRule)
+                        {
+                            mismatches.Add($"{module}|{table}|{field} TY{y}: expected ReadWrite (sdk-range-rule), got {resolution.Access} ({resolution.Source})");
+                        }
+                    }
+                    else if (resolution.Access != expected || resolution.Source == FieldAccessMapLoader.SourceSdkRangeRule)
                     {
                         mismatches.Add($"{module}|{table}|{field} TY{y}: expected {expected}, got {resolution.Access} ({resolution.Source})");
                     }
                 }
             }
             Assert.True(mismatches.Count == 0, string.Join("\n", mismatches.Take(20)));
+
+            // The shipped first-name entry: writable in TY2025 only.
+            Assert.Equal(FieldAccess.ReadWrite, FieldAccessMapLoader.ResolveFieldAccess('I', 1, "C1_2", 2025).Access);
+            Assert.Equal(Legacy('I', 1, "C1_2", 2024), FieldAccessMapLoader.ResolveFieldAccess('I', 1, "C1_2", 2024).Access);
         }
 
         private static (char, int, string) ParseKey(string key)

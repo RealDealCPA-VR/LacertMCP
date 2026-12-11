@@ -36,7 +36,7 @@ namespace LacertMCP.Server.Session
         /// <summary>True when the calling device only has read access: every write is refused with 9001.</summary>
         public bool ReadOnlyAccess { get; set; }
 
-        /// <summary>Who is on the other end, for activity records ("desktop-0ngsgb4", "this computer").</summary>
+        /// <summary>Who is on the other end, for activity records ("desktop-test01", "this computer").</summary>
         public string DeviceName { get; set; } = string.Empty;
     }
 }

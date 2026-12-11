@@ -973,7 +973,7 @@ lacerte_field_write
 
 Operator surface for the per-field access map (`Schema/FieldAccessMap/base/<module>.json`).
 
-**`field-access list --module <X> --table <N> [--year YYYY]`** — prints every entry for a module/table at the requested year (overlays applied).
+**`field-access list --module <X> --table <N> [--year YYYY]`** — prints every field the server knows for a module/table at the requested year: base map, the year's overlay, and fields recorded with `map-diff` (the field dictionary next to the access map). Each line shows the access the server resolves and, for ReadWrite fields, whether a write may reach it (`writable` with its Lacerte screen, label and width, or "not writable … (9026)"); the last line counts the writable fields. Same rule as `lacerte_field_access_map` and `/healthz`.
 
 | Flag | Type | Required | Default |
 | --- | --- | --- | --- |
@@ -1126,6 +1126,7 @@ Resolved at process startup unless otherwise noted. Live in your MCP host's `env
 | `LACERTE_HEARTBEAT_SECONDS` | optional | `30` | Heartbeat JSON write cadence to `%TEMP%/lacerte-mcp-heartbeat-{pid}.json`. `0`, a negative value, or an **unparseable** value disables the writer; values above **86400** (24h) are clamped down to 86400 (an over-clamp value would otherwise overflow `Task.Delay`). External watchers enumerate `lacerte-mcp-heartbeat-*.json` and read file mtime + JSON to check liveness + 24h-auth state without speaking MCP. |
 | `LACERTE_BULK_WRITE_MAX` | optional | `500` | Per-call entry cap shared by `lacerte_field_write_bulk` **and** `lacerte_detail_write_bulk`; exceeding throws 9020. |
 | `LACERTE_BULK_CREATE_MAX` | optional | `100` | Per-call entry cap on `lacerte_client_create_bulk` (creates are heavier than field writes); exceeding throws 9020. |
+| `LACERTE_HTTP_SESSION_IDLE_HOURS` | optional | `24` | Always-on server only. Hours an idle agent connection is kept (1–720). A call on a closed connection gets HTTP 404 "Session not found" with the reason; the client must start a new session. |
 | `LACERTE_HELD_CHECK_SECONDS` | optional | `15` | While Lacerte runs on the Lacerte PC, seconds a one-row check read may take before a read fails with 9207 DataHeldByLacerte; `0` turns the check off. |
 | `LACERTE_READ_TIMEOUT_SECONDS` | optional | `120` | Seconds one live ODBC read may take before it fails with 9206 DataReadTimeout (a network share that stops answering, or a file Lacerte holds). |
 | `LACERTE_RECENT_LOG_CAPACITY` | optional | `256` | In-process WireLog ring capacity (clamped 16..4096). |
@@ -1239,11 +1240,11 @@ The cached AppID + 24h auth ticket are preserved across the reload.
 
 What it takes, and what is in place:
 
-1. **Map the fields once, on the Lacerte PC.** Claude may only write fields and detail codes listed in the verified field dictionary (`lacerte_field_dictionary`). The dictionaries ship empty. Build them with a test client:
+1. **Map the fields once, on the Lacerte PC.** Claude may only write fields and detail codes listed in the verified field dictionary (`lacerte_field_dictionary`). The release ships one entry, the Individual taxpayer first name (`C1_2`, TY2025); everything else is recorded on the PC. Build them with a test client:
    - `lacerte-mcp map-diff snapshot --data-path <folder> --year <yyyy> --module <C|S|P|F> --client <number> --out before.json`
    - In Lacerte, enter ONE known value on ONE input screen (e.g. gross receipts 12345) and close the client.
    - `lacerte-mcp map-diff snapshot ... --out after.json`, then `lacerte-mcp map-diff compare --before before.json --after after.json` to see what changed.
-   - `lacerte-mcp map-diff record --before before.json --after after.json --id 1120.gross_receipts --concept "Gross receipts or sales" --form 1120 --line 1a --expect 12345 --screen "<the Lacerte screen>" --label "<the field's label>"` saves the mapping (refused unless exactly one cell or detail row changed), with the screen, the label and the field's width.
+   - `lacerte-mcp map-diff record --before before.json --after after.json --id 1120.gross_receipts --concept "Gross receipts or sales" --form 1120 --line 1a --expect 12345 --screen "<the Lacerte screen>" --label "<the field's label>"` saves the mapping, with the screen, the label and the field's width. Lacerte's own bookkeeping rows and the columns it sets itself are left out by themselves. When one entry changes several detail rows (one W-2's wages go into codes 3, 5 and 7), add `--code <series>:<code>` for the row you typed in: Lacerte's Help (F1) on the field shows its code ("Screen 10; Code 3"; the screen number is not the series). Otherwise it is refused unless exactly one cell or detail row changed.
    - Ask Claude to call `lacerte_reload_schema`. Recorded entries survive `lacerte-mcp update` and installer re-runs. Copy them into the source tree to ship them in a release.
 2. **Client-level fields** listed in the dictionary become writable under the SDK manual's range rules (a literal access-map entry or year overlay still wins), and only with a recorded Lacerte screen and label (else 9026). A value longer than the field's width, or not a number for an amount field, is refused before anything is sent (9027).
 3. **Amounts (detail rows)** need live detail writes switched on: after the REGRESSION_CHECKLIST "FP-2 live items" pass, re-run `install-http.ps1 -LiveDetailWrites` (remembered in install.json; it sets `LACERTE_LIVE_DETAIL_WRITES=1`). Even then the server writes only Series/Code listed in the verified dictionary (else 9012). Each client's detail rows are snapshotted before the first write, every write is read back, and a row that may have landed locks its idempotency key so a retry can never append a duplicate. Bulk detail writes need the `previewToken` from a passing dry run of the same entries. To undo the MCP's own rows for a client, use `lacerte-mcp detail-restore plan --journal <file>` then `apply --journal <file> --confirm` (journals sit next to the backups; `detail-restore list` shows them). Rows entered in Lacerte are never touched; try restore on a TEST client first.

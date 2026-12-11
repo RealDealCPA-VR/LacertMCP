@@ -173,16 +173,13 @@ namespace LacertMCP.Tests.Cli
         }
 
         [Fact]
-        public void Record_WithoutIgnoringTheFlag_RefusesAndNamesTheIgnoreToAdd()
+        public void Record_WithoutIgnore_LeavesTheFlagOutByItself()
         {
+            // Round 8: the operator asked for C1_42 to be left out like C1_22 / C1_37.
             var r = Run((w, e) => MapDiffCommand.RunRecord(Opts(Save(Blank()), Save(Typed())), w, e));
-            Assert.Equal(1, r.exit);
-            Assert.Contains("C1_42: 0 -> 1", r.stderr);
-            Assert.Contains("--ignore C1_42", r.stderr);
-            // The entry itself and Lacerte's own changes are never suggested.
-            Assert.DoesNotContain("--ignore C1_2 ", r.stderr + " ");
-            Assert.DoesNotContain("--ignore 95:799", r.stderr);
-            Assert.Empty(Individual());
+            Assert.True(r.exit == 0, r.stderr);
+            Assert.Contains(MapDiff.FlagReason, r.stdout);
+            Assert.Equal("C1_2", Assert.Single(Individual()).Field);
         }
 
         [Fact]
@@ -227,8 +224,8 @@ namespace LacertMCP.Tests.Cli
             Assert.Contains("Left out (", r.stdout);
             Assert.Contains(MapDiff.BookkeepingReason, r.stdout);
             Assert.Contains(MapDiff.FilledInReason, r.stdout);
-            // C1_42 is not ignored here, so it is a change of its own, and its copy goes with it.
-            Assert.Contains("DATA1 [client] C1_42: 0 -> 1", r.stdout);
+            // Round 8: C1_42 is left out by itself (a flag Lacerte sets), and its copy goes with it.
+            Assert.Contains("DATA1 [client] C1_42: 0 -> 1  [" + MapDiff.FlagReason + "]", r.stdout);
             Assert.Contains("left out.", r.stdout);
 
             var json = Run((w, e) => MapDiffCommand.RunCompare(Save(Blank()), Save(Typed()), true, new[] { "C1_42" }, w, e));

@@ -921,4 +921,43 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** Lacerte's process name; whether `PTDATAI25.db` is the file held, and in which Lacerte state; whether a one-row read is quick on the share when nothing holds the file; whether the copy-code rule holds beyond DATA1 and TY2025 Individual; whether `SessionEnding` reaches the hidden server at sign-out.
 
+## 2026-12-11 — Round 8: record one row of a multi-row entry; Lacerte's counter and checksum; the CLI reads what the server reads; sessions kept a day
+
+**Context:** the v0.2.17 run on the office PC (2026-12-11). Stages 0–4 passed; Stage 5 stopped at 5.4; 6.1 and 6.3 passed, 6.2 was different. Findings:
+
+- **One W-2 entry changed many rows.** Wages 123457 went into Series 11 Prefix 1 Suffix 1000 codes 3, 5 and 7. Code 6 became 7654 and code 8 became 1790. Description rows 800, 810 and 850 were added. `record` refused correctly and had no way to say which row was meant. Lacerte's F1 Help on Wages shows "Screen 10; Code 3" (Social Security wages "Code 5", Medicare wages "Code 7"). The screen number is not the series.
+- **Every save also moves a counter and a checksum:** Series 1 Code 1000110084 and its mirror Series 95 Code 798 (43 → 48 over the test), and Series 1 Code 1000110082.
+- The operator wants `C1_42` left out like `C1_22` / `C1_37`. It recorded `1040.taxpayer_first_name` (`C1_2`) with `--ignore C1_42`.
+- After `lacerte_reload_schema` the server and `/healthz` said `C1_2` could be written, and `field-access list` didn't list it. It printed the base shard only.
+- Calls failed with "Session not found" after the agent sat idle, while the server ran (idle sessions closed after 60 minutes).
+- With Lacerte open on another client, a snapshot of `ZZTEST3` took about 7 s. This weakens the round-7 reading that Lacerte open blocks every read.
+- Print > Tax Return with only File (PDF) wrote no PDF anywhere.
+
+**Chosen:**
+
+- **`map-diff record --code <series>:<code>`** (or a bare code when only one changed row has it; `--prefix` / `--suffix` narrow it). It picks the added or changed detail row to record. That row must hold `--expect` in a column that changed. The other changes are printed ("Also changed by this entry … not recorded") and not recorded. A pick that matches a left-out row, no row or several rows is refused, with the candidates listed. Without `--code`, a refusal names `--code` for each row holding the value and no longer suggests `--ignore` when several rows hold it (ignoring them could not help).
+- **Bookkeeping rows**, each left out with its own reason: (95, 798) save counter, (1, 1000110084) its mirror, (1, 1000110082) checksum, plus (95, 799).
+- **`C1_42`** (Individual DATA1) is left out by itself as "a flag Lacerte sets by itself when the name is entered". It reverses round 7's "not left out by itself": the operator asked for it, and `--expect` plus the single-change rule still guard the recorded field.
+- **Ship `1040.taxpayer_first_name`** in `individual.json` as the PC recorded it on 2026-12-10: TY2025, screen and label, `maxLength` 20. `record` takes the width from `--max-length` when given, else from the after-snapshot's `columnWidths`, which is the ODBC driver's `ColumnSize` for the text column (schema only, no rows read). It is not checked against Lacerte's screen, which may allow fewer characters. `verifiedOn` reads "TY2025 on the Lacerte PC, 2026-12-10": the PC's machine name stays out of the public repo. The update merge treats the release's copy as superseding the PC's (same id, same target, same years), so only `verifiedOn` changes on the PC.
+- **`field-access list` asks the server's lookup.** New `FieldAccessMapLoader.ReadFrom(root)` points the access map (base, overlays) and the field dictionary next to it at another tree for the current call only (an `AsyncLocal` snapshot; the server's own snapshot and other threads are untouched). `list` prints `GetCatalogedFields` / `ResolveFieldAccess` / `FieldLabels.Find` for that tree, marks `writable` (ReadWrite with a screen and label) and counts them. This replaced the CLI's hand-copied resolver, which could only drift.
+- **Sessions:** idle timeout 24 h (`LACERTE_HTTP_SESSION_IDLE_HOURS`, 1–720). The per-device and global caps already close the oldest idle session first, so a longer timeout can't lock agents out. The 404 says why: closed when and for what (the last 256 closed ids are remembered per device), or unknown to this server since its start. It also says what to do: send `initialize` without the `Mcp-Session-Id` header, which the Streamable HTTP spec requires of clients after a 404.
+- **`update`** prints doctor's "Lacerte data path" verdict ("Note, data root: …") when it is not green, after the server is back. The installer already defaults to every root Lacerte uses on a fresh install, and asks (default yes) on a re-run. `update` does not change the root by itself: widening what the server may open is the operator's call (`data-root --from-lacerte`).
+- **Docs:**
+  - the brief's Stage 5.4 command gets `--code 11:3`, `--screen`, `--label`, F1 as the check;
+  - a "Hands-off runs" section: the PC unlocked, TeamViewer minimized, the Intuit sign-in renewed by a person every 24 h;
+  - "Session not found" for clients (README, SKILL.md, guide);
+  - the PC prompt for round 8 (record the W-2, finish Stage 5, the lock retest in three cases, the PDF/export investigation).
+
+**Rejected:**
+
+- Recording whichever row holds `--expect` when several do. Codes 3, 5 and 7 all held 123457; only the operator (with F1) knows which one was typed.
+- Leaving out every Series 1 `100011xxxx` row. Only 0082 and 0084 were seen changing on every save.
+- A process-wide schema root switch for the CLI. A test or a second call on another thread would see the wrong tree. The scope is per call.
+- Never closing idle sessions: HttpListener can't see a client that went away, and each session holds a server instance.
+- Making `update` widen the data root by itself.
+
+**Not done:** Print to PDF and Export to File. No PDF appeared, and Export is greyed out while a return is open. The round-8 PC prompt has the agent find where Lacerte writes them (the `[PDF] PDFFolder=` setting; Export from the client list) before the MCP offers any export.
+
+**Unverified (no Lacerte here):** that the counter and checksum codes are the same in other modules and years; that `--code 11:3` is right for every W-2 (a second W-2 is Prefix 2); that clients start a new session after the clearer 404.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

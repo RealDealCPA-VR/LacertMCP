@@ -1,5 +1,41 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 8) — record one row of a multi-row entry; counter/checksum rows; CLI reads what the server reads; sessions kept a day (released as v0.2.18 on 2026-12-11)
+
+- v0.2.17 (round 7, 9fe8b12) was released and run on the office PC on 2026-12-11. The operator pasted "Fix brief … after v0.2.17" (11 items). Built on master and released as v0.2.18 on the operator's go-ahead.
+- **map-diff** (`Cli/Commands/MapDiffCommand.cs`):
+  - `record --code <series>:<code>` (or a bare code; `--prefix` / `--suffix` narrow it), via `DetailPick`. It picks one added/changed detail row, which must hold `--expect` in a changed column. Other changes print as "Also changed by this entry … not recorded".
+  - Refusals name `--code` for every row holding the value (`MapDiff.PickHints`) and suggest `--ignore` only when one change holds it.
+  - Bookkeeping rows are now a list with per-row reasons (`BookkeepingRows`, `BookkeepingReasonOf`): 95:799, 95:798 (save counter), 1:1000110084 (its mirror), 1:1000110082 (checksum).
+  - `C1_42` (Individual DATA1) is left out by itself (`SetByLacerte`, `FlagReason`).
+- **field-access list** (`Cli/Commands/FieldAccessCommand.cs`) runs inside the new `FieldAccessMapLoader.ReadFrom(root)` scope. That is an `AsyncLocal` snapshot for the call; it also points `FieldDictionaryLoader` at the sibling `FieldDictionary`. It prints the server's `ResolveFieldAccess` / `FieldLabels.Find` result per cataloged field (base, overlay, dictionary), marks `writable`, and counts them. The old hand-copied `BuildEffectiveResolver` is gone.
+- **Sessions** (`Web/McpHttpSessions.cs`, `Web/HttpServer.cs`):
+  - The idle timeout is 24 h (`LACERTE_HTTP_SESSION_IDLE_HOURS`, 1–720; EnvValidator).
+  - Closed sessions are remembered (256, per device) so the 404 says when and why, or that the server doesn't know the id since it started. It also says to send `initialize` again without `Mcp-Session-Id`.
+  - The control page text is updated.
+- **update** (`Cli/Commands/UpdateCommand.cs`) prints doctor's "Lacerte data path" verdict as "Note, data root: …" when not green (`Deps.DataPathNote`, `DoctorCommand.ProbeLacerteDataPath(int?)` now internal). It never changes the root.
+- **Docs:**
+  - README (status v0.2.18, map-diff row, field-access row and section, env row, Connections bullet, troubleshooting "Calls fail with \"Session not found\"", data-root note), INSTRUCTION_MANUAL (field-access list, Workflow H `--code`, env row), SKILL.md ("Session not found" recipe; re-upload wherever installed), guide (env row, FAQ), `.env.example`, FieldDictionary README (bookkeeping rows, `C1_42`, `--code`);
+  - the Phase A brief (v0.2.18, "Hands-off runs", Stage 5.4 command with `--code 11:3 --screen --label --expect` and F1);
+  - REGRESSION_CHECKLIST "Round-8 live items (v0.2.18…)", DECISIONS 2026-12-11 "Round 8", Todo;
+  - `docs/plans/lacerte-pc-resume-prompt.md` rewritten for round 8.
+- **Item 4, shipped:** `src/LacertMCP.Server/Schema/FieldDictionary/individual.json` holds `1040.taxpayer_first_name` exactly as the PC recorded it (the operator pasted the entry): `C1_2`, TY2025, screen "1 - Client Information", label "Taxpayer first name", text, `maxLength` 20, source map-diff. `verifiedOn` is "TY2025 on the Lacerte PC, 2026-12-10" (machine name left out). The 20 is the ODBC driver's `ColumnSize` for the column, from the after snapshot, not checked against Lacerte's screen. The update merge reports it as "now shipped by the release" (same id, target and years). Tests that assumed every dictionary ships empty now expect this one entry: `FieldDictionaryLoaderTests`, `FieldDictionaryToolsTests`, `FieldAccessRangeRuleFallbackTests` (C1_2 ReadWrite in TY2025 only, every other field as before), `WritableFieldHealthTests` (`/healthz` "1 field(s) can be written" on a fresh install).
+- Tests: new `Cli/MapDiffRound8Tests.cs` and `Cli/Round8CliTests.cs` (field-access list with a dictionary entry, the session 404 text, idle parsing, the update note). `Cli/MapDiffRound7Tests.cs` was updated for `C1_42`. Full suite: 2658 passed, 11 skipped, 0 failed (two runs); build 0 warnings, 0 errors.
+- **Not verified (no Lacerte here): everything live above.** Riskiest:
+  - whether the counter/checksum codes are the same for other modules and years;
+  - whether the MCP client re-initializes after the clearer 404.
+- Privacy: the docs use made-up names; no real server/share name or client count. The Lacerte PC's machine name and tailnet addresses, committed in earlier rounds (an old HANDOFF note, a `SessionScope` comment, the `HttpModeTests` / `HttpHardeningTests` fixtures), are replaced with made-up ones (`desktop-test01`, `100.101.1.x`); they remain in git history. The two untracked files `lacerte-pc-phase-a-report.md` and `fix-brief-for-coding-agent.md` stay out of every commit.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` on the Lacerte PC (round 8).
+  2. Then work the report: REGRESSION_CHECKLIST "Round-8 live items (v0.2.18…)".
+
+### Verify Before Continuing (round 8)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2658 passed, 11 skipped, 0 failed.
+- [ ] `src/LacertMCP.Server/Schema/FieldDictionary/individual.json` holds `1040.taxpayer_first_name` (`maxLength` 20, no machine name).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-10, round 7) — map-diff records one Lacerte entry; "Lacerte is holding the data file"; why the server stopped (released as v0.2.17 on 2026-12-10)
 
 - v0.2.16 (round 6, 60e03a4) was released and run on the office PC. The operator pasted "Fix brief, round 7". It is built, committed on master after 60e03a4 and released as v0.2.17 on the operator's go-ahead (2026-12-10).
@@ -388,7 +424,7 @@ Each finding was re-verified against source before it was fixed. Net: **1506 →
 
 ## Context Notes
 
-- Lacerte PC candidates on the tailnet: `vr` (100.114.92.33), `desktop-0ngsgb4` (100.124.82.41, SSH open as of 2026-11-11 but key not yet accepted), `desktop-6fhu255` (100.80.126.71). Tower key for Windows: `~/.ssh/id_ed25519_lacerte`.
+- Lacerte PC candidates on the tailnet: three machines (names and addresses kept out of the repo; `tailscale status` on the tower lists them). Tower key for Windows: `~/.ssh/id_ed25519_lacerte`.
 - Per-connection context: every read of `LacerteSessionManager.Context` resolves through `SessionScope.Current`; under stdio it is null and the old global applies. Don't cache `Context` across awaits in new code.
 - `ToolActivity` records tool name, device, outcome and for writes only clientNumber/field/table — never values.
 - MCP SDK 1.4.0's `StreamableHttpServerTransport` is in ModelContextProtocol.Core (netstandard2.0); the AspNetCore package is net8+ only, hence the HttpListener host.

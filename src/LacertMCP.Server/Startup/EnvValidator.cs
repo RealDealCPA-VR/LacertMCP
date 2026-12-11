@@ -96,6 +96,8 @@ namespace LacertMCP.Server.Startup
             new KeyValuePair<string, int>("LACERTE_BULK_CREATE_MAX", 100),
             // Round 5 — seconds one live ODBC read may take (LacerteSessionManager.LiveReadTimeout).
             new KeyValuePair<string, int>("LACERTE_READ_TIMEOUT_SECONDS", 120),
+            // Round 8 — hours an idle MCP HTTP connection is kept (McpHttpSessions.IdleTimeout).
+            new KeyValuePair<string, int>("LACERTE_HTTP_SESSION_IDLE_HOURS", 24),
         };
 
         /// <summary>

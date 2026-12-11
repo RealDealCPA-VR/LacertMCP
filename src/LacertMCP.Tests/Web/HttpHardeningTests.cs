@@ -23,12 +23,12 @@ namespace LacertMCP.Tests.Web
     /// <summary>Owner detection must ignore the shared "tagged-devices" user.</summary>
     public class TailscaleTaggedOwnerTests
     {
-        private const string TaggedSelfStatus = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""lacerte-pc"",""TailscaleIPs"":[""100.114.92.33""],""UserID"":9000,""OS"":""windows"",""Tags"":[""tag:server""]},
+        private const string TaggedSelfStatus = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""lacerte-pc"",""TailscaleIPs"":[""100.101.1.33""],""UserID"":9000,""OS"":""windows"",""Tags"":[""tag:server""]},
 ""Peer"":{""k1"":{""ID"":""nTagged"",""HostName"":""build-box"",""TailscaleIPs"":[""100.70.0.9""],""UserID"":9000,""OS"":""linux"",""Online"":true,""Tags"":[""tag:ci""]},
 ""k2"":{""ID"":""nMine"",""HostName"":""laptop"",""TailscaleIPs"":[""100.70.0.10""],""UserID"":42,""OS"":""windows"",""Online"":true}},
 ""User"":{""9000"":{""LoginName"":""tagged-devices""},""42"":{""LoginName"":""vr@""}}}";
 
-        private const string UntaggedSelfStatus = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""lacerte-pc"",""TailscaleIPs"":[""100.114.92.33""],""UserID"":42,""OS"":""windows""},
+        private const string UntaggedSelfStatus = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""lacerte-pc"",""TailscaleIPs"":[""100.101.1.33""],""UserID"":42,""OS"":""windows""},
 ""Peer"":{""k1"":{""ID"":""nMine"",""HostName"":""laptop"",""TailscaleIPs"":[""100.70.0.10""],""UserID"":42,""OS"":""windows"",""Online"":true}},
 ""User"":{""42"":{""LoginName"":""vr@""}}}";
 
@@ -363,8 +363,13 @@ namespace LacertMCP.Tests.Web
         {
             var shipped = Path.Combine(LacertMCP.Server.Schema.FieldAccessMapLoader.GetSchemaRoot(), "base");
             if (!Directory.Exists(shipped)) return;
+            // Round 8: the release ships one field recorded on the Lacerte PC
+            // (Individual C1_2, taxpayer first name); nothing else is writable.
             var c = HttpServer.WritableFieldCheck(shipped);
-            Assert.Equal("warn", c.Status);
+            Assert.Equal("ok", c.Status);
+            Assert.StartsWith("1 field(s) can be written", c.Summary);
+            // Without dictionary entries the shipped shards alone write nothing.
+            Assert.Equal("warn", HttpServer.WritableFieldCheck(shipped, 0).Status);
         }
     }
 

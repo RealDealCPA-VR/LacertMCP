@@ -2,7 +2,7 @@
 
 FP-3 of `docs/plans/filing-preparation.md`. Maps tax concepts ("1120 gross receipts", "1065 guaranteed payments", K-1 boxes) to where Lacerte stores them: a DATA1–DATA4 column or a detail-file Series/Code. Claude reads it through the `lacerte_field_dictionary(module, search?, taxYear?)` tool.
 
-**Every file ships with zero entries.** Nothing has been verified against a real Lacerte install yet. An entry is added only after the mapping has been observed with `lacerte-mcp map-diff` (below). Never add an entry from memory, a forum post or a guess: a wrong field or code makes Claude write the wrong cell on a real return.
+**A file ships only entries recorded on the Lacerte PC.** Since v0.2.18 `individual.json` ships one: `1040.taxpayer_first_name` (DATA1 `C1_2`, TY2025, screen "1 - Client Information", label "Taxpayer first name", 20 characters), recorded with `map-diff record` on 2026-12-10. Every other file ships with zero entries. An entry is added only after the mapping has been observed with `lacerte-mcp map-diff` (below), and is shipped exactly as `record` wrote it (the PC's machine name is left out of `verifiedOn`). An `update` then reports the PC's own copy as "now shipped by the release". Never add an entry from memory, a forum post or a guess: a wrong field or code makes Claude write the wrong cell on a real return.
 
 ## Files
 
@@ -101,11 +101,13 @@ Run this on the Lacerte PC against a **test client**, never a real taxpayer.
 
 One entry in Lacerte changes more than the field. These are left out by themselves (`compare` lists them under "Left out" with the reason):
 
-- **Lacerte's bookkeeping:** detail row Series 95 Code 799, which changes on every save.
+- **Lacerte's bookkeeping**, which changes on every save: detail rows Series 95 Code 799, the save counter Series 95 Code 798 and its copy Series 1 Code 1000110084, and the checksum Series 1 Code 1000110082.
 - **Lacerte's copy of the field as a detail row:** Series 1 with the cell's code (DATA1 `C1_n` is Code `1000100000 + n`, e.g. `C1_2` → `1000100002`), or an added or changed detail row whose description is exactly the cell's new text (not a number). It belongs to that cell's change, and is left out with the cell when the cell is `--ignore`d.
-- **Name columns Lacerte fills in** (Individual `C1_22` full name and `C1_37` sort name, built from the first and last name).
+- **Columns Lacerte sets itself** (Individual `C1_22` full name and `C1_37` sort name, built from the first and last name, and the flag `C1_42`, set 0 → 1 when the first name was entered).
 
 Observed on TY2025 Individual (typing a first name on "1 - Client Information" changed `C1_2`, `C1_22`, `C1_37`, a flag `C1_42`, detail rows Series 1 Code 1000100002 and 1000100042, and Series 95 Code 799).
+
+**One entry, several detail rows.** Typing one W-2's wages (123457) on Lacerte's W-2 screen put the amount in Series 11 Prefix 1 Suffix 1000 codes 3, 5 and 7 (wages, Social Security wages, Medicare wages), set code 6 to 7654 and code 8 to 1790 (the taxes Lacerte works out), and added description rows 800, 810 and 850. Pick the row you typed in with `--code <series>:<code>` (`--code 11:3`; a bare `--code 3` works when only one changed row has that code; `--prefix` / `--suffix` narrow it further). Lacerte's Help (F1) on the field names it: "Screen 10; Code 3". The screen number is not the series. The picked row must hold `--expect`; the other changes are listed as "Also changed by this entry" and not recorded. When `record` refuses, it names the `--code` values of the rows holding the value.
 
 When it still refuses, it lists what is left and the `--ignore` values that would leave the others out. `--ignore` takes a column (`--ignore C1_42`, its detail-row copy goes with it) or a detail row as `series:code` (`--ignore 95:799`, or `95:*` for a whole series); repeat it as needed. Only leave out what Lacerte changes by itself when you enter that one value; otherwise re-take the snapshots with only one value entered. Snapshots from v0.2.16 work as they are.
 

@@ -230,34 +230,80 @@ namespace LacertMCP.Cli.Commands
             }
             var rows = shard.Rows;
             var prefix = module + "|" + table + "|";
-            var filtered = rows
+            var baseRows = rows
                 .Where(r => r.Key.StartsWith(prefix, StringComparison.Ordinal))
-                .OrderBy(r => r.Key, StringComparer.Ordinal)
-                .ToList();
+                .ToDictionary(r => r.Key.Substring(prefix.Length), r => r.Value, StringComparer.OrdinalIgnoreCase);
 
-            if (filtered.Count == 0)
+            // Round 8 — the server's own lookup, reading this schema tree and the
+            // field dictionary next to it: base shard, the year's overlay, and the
+            // fields map-diff recorded (the v0.2.17 run: after `map-diff record`
+            // the server and /healthz said C1_2 could be written, this list didn't).
+            using (FieldAccessMapLoader.ReadFrom(schema.Root))
             {
-                writer.WriteLine($"(no entries in base map for module={module} table={table})");
-                // R6-28: the universal rule is ONLY the exact `C{table}_0` field
-                // (ClientNumber — the literal letter C on EVERY module, per
-                // FieldAccessMapLoader.IsClientNumberField). The prior wording
-                // claimed "any field ending in _0" and printed {module}{table}_0
-                // (e.g. I1_0), which the loader classifies Unknown, not ReadOnly.
-                writer.WriteLine($"Universal rule: the ClientNumber field C{table}_0 is ReadOnly on every module — no entry needed. (No other field gets special treatment; fields merely ending in _0 are NOT covered by this rule.)");
-                return 0;
+                var dictionary = FieldDictionaryLoader.Load(module);
+                writer.WriteLine("# Field dictionary: " + FieldDictionaryLoader.GetRoot() +
+                                 (dictionary.Error != null ? " (not loaded: " + dictionary.Error + "; the server treats it as empty)" : string.Empty));
+                var fields = FieldAccessMapLoader.GetCatalogedFields(module, table, year);
+                if (fields.Count > 0)
+                {
+                    return WriteEffectiveList(module, table, year, fields, baseRows, writer);
+                }
             }
 
-            writer.WriteLine($"# Module {module} / DATA{table} — {filtered.Count} entries (year={year})");
-            var effectiveOf = BuildEffectiveResolver(schema.Root, module, table, year);
-            foreach (var kv in filtered)
+            writer.WriteLine($"(no entries in base map for module={module} table={table})");
+            // R6-28: the universal rule is ONLY the exact `C{table}_0` field
+            // (ClientNumber — the literal letter C on EVERY module, per
+            // FieldAccessMapLoader.IsClientNumberField). The prior wording
+            // claimed "any field ending in _0" and printed {module}{table}_0
+            // (e.g. I1_0), which the loader classifies Unknown, not ReadOnly.
+            writer.WriteLine($"Universal rule: the ClientNumber field C{table}_0 is ReadOnly on every module — no entry needed. (No other field gets special treatment; fields merely ending in _0 are NOT covered by this rule.)");
+            return 0;
+        }
+
+        /// <summary>
+        /// Round 8 — one line per field with the access the server resolves and
+        /// whether a field write may reach it (ReadWrite AND a recorded Lacerte
+        /// screen and label: the rule lacerte_field_write, lacerte_field_access_map
+        /// and /healthz use). Call inside <see cref="FieldAccessMapLoader.ReadFrom"/>.
+        /// </summary>
+        private static int WriteEffectiveList(char module, int table, int year, IReadOnlyList<string> fields,
+            IReadOnlyDictionary<string, FieldEntry> baseRows, TextWriter writer)
+        {
+            writer.WriteLine($"# Module {module} / DATA{table} — {fields.Count} entries (year={year})");
+            var writable = new List<string>();
+            var unlabelled = 0;
+            foreach (var field in fields)
             {
-                var key = kv.Key;
-                var entry = kv.Value;
-                var field = key.Substring(prefix.Length);
-                // Apply overlay so callers see the effective access (mirrors loader behavior).
-                var effective = effectiveOf(field, entry.Access);
-                writer.WriteLine($"  {field,-12} base={entry.Access,-12} effective={effective,-12} src={entry.Source}");
+                var resolved = FieldAccessMapLoader.ResolveFieldAccess(module, table, field, year);
+                baseRows.TryGetValue(field, out var entry);
+                var label = FieldLabels.Find(module, table, field, year);
+                var source = entry != null
+                    ? entry.Source
+                    : resolved.Source == FieldAccessMapLoader.SourceSdkRangeRule
+                        ? "field-dictionary " + resolved.DictionaryId + " (SDK range rule)"
+                        : resolved.Source;
+                var line = $"  {field,-12} base={(entry != null ? entry.Access.ToString() : "(none)"),-12} effective={resolved.Access,-12} src={source}";
+                if (resolved.Access == FieldAccess.ReadWrite)
+                {
+                    if (label != null)
+                    {
+                        writable.Add(field);
+                        line += $"  writable: screen \"{label.Screen}\", label \"{label.Label}\"" +
+                                (label.MaxLength.HasValue ? ", " + label.MaxLength.Value + " characters" : ", width unknown");
+                    }
+                    else
+                    {
+                        unlabelled++;
+                        line += "  not writable: no recorded Lacerte screen and label (9026)";
+                    }
+                }
+                writer.WriteLine(line);
             }
+            writer.WriteLine(writable.Count > 0
+                ? $"# {writable.Count} field(s) can be written here: {string.Join(", ", writable)}. The server uses the same rule (ReadWrite with a recorded Lacerte screen and label); a running server sees new entries after lacerte_reload_schema."
+                : unlabelled > 0
+                    ? $"# No field can be written here: the {unlabelled} ReadWrite field(s) have no recorded Lacerte screen and label (record one with `lacerte-mcp map-diff record ... --screen --label`)."
+                    : "# No field can be written here.");
             return 0;
         }
 
@@ -543,58 +589,6 @@ namespace LacertMCP.Cli.Commands
             catch (JsonException ex)
             {
                 return new ShardRead(path, new Dictionary<string, FieldEntry>(), ex.Message);
-            }
-        }
-
-        /// <summary>
-        /// Effective-access lookup for <c>list</c>. When the resolved schema root is the
-        /// one the in-process <see cref="FieldAccessMapLoader"/> reads, delegate to it
-        /// (single source of truth). Otherwise (release layout / --schema-dir) the
-        /// loader would consult a different tree, so apply the same documented lookup
-        /// order against the resolved root: universal <c>C{table}_0</c> rule → exact-year
-        /// overlay → base entry.
-        /// </summary>
-        private static Func<string, FieldAccess, FieldAccess> BuildEffectiveResolver(
-            string schemaRoot, char module, int table, int year)
-        {
-            if (SchemaDirResolver.SamePath(schemaRoot, FieldAccessMapLoader.GetSchemaRoot()))
-            {
-                return (field, _) => FieldAccessMapLoader.GetFieldAccess(module, table, field, year);
-            }
-
-            var overrides = ReadOverlayOverrides(schemaRoot, year);
-            var clientNumberField = "C" + table + "_0";
-            return (field, baseAccess) =>
-            {
-                if (string.Equals(field, clientNumberField, StringComparison.OrdinalIgnoreCase))
-                {
-                    return FieldAccess.ReadOnly;
-                }
-                var key = module + "|" + table + "|" + field.ToUpperInvariant();
-                return overrides.TryGetValue(key, out var o) ? o.Access : baseAccess;
-            };
-        }
-
-        private sealed class OverlayFileShape
-        {
-            public int TaxYear { get; set; }
-            public Dictionary<string, OverlayEntry>? Overrides { get; set; }
-        }
-
-        private static Dictionary<string, OverlayEntry> ReadOverlayOverrides(string schemaRoot, int year)
-        {
-            var yy = (year % 100).ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
-            var path = Path.Combine(schemaRoot, "overlays", "ty" + yy + "-not-supported.json");
-            if (!File.Exists(path)) return new Dictionary<string, OverlayEntry>();
-            try
-            {
-                var raw = JsonSerializer.Deserialize<OverlayFileShape>(File.ReadAllText(path), _jsonOptions);
-                return raw?.Overrides ?? new Dictionary<string, OverlayEntry>();
-            }
-            catch (JsonException)
-            {
-                // Mirrors the loader: a malformed overlay degrades to "no overrides".
-                return new Dictionary<string, OverlayEntry>();
             }
         }
 

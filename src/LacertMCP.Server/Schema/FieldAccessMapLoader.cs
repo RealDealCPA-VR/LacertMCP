@@ -75,15 +75,59 @@ namespace LacertMCP.Server.Schema
         {
             public ConcurrentDictionary<char, IReadOnlyDictionary<string, FieldEntry>> Modules { get; }
             public ConcurrentDictionary<int, TaxYearOverlay> Overlays { get; }
+            /// <summary>Round 8 — the schema root this snapshot reads; null = next to the running assembly.</summary>
+            public string? Root { get; }
 
-            public AccessMapSnapshot()
+            public AccessMapSnapshot(string? root = null)
             {
                 Modules = new ConcurrentDictionary<char, IReadOnlyDictionary<string, FieldEntry>>();
                 Overlays = new ConcurrentDictionary<int, TaxYearOverlay>();
+                Root = root;
             }
         }
 
         private static AccessMapSnapshot _snapshot = new AccessMapSnapshot();
+
+        /// <summary>
+        /// Round 8 — a snapshot of another schema root for the current call only
+        /// (<see cref="ReadFrom"/>). The v0.2.17 run found `lacerte-mcp field-access
+        /// list` and the server disagreeing about what can be written: the CLI read
+        /// the base shard only. With this the CLI asks the server's own lookup.
+        /// </summary>
+        private static readonly AsyncLocal<AccessMapSnapshot?> _scoped = new AsyncLocal<AccessMapSnapshot?>();
+
+        private static AccessMapSnapshot Current() => _scoped.Value ?? Volatile.Read(ref _snapshot);
+
+        private static string RootOf(AccessMapSnapshot snap) => snap.Root ?? SchemaRoot();
+
+        /// <summary>
+        /// Round 8 — until the returned scope is disposed, every lookup on this call
+        /// path (access, cataloged fields, base entries, and the field dictionary)
+        /// reads <paramref name="accessMapRoot"/> (a <c>Schema\FieldAccessMap</c>
+        /// folder) and its sibling <c>Schema\FieldDictionary</c>, exactly as a
+        /// server installed there would. Other threads and calls are unaffected.
+        /// </summary>
+        public static IDisposable ReadFrom(string accessMapRoot)
+        {
+            var full = Path.GetFullPath(accessMapRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var priorMap = _scoped.Value;
+            var priorDictionary = FieldDictionaryLoader.RootOverrideForTests.Value;
+            _scoped.Value = new AccessMapSnapshot(full);
+            var schemaDir = Path.GetDirectoryName(full);
+            FieldDictionaryLoader.RootOverrideForTests.Value = Path.Combine(string.IsNullOrEmpty(schemaDir) ? full : schemaDir!, FieldDictionaryLoader.FolderName);
+            return new ReadScope(() =>
+            {
+                _scoped.Value = priorMap;
+                FieldDictionaryLoader.RootOverrideForTests.Value = priorDictionary;
+            });
+        }
+
+        private sealed class ReadScope : IDisposable
+        {
+            private Action? _restore;
+            public ReadScope(Action restore) => _restore = restore;
+            public void Dispose() => Interlocked.Exchange(ref _restore, null)?.Invoke();
+        }
 
         private static readonly JsonSerializerOptions _jsonOptions = BuildJsonOptions();
 
@@ -170,7 +214,7 @@ namespace LacertMCP.Server.Schema
         {
             if (string.IsNullOrEmpty(field)) return null;
             var key = module + "|" + TableString(table) + "|" + field.ToUpperInvariant();
-            var snap = Volatile.Read(ref _snapshot);
+            var snap = Current();
             try
             {
                 return LoadModule(snap, module).TryGetValue(key, out var entry) ? entry : null;
@@ -258,7 +302,7 @@ namespace LacertMCP.Server.Schema
             // A concurrent ReloadCaches Interlocked-swaps a fresh snapshot in;
             // every call already in flight finishes against the snapshot it
             // captured here, never blending (NEW base, OLD overlay) or vice versa.
-            var snap = Volatile.Read(ref _snapshot);
+            var snap = Current();
 
             // 2. Overlay (TY-version delta) wins over base.
             var overlay = LoadOverlay(snap, taxYear);
@@ -314,7 +358,7 @@ namespace LacertMCP.Server.Schema
             string dir;
             try
             {
-                dir = Path.Combine(SchemaRoot(), "overlays");
+                dir = Path.Combine(RootOf(snap), "overlays");
                 if (!Directory.Exists(dir)) return false;
                 foreach (var path in Directory.EnumerateFiles(dir, "ty*-not-supported.json"))
                 {
@@ -488,7 +532,7 @@ namespace LacertMCP.Server.Schema
         /// </summary>
         public static IReadOnlyList<string> GetCatalogedFields(char module, int table, int taxYear)
         {
-            var snap = Volatile.Read(ref _snapshot);
+            var snap = Current();
             var prefix = module + "|" + TableString(table) + "|";
             var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             void Collect(IEnumerable<string> keys)
@@ -531,7 +575,7 @@ namespace LacertMCP.Server.Schema
                     return new Dictionary<string, FieldEntry>();
                 }
 
-                var path = Path.Combine(SchemaRoot(), "base", basename + ".json");
+                var path = Path.Combine(RootOf(snap), "base", basename + ".json");
                 if (!File.Exists(path))
                 {
                     return new Dictionary<string, FieldEntry>();
@@ -682,7 +726,7 @@ namespace LacertMCP.Server.Schema
             return snap.Overlays.GetOrAdd(taxYear, year =>
             {
                 var yy = (year % 100).ToString("D2");
-                var path = Path.Combine(SchemaRoot(), "overlays", "ty" + yy + "-not-supported.json");
+                var path = Path.Combine(RootOf(snap), "overlays", "ty" + yy + "-not-supported.json");
                 if (!File.Exists(path))
                 {
                     // Cache a sentinel empty overlay so we don't re-stat every call.
@@ -852,7 +896,7 @@ namespace LacertMCP.Server.Schema
         /// running assembly). Exposed so doctor / session-status surfaces can
         /// report where the loader is looking when shard counts are zero.
         /// </summary>
-        public static string GetSchemaRoot() => SchemaRoot();
+        public static string GetSchemaRoot() => RootOf(Current());
 
         // JSON-shape mirror for overlay files: { "taxYear": int, "overrides": {...} }
         private sealed class OverlayFile

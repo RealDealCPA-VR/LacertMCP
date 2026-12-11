@@ -109,6 +109,14 @@ namespace LacertMCP.Cli.Commands
             public Func<string, (int Code, string Output)> Schtasks { get; set; } = RunSchtasks;
 
             public TimeSpan HealthTimeout { get; set; } = TimeSpan.FromSeconds(45);
+
+            /// <summary>
+            /// Round 8 — after an update of the always-on server: a line when its data
+            /// root leaves out folders Lacerte uses (doctor's "Lacerte data path" row is
+            /// not green), else null. The v0.2.17 PC still had only the share as its
+            /// root while Lacerte kept every return type but Individual on C:.
+            /// </summary>
+            public Func<string?> DataPathNote { get; set; } = () => null;
         }
 
         private sealed class NoService : IServiceControl
@@ -177,6 +185,7 @@ namespace LacertMCP.Cli.Commands
                 {
                     Service = new LauncherService { StopReason = "lacerte-mcp update (installing a new version)" },
                     RunningServers = dir => Update.RunningServers.PidsUnder(dir, Console.Error),
+                    DataPathNote = LacerteDataPathNote,
                 };
                 context.ExitCode = await RunAsync(o, env, Console.Out, Console.Error, context.GetCancellationToken())
                     .ConfigureAwait(false);
@@ -408,6 +417,9 @@ namespace LacertMCP.Cli.Commands
                             "the server did not answer /healthz", stdout, stderr, ct).ConfigureAwait(false);
                     }
                     stdout.WriteLine($"Server is back up: http://localhost:{service.Port}/");
+                    string? note = null;
+                    try { note = env.DataPathNote(); } catch (Exception) { /* a note only */ }
+                    if (!string.IsNullOrWhiteSpace(note)) stdout.WriteLine(note);
                 }
                 else
                 {
@@ -569,6 +581,28 @@ namespace LacertMCP.Cli.Commands
             {
                 return new List<string>();
             }
+        }
+
+        /// <summary>Round 8 — doctor's "Lacerte data path" verdict as one line when it is not green, else null. Never throws.</summary>
+        internal static string? LacerteDataPathNote()
+        {
+            try
+            {
+                int? year = null;
+                try { year = CliTaxYear.Resolve(null, Environment.GetEnvironmentVariable, CliTaxYear.InstallJsonPath(), DateTime.UtcNow).Year; }
+                catch (Exception) { /* no year: the newest found is used */ }
+                return DataPathNoteFrom(DoctorCommand.ProbeLacerteDataPath(year));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        internal static string? DataPathNoteFrom(DoctorCommand.ProbeResult? row)
+        {
+            if (row == null || row.Status == DoctorCommand.ProbeStatus.Pass || row.Status == DoctorCommand.ProbeStatus.Skipped) return null;
+            return "Note, data root: " + row.Detail + (string.IsNullOrWhiteSpace(row.Remediation) ? string.Empty : " " + row.Remediation);
         }
 
         private static void StartService(ServiceInfo service, Deps env, TextWriter stdout)

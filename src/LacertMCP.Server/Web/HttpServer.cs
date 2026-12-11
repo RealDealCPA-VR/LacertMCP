@@ -846,7 +846,10 @@ namespace LacertMCP.Server.Web
             }
             else if (!_sessions.TryGet(sessionId!, out session) || !SameCaller(session, caller))
             {
-                await SendJsonRpcError(res, 404, "Session not found. Reconnect (the server may have restarted).", -32001).ConfigureAwait(false);
+                // Round 8 — say why, and what the client must do: the Streamable
+                // HTTP spec has a client start a new session (initialize, without
+                // the header) after a 404, but not every client does it by itself.
+                await SendJsonRpcError(res, 404, SessionNotFoundMessage(_sessions.TryGetEnded(sessionId!, caller.StableId, out var ended) ? ended : null, ProcessStartedLocal()), -32001).ConfigureAwait(false);
                 return;
             }
 
@@ -1498,6 +1501,31 @@ namespace LacertMCP.Server.Web
 
         private static Task SendJson(HttpListenerResponse res, int status, object body)
             => SendText(res, status, "application/json; charset=utf-8", JsonSerializer.Serialize(body, JsonOpts));
+
+        /// <summary>Round 8 — the 404 text for an unknown or closed MCP session.</summary>
+        internal static string SessionNotFoundMessage(McpHttpSessions.EndedSession? ended, DateTime? serverStartedLocal)
+        {
+            var why = ended != null
+                ? "this connection was closed at " + ended.AtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " (" + ended.Reason + ")"
+                : "the server does not know this connection; it keeps none across a restart" +
+                  (serverStartedLocal.HasValue ? " (it started at " + serverStartedLocal.Value.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + ")" : string.Empty);
+            return "Session not found: " + why + ". Start a new session: send initialize again without the Mcp-Session-Id header. " +
+                   "Most MCP clients do this when they reconnect; otherwise reconnect the Lacerte connector or restart the client. Idle connections are kept " +
+                   McpHttpSessions.Describe(McpHttpSessions.IdleTimeout) + ".";
+        }
+
+        private static DateTime? ProcessStartedLocal()
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.GetCurrentProcess();
+                return p.StartTime;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         private static Task SendJsonRpcError(HttpListenerResponse res, int status, string message, int code = -32000)
             => SendText(res, status, "application/json; charset=utf-8",

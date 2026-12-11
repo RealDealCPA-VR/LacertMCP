@@ -1,4 +1,24 @@
 {
   "module": "I",
-  "entries": []
+  "entries": [
+    {
+      "id": "1040.taxpayer_first_name",
+      "concept": "Taxpayer first name",
+      "form": "1040",
+      "kind": "field",
+      "table": 1,
+      "field": "C1_2",
+      "needsSubclient": false,
+      "needsState": false,
+      "dataType": "text",
+      "maxLength": 20,
+      "screen": "1 - Client Information",
+      "label": "Taxpayer first name",
+      "taxYears": [
+        2025
+      ],
+      "verifiedOn": "TY2025 on the Lacerte PC, 2026-12-10",
+      "source": "map-diff"
+    }
+  ]
 }

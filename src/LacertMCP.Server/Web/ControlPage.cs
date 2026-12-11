@@ -245,7 +245,7 @@ namespace LacertMCP.Server.Web
   <section class="tab" id="tab-agents">
     <div class="panel">
       <h2>Connected agents</h2>
-      <p class="lead">Each agent connection has its own client file (the data folder, year and module it picked with lacerte_set_context), so two agents can't redirect each other's writes. Idle connections close after 60 minutes.</p>
+      <p class="lead">Each agent connection has its own client file (the data folder, year and module it picked with lacerte_set_context), so two agents can't redirect each other's writes. Idle connections close after 24 hours (<code>LACERTE_HTTP_SESSION_IDLE_HOURS</code>), or sooner when the connection limit is reached.</p>
       <div class="scroll"><table><thead><tr><th>Device</th><th>Agent</th><th>Working in</th><th>Last active</th><th></th></tr></thead><tbody id="conns"></tbody></table></div>
     </div>
     <div class="panel" id="easySetup">

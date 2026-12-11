@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -86,7 +87,52 @@ namespace LacertMCP.Server.Web
     {
         public const int MaxSessions = 32;
         public const int MaxSessionsPerDevice = 8;
-        public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(60);
+
+        /// <summary>Round 8 — hours an idle agent connection is kept (default 24).</summary>
+        public const string IdleHoursEnvVar = "LACERTE_HTTP_SESSION_IDLE_HOURS";
+        public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromHours(24);
+        private const int MaxIdleHours = 24 * 30;
+
+        /// <summary>
+        /// How long an idle connection is kept. Round 8: was 60 minutes, and on the
+        /// v0.2.17 run the agent's calls began failing with "Session not found"
+        /// after a pause while the server kept running. The caps above still close
+        /// the oldest idle connection first when they fill up.
+        /// </summary>
+        public static readonly TimeSpan IdleTimeout = IdleFromEnv(Environment.GetEnvironmentVariable(IdleHoursEnvVar));
+
+        internal static TimeSpan IdleFromEnv(string? raw)
+            => int.TryParse((raw ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours) && hours > 0
+                ? TimeSpan.FromHours(Math.Min(hours, MaxIdleHours))
+                : DefaultIdleTimeout;
+
+        internal static string Describe(TimeSpan idle)
+            => idle.TotalHours >= 1 && idle.TotalHours == Math.Floor(idle.TotalHours)
+                ? (int)idle.TotalHours + (idle.TotalHours == 1 ? " hour" : " hours")
+                : (int)idle.TotalMinutes + " minutes";
+
+        /// <summary>Round 8 — a connection that was closed, kept so a late request can be told why.</summary>
+        public sealed class EndedSession
+        {
+            public EndedSession(string reason, DateTime atUtc, string stableId)
+            {
+                Reason = reason;
+                AtUtc = atUtc;
+                StableId = stableId;
+            }
+
+            public string Reason { get; }
+            public DateTime AtUtc { get; }
+            public string StableId { get; }
+        }
+
+        private const int EndedRemembered = 256;
+        private readonly ConcurrentDictionary<string, EndedSession> _ended =
+            new ConcurrentDictionary<string, EndedSession>(StringComparer.Ordinal);
+
+        /// <summary>Why the caller's connection <paramref name="id"/> was closed, when this server closed it.</summary>
+        public bool TryGetEnded(string id, string stableId, out EndedSession ended)
+            => _ended.TryGetValue(id, out ended!) && ended.StableId == stableId;
 
         private readonly object _gate = new object();
         private readonly ConcurrentDictionary<string, McpHttpSession> _sessions =
@@ -165,6 +211,14 @@ namespace LacertMCP.Server.Web
 
         private async Task CloseAsync(McpHttpSession s, string reason)
         {
+            _ended[s.Id] = new EndedSession(reason, DateTime.UtcNow, s.Caller.StableId);
+            if (_ended.Count > EndedRemembered)
+            {
+                foreach (var old in _ended.OrderBy(kv => kv.Value.AtUtc).Take(_ended.Count - EndedRemembered).Select(kv => kv.Key).ToList())
+                {
+                    _ended.TryRemove(old, out _);
+                }
+            }
             _activity.Record("info", "connection", "Agent connection closed: " + reason, s.Caller.Name, s.ClientName);
             await s.DisposeAsync().ConfigureAwait(false);
         }
@@ -176,7 +230,7 @@ namespace LacertMCP.Server.Web
             {
                 if (s.ActiveRequests == 0 && now - s.LastSeenAt > IdleTimeout)
                 {
-                    await RemoveAsync(s.Id, "idle for more than " + (int)IdleTimeout.TotalMinutes + " minutes").ConfigureAwait(false);
+                    await RemoveAsync(s.Id, "idle for more than " + Describe(IdleTimeout)).ConfigureAwait(false);
                 }
             }
         }

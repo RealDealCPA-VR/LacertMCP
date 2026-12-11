@@ -220,6 +220,20 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-8 live items (v0.2.18; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp update` to v0.2.18 reports the first-name entry as now shipped by the release (no "Conflict" line); a "Note, data root" line appears while the data root is only the share.
+- [ ] `field-access list --module I --table 1 --year 2025` shows `C1_2` `writable` with screen, label and width, and its writable list matches `lacerte_field_access_map(I, 1, 2025).writable`.
+- [ ] `map-diff record` on the W-2 snapshots without `--code` refuses and names `--code 11:3, --code 11:5, --code 11:7`; its "Left out" list has Series 95 Codes 798 / 799 and Series 1 Codes 1000110082 / 1000110084.
+- [ ] With `--code 11:3` (F1: "Screen 10; Code 3") it records `1040.w2.wages` → detail Series 11 Code 3 Prefix 1 Suffix 1000 and lists codes 5, 6, 7, 8, 800, 810, 850 as also changed.
+- [ ] The first-name snapshots record without `--ignore` (`C1_42` left out as "a flag Lacerte sets by itself").
+- [ ] Brief Stage 5 steps 5–11 (live detail write to `ZZTEST3` with the `1040.w2.wages` entry, replay, detail-restore).
+- [ ] Lock retest: `lacerte_table_read` of `ZZTEST3` with Lacerte (a) at the client list, (b) on another client, (c) on `ZZTEST3`: time and result each; (c) write → `9028`.
+- [ ] No "Session not found" after an hour idle; if one appears, its text names the reason.
+- [ ] Where Lacerte writes Print to PDF and Export to File (from the client list), with `PDFFolder` from `w25tax.ini`.
+
 ### Round-7 live items (v0.2.17; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

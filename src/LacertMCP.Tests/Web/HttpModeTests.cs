@@ -14,10 +14,10 @@ namespace LacertMCP.Tests.Web
 {
     public class TailscaleTests
     {
-        private const string WhoisJson = @"{""Node"":{""ID"":1,""StableID"":""nAbC123"",""Name"":""desktop-0ngsgb4.tail1234.ts.net."",""ComputedName"":""desktop-0ngsgb4"",""Addresses"":[""100.124.82.41/32"",""fd7a:115c:a1e0::1/128""]},""UserProfile"":{""ID"":42,""LoginName"":""vr@"",""DisplayName"":""VR""}}";
+        private const string WhoisJson = @"{""Node"":{""ID"":1,""StableID"":""nAbC123"",""Name"":""desktop-test01.tail1234.ts.net."",""ComputedName"":""desktop-test01"",""Addresses"":[""100.101.1.41/32"",""fd7a:115c:a1e0::1/128""]},""UserProfile"":{""ID"":42,""LoginName"":""vr@"",""DisplayName"":""VR""}}";
 
-        private const string StatusJson = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""vr"",""DNSName"":""vr.tail1234.ts.net."",""TailscaleIPs"":[""100.114.92.33""],""UserID"":42,""OS"":""windows"",""Online"":true},
-""Peer"":{""k1"":{""ID"":""nAbC123"",""HostName"":""desktop-0ngsgb4"",""DNSName"":""desktop-0ngsgb4.tail1234.ts.net."",""TailscaleIPs"":[""100.124.82.41""],""UserID"":42,""OS"":""windows"",""Online"":true},
+        private const string StatusJson = @"{""BackendState"":""Running"",""Self"":{""ID"":""nSelf"",""HostName"":""vr"",""DNSName"":""vr.tail1234.ts.net."",""TailscaleIPs"":[""100.101.1.33""],""UserID"":42,""OS"":""windows"",""Online"":true},
+""Peer"":{""k1"":{""ID"":""nAbC123"",""HostName"":""desktop-test01"",""DNSName"":""desktop-test01.tail1234.ts.net."",""TailscaleIPs"":[""100.101.1.41""],""UserID"":42,""OS"":""windows"",""Online"":true},
 ""k2"":{""ID"":""nOther"",""HostName"":""shared-box"",""TailscaleIPs"":[""100.70.0.5""],""UserID"":77,""OS"":""linux"",""Online"":false}},
 ""User"":{""42"":{""LoginName"":""vr@""},""77"":{""LoginName"":""someone@""}}}";
 
@@ -38,12 +38,12 @@ namespace LacertMCP.Tests.Web
         public async Task Whois_ParsesStableIdOwnerAndName()
         {
             var ts = new Tailscale { Run = _ => Task.FromResult(WhoisJson) };
-            var r = await ts.WhoisAsync(IPAddress.Parse("100.124.82.41"));
+            var r = await ts.WhoisAsync(IPAddress.Parse("100.101.1.41"));
             Assert.False(r.Failed);
             Assert.Equal("nAbC123", r.Device!.StableId);
-            Assert.Equal("desktop-0ngsgb4", r.Device.Name);
+            Assert.Equal("desktop-test01", r.Device.Name);
             Assert.Equal("42", r.Device.OwnerId);
-            Assert.Contains("100.124.82.41", r.Device.Addresses);
+            Assert.Contains("100.101.1.41", r.Device.Addresses);
         }
 
         [Fact]
@@ -59,13 +59,13 @@ namespace LacertMCP.Tests.Web
                     return Task.FromResult(WhoisJson);
                 },
             };
-            var first = await ts.WhoisAsync(IPAddress.Parse("100.124.82.41"));
+            var first = await ts.WhoisAsync(IPAddress.Parse("100.101.1.41"));
             Assert.True(first.Failed);
             Assert.Contains("connection refused", first.Error);
             Assert.NotNull(ts.LastError);
 
             // Recovery is immediate: the failure was not cached.
-            var second = await ts.WhoisAsync(IPAddress.Parse("100.124.82.41"));
+            var second = await ts.WhoisAsync(IPAddress.Parse("100.101.1.41"));
             Assert.False(second.Failed);
             Assert.NotNull(second.Device);
             Assert.Null(ts.LastError);
@@ -118,7 +118,7 @@ namespace LacertMCP.Tests.Web
             var path = Path.Combine(_dir, "device-access.json");
             var a = new DeviceAccess(path);
             Assert.Equal(AccessLevel.None, a.LevelFor("nAbC123"));
-            a.Set("nAbC123", "desktop-0ngsgb4", AccessLevel.Read, "this computer");
+            a.Set("nAbC123", "desktop-test01", AccessLevel.Read, "this computer");
             a.Set("nXyz", "laptop", AccessLevel.Write, "this computer");
 
             var reloaded = new DeviceAccess(path);

@@ -7,7 +7,7 @@ Paste this whole file to the agent on the PC that has Lacerte installed. It is s
 Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte tax returns. It is built and tested in simulation only. **Nothing has ever run against a real Lacerte install.** Your job is to run it against this PC's Lacerte for the first time, on a test client, and report exactly what happened. The developer session that receives your report has no access to this PC, so the report is its only evidence.
 
 - Repository (public): `https://github.com/RealDealCPA-VR/LacertMCP`
-- Release to install: the latest (`v0.2.14` or later), asset `LacertMCP-v<x>.zip`
+- Release to install: the latest (`v0.2.18` or later), asset `LacertMCP-v<x>.zip`
 - Full checklists, if you need more detail on a step: `REGRESSION_CHECKLIST.md` in the release zip
 
 ## Rules
@@ -18,6 +18,14 @@ Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte
 4. **Stop for the operator** at every step marked OPERATOR. Those need a person at the keyboard: admin rights, Intuit sign-in, or looking at Lacerte's own screens. Do not try to do them yourself.
 5. **Do not run** `LacertMCP.FieldAccessDumper.exe --live` (it is a stub that always fails), and do not set or reset the approval PIN.
 6. Snapshot and backup files hold return data. Delete the ones you create (Stage 5 says where) when the stage is finished.
+
+## Hands-off runs (screen control)
+
+When you drive Lacerte's screens yourself (screen control) instead of asking the operator at each step:
+
+- **The PC must stay unlocked.** A locked screen or the sign-in screen stops every click. Ask the operator to turn off the screen lock for the run, and turn it back on afterwards.
+- **TeamViewer:** while a TeamViewer session is connected, its window blocks clicks on Lacerte unless it is minimized. Minimize it (don't close the session) before clicking in Lacerte.
+- **The Intuit sign-in lasts 24 hours** and must be renewed by a person: the operator runs `lacerte-mcp setup` (or `lacerte-mcp login`) and finishes the Intuit window. Check `/healthz` ("Lacerte sign-in") before a long run, and stop and ask when it says the sign-in has run out. Never type the operator's Intuit password.
 
 ## Stage 0: inventory (read-only)
 
@@ -33,7 +41,7 @@ If the SDK is missing: OPERATOR installs the 64-bit Lacerte SDK MSI from Intuit'
 
 ## Stage 1: install
 
-- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.14 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
+- No earlier install: download the latest `LacertMCP-v<x>.zip` (v0.2.18 or later) from the release page, unzip it, and OPERATOR runs this in the unzipped folder, PowerShell as Administrator (add `-DataRoot <path>` if the data is not under `C:\Lacerte`):
 
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\install-http.ps1
@@ -94,7 +102,7 @@ If item 5 returns anything other than `verified: true`: record the full response
 
 ## Stage 5: map one line, write one amount, undo it
 
-Live amount writes are refused unless the target is in the field dictionary, and the dictionary is empty. So one mapping is recorded first.
+Live amount writes are refused unless the target is in the field dictionary, and the release ships only the taxpayer first name (`C1_2`). So one amount mapping is recorded first.
 
 1. Snapshot (`<dataPath>` is the Individual data folder from Stage 3; work in an empty scratch folder):
 
@@ -110,13 +118,15 @@ Live amount writes are refused unless the target is in the field dictionary, and
    ```
 
    Record the full compare output. This is test data, so include it verbatim: it is the most valuable thing in the report. Note every row and column that changed, including Prefix and Suffix.
-4. If exactly one detail row changed for the wages value, record it:
+4. Record the wages row. One W-2 entry changes several detail rows: on TY2025 the wages went into Series 11 Prefix 1 Suffix 1000 codes 3, 5 and 7 (wages, Social Security wages, Medicare wages), Lacerte set codes 6 and 8 (the taxes it works out) and added description rows 800, 810 and 850 (the employer). `--code` names the row you typed in. First, OPERATOR puts the cursor in the Wages field on the W-2 screen and presses F1: Lacerte's Help shows the screen and code (on TY2025, "Screen 10; Code 3"). Record the screen's title and the field's label as Lacerte shows them, and the code. The screen number is not the series; the series comes from the compare output (11 on TY2025). Then:
 
    ```powershell
-   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.wages --concept "W-2 box 1 wages" --form W-2 --line 1 --expect 123457
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.wages --concept "W-2 box 1 wages" --form W-2 --line 1 --expect 123457 --code 11:3 --screen "<the screen's title as Lacerte shows it>" --label "<the field's label as Lacerte shows it>"
    ```
 
-   If `record` refuses because more than one thing changed (likely: the employer name is its own row), record its full output and stop this stage here. Do not use `--ignore` or `--replace` to force it.
+   Expected: exit 0, "added '1040.w2.wages' -> detail Series 11 Code 3 Prefix 1 Suffix 1000", an "Also changed by this entry" list (codes 5, 6, 7, 8, 800, 810, 850) and a "Left out" list (Lacerte's save counter, checksum and series 95 rows). `--screen`, `--label` and `--expect` are required. Use the code F1 showed, with the series from the compare output, if they differ from 11:3.
+
+   If `record` refuses, record its full output and stop this stage here. Do not use `--ignore`, `--replace` or another `--code` to force it: `--ignore` is only for changes Lacerte makes by itself, and `--code` only for the row you typed the value in.
 5. OPERATOR re-runs the installer from the unzipped release folder as Administrator with `-LiveDetailWrites`. Record the startup banner line containing `liveDetailWrites=`.
 6. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`: record the entry.
 7. `lacerte_detail_write` to `ZZTEST3` using the Series and Code from that entry, amount `2345.67`, description `MCP TEST`, with the Prefix/Suffix pattern you observed, an `idempotencyKey`, `dryRun: true` first, then for real. Record both responses in full. Expected: `verified: true` and a `snapshot` path.

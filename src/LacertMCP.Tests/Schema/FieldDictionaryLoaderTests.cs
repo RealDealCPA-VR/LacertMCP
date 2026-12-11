@@ -168,10 +168,12 @@ namespace LacertMCP.Tests.Schema
         }
 
         [Fact]
-        public void ShippedDictionaries_ExistForEveryModule_AreValid_AndEmpty()
+        public void ShippedDictionaries_ExistForEveryModule_AreValid_AndHoldOnlyVerifiedEntries()
         {
-            // Nothing has been verified against real Lacerte yet: inventing
-            // field / detail codes is forbidden, so every file ships empty.
+            // Inventing field / detail codes is forbidden: a file ships only
+            // entries recorded with map-diff on the Lacerte PC. Round 8: the
+            // Individual taxpayer first name (C1_2, TY2025); every other
+            // module ships empty.
             var root = FieldDictionaryLoader.GetRoot();
             Assert.True(Directory.Exists(root), "dictionary folder missing from build output: " + root);
             foreach (var m in Modules.All)
@@ -180,15 +182,33 @@ namespace LacertMCP.Tests.Schema
                 Assert.True(System.IO.File.Exists(path), path);
                 var parsed = FieldDictionaryLoader.ValidateFile(path, m.Char, out var error);
                 Assert.True(parsed != null, path + ": " + error);
-                Assert.Empty(parsed!.Entries);
                 // Shipped bytes are exactly what the serializer (and map-diff record) writes.
-                Assert.Equal(FieldDictionaryLoader.Serialize(m.Char, parsed.Entries),
+                Assert.Equal(FieldDictionaryLoader.Serialize(m.Char, parsed!.Entries),
                     System.IO.File.ReadAllText(path).Replace("\r\n", "\n"));
 
                 var loaded = FieldDictionaryLoader.Load(m.Char);
                 Assert.True(loaded.FileExists);
                 Assert.Null(loaded.Error);
-                Assert.Empty(loaded.Entries);
+                if (m.Char != 'I')
+                {
+                    Assert.Empty(parsed.Entries);
+                    Assert.Empty(loaded.Entries);
+                    continue;
+                }
+
+                var e = Assert.Single(loaded.Entries);
+                Assert.Equal("1040.taxpayer_first_name", e.Id);
+                Assert.Equal(FieldDictionaryLoader.KindField, e.Kind);
+                Assert.Equal(1, e.Table);
+                Assert.Equal("C1_2", e.Field);
+                Assert.Equal("text", e.DataType);
+                Assert.Equal(20, e.MaxLength);
+                Assert.Equal("1 - Client Information", e.Screen);
+                Assert.Equal("Taxpayer first name", e.Label);
+                Assert.Equal(new[] { 2025 }, e.TaxYears);
+                Assert.Equal(FieldDictionaryLoader.SourceMapDiff, e.Source);
+                // No machine name in the public repo.
+                Assert.Equal("TY2025 on the Lacerte PC, 2026-12-10", e.VerifiedOn);
             }
         }
 
