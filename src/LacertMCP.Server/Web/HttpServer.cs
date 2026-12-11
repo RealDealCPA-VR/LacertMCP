@@ -371,6 +371,7 @@ namespace LacertMCP.Server.Web
         internal async Task MaintenancePassAsync()
         {
             RunRecord?.Alive(DateTime.UtcNow);
+            if (_session.Mode == SessionMode.Live && IsWindows()) NoteLacerte(LacerteProcesses.Running());
             var watch = _dataRootWatch;
             if (watch != null) _ = Task.Run(() => watch.Refresh(DateTime.UtcNow));
             if (_listener == null)
@@ -382,6 +383,32 @@ namespace LacertMCP.Server.Web
             await RefreshTailnetBindingAsync().ConfigureAwait(false);
             await _sessions.ReapIdleAsync().ConfigureAwait(false);
             KeepSignedIn();
+        }
+
+        private IReadOnlyList<string>? _lacerteSeen;
+
+        private void NoteLacerte(IReadOnlyList<string> now)
+        {
+            var change = LacerteChange(_lacerteSeen, now);
+            _lacerteSeen = now;
+            if (change is (string title, string detail)) _activity.Record("info", "system", title, null, detail);
+        }
+
+        /// <summary>
+        /// Round 12 — the activity entry for Lacerte opening or closing on this PC (seen
+        /// by the 30-second maintenance pass), or null. On the office PC the server's
+        /// sign-in dropped when Lacerte was closed; with these entries the activity log
+        /// shows the two side by side.
+        /// </summary>
+        internal static (string Title, string Detail)? LacerteChange(IReadOnlyList<string>? before, IReadOnlyList<string> now)
+        {
+            var list = string.Join(", ", now);
+            if (before == null) return now.Count > 0 ? ("Lacerte is open on this PC", list) : ((string, string)?)null;
+            var was = string.Join(", ", before);
+            if (before.Count == 0 && now.Count > 0) return ("Lacerte opened on this PC", list);
+            if (before.Count > 0 && now.Count == 0) return ("Lacerte closed on this PC", "was " + was + " (seen within 30 s)");
+            if (!before.SequenceEqual(now, StringComparer.Ordinal)) return ("Lacerte restarted on this PC", "was " + was + ", now " + list);
+            return null;
         }
 
         // -----------------------------------------------------------------

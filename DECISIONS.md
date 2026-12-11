@@ -1047,4 +1047,32 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** whether the DELETE completes with the pool released and Lacerte closed; whether the LacerteDSII driver supports DELETE at all. W-2 codes 5 and 7 are left for later: they need mapping on the PC first.
 
+## 2026-12-11 — Round 12: the DELETE matches as the driver stores; CLI reads never wait on a sign-in window; the installer won't downgrade
+
+**Context:** the v0.2.21 run on the office PC. `detail-restore apply`'s DELETE ran but matched no row: it compared `Amount = 2345.67` exactly and `= ''` on the blank text columns. When Lacerte was exited at 12:48 the server lost its sign-in. `detail-restore plan`, `list` and `map-diff snapshot` then waited forever on an interactive "Intuit Sign In" window. Re-running `.\install-http.ps1` fails outside the release folder, and an older unzipped release would downgrade the install.
+
+**Chosen:**
+- **DELETE** (`DetailRowWriter.MatchConditions`, shared by `BuildDeleteSql` and the new `BuildCountSql`):
+  - a blank text column is `(Col = '' OR Col IS NULL)`;
+  - the Amount is `Amount >= a - 0.005 AND Amount <= a + 0.005` (decimal arithmetic on the INSERT's literal).
+  - `TryParseDeleteSql` reads the new form and still accepts a statement only when the canonical rebuild is byte-identical, so the worker runs nothing else.
+  - `apply` runs `SELECT COUNT(*)` with the same WHERE through its read path first and deletes only when the count equals the identical copies it found. Otherwise it stops before changing anything (0: "matches no row"), with the by-hand fallback.
+  - The safety check (`CouldDeleteMatch`: ±1.00, prefix text) stays a superset of the new WHERE.
+- **CLI reads** (`Cli/Commands/OdbcReadGuard`, used by `map-diff snapshot` and `detail-restore plan / apply`): each read runs on its own thread while the caller polls every 250 ms.
+  - A visible top-level window owned by this process (`Odbc/SignInWindows.OwnVisibleWindow`) is the driver's, since a console program has none. The command prints "STOPPED: not signed in" and ends the process at once (`TerminateProcess`, exit 4); the window goes with it.
+  - No answer within `LACERTE_CLI_READ_SECONDS` (default 120, 0 = none) → exit 5, naming any sign-in-like window on the desktop.
+  - The process is ended because the read thread is stuck inside the driver.
+  - The detail-write worker watches the same way and answers `ErrorType: NotSignedIn` with its last step.
+  - `detail-restore list` only reads its own files.
+- **The server's sign-in** (explained, not changed): it is marked lost only by a failed or timed-out sign-in attempt, or 24 hours after the last one. An attempt runs at a server start, on Reconnect or Sign in, and after the `lacerte-mcp login` the server itself opens every 30 minutes while it has no live sign-in. Nothing watched Lacerte. Most likely reading, unconfirmed: the server and the CLI rode the Intuit sign-in live on the PC, closing Lacerte ended it, and the next sign-in attempt found none. Round 11's "close Lacerte completely" advice led into it. The activity log now records "Lacerte opened / closed / restarted on this PC" (30-second maintenance pass) so the next occurrence lines up. The restore note now says to close the client, and that closing Lacerte can end the sign-in.
+- **Installer:** refuses when the folder's release is older than the installed server (`ProductVersion` without `+sha`), before stopping or copying anything; `-AllowDowngrade` overrides. The brief and the PC prompt download the installed version's zip and call its `install-http.ps1` by full path with `&`.
+
+**Rejected:**
+- Reading through the server's session (an HTTP read API for the CLI): new surface and access control for a restore tool.
+- Matching window titles from any process as the trigger: a browser tab titled "Sign in" would stop reads. Other processes' sign-in-like windows are only named in the timeout message.
+- Watching Lacerte's process to re-sign the server automatically: the cause isn't confirmed yet.
+- Copying the installer into the install: running it from there deleted `server\` (the retired root copy).
+
+**Unverified (no Lacerte here):** that the driver accepts `IS NULL`, the parentheses and `COUNT(*)` with this WHERE; that the window the driver opens belongs to the CLI process (if it belongs to a helper process the read stops at the 120 s limit instead); that closing Lacerte ends the sign-in.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

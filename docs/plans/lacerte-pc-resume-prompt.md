@@ -1,25 +1,23 @@
-# Resume prompt for the agent on the Lacerte PC (round 11: v0.2.21, retry the undo, brief Stage 5.10)
+# Resume prompt for the agent on the Lacerte PC (round 12: v0.2.22, the undo again, brief Stage 5.10–5.11)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Your fix brief from the v0.2.20 run (Stage 5.10's `detail-restore apply` stopped twice) is built into v0.2.21. I'm the operator and I'm at the keyboard. The PC is as you left it: v0.2.20, live detail writes on, `ZZTEST3` holding the hand-entered W-2 and the MCP's W-2 #2, its journal `%APPDATA%\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl` (backup of 92 rows), and your MCP context set read-only.
+Your four items from the v0.2.21 run are built into v0.2.22. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: live detail writes on, `ZZTEST3` holding the hand-entered W-2 and the MCP's W-2 #2 (the DELETE removed nothing), its journal `%APPDATA%\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl`, and your MCP context set read-only. If any of that is not so, tell me before step 1.
 
-**What changed in v0.2.21.** None of it has run against a real Lacerte; this run is the first check.
+**What changed in v0.2.22.** None of it has run against a real Lacerte; this run is the first check.
 
-- **The byte order mark.** On .NET Framework the stdin pipe to the worker started with a UTF-8 byte order mark when the console was on code page 65001; the worker now skips it. `apply` should work whatever `chcp` says.
-- **The DELETE that hung.** The cause isn't known. What changed:
-  - Before each DELETE and re-insert, `apply` closes the ODBC connections its own reads left open (on .NET Framework they stay pooled, holding the client's detail file).
-  - `apply` prints the DELETE's SQL, its timeout, how long it took, and on a timeout the worker's last step: "connecting" (the driver never connected) or "connected in … ms; running the DELETE" (the DELETE itself waited).
-  - `--timeout <seconds>` (10–600, default 60). With `LACERTE_DEBUG_WIRE=1` the wire log gets a `DetailWorker.Delete` line with the statement's shape (client, text and amount masked), the time taken and the outcome.
-  - When the driver doesn't finish a DELETE, `apply` says so and how to remove the row by hand in Lacerte.
-  - It says to close Lacerte completely first: an open Lacerte has made ODBC calls on this PC wait before (the 9207 reads).
-  - Our reading of the Amount question: a WHERE that didn't match would return at once ("the DELETE ran but removed nothing"), not hang; 2345.6700000000001 is how the double 2345.67 prints at 17 digits.
-- **Write tools refuse arguments they don't take** (`9017 InvalidArgument`, `context.unknownArguments`, a "did you mean" hint), before anything runs. A misspelled `"trueRun": true` can no longer run as a real write.
-- **A 9102 says nothing was written** and that a new key is safe after it.
-- Already in earlier releases, from the "small items": `/healthz` counts detail codes (v0.2.19), `update --schedule off` with no task exits 0 (v0.2.19), `map-diff record` retries a locked dictionary file (v0.2.20). Step 2 re-checks the first two.
-- Not in this release: W-2 codes 5 and 7 (Social Security and Medicare wages). That needs those codes mapped on this PC first; it's on the list for later.
+- **The DELETE** matches the way the driver stores the row: a blank text column as `(CityAbbr = '' OR CityAbbr IS NULL)`, and the amount within half a cent (`Amount >= 2345.665 AND Amount <= 2345.675`). Before deleting, `apply` runs `SELECT COUNT(*)` with exactly the same conditions and prints it. It deletes only when the driver's count equals the number of copies it expects; otherwise it stops with nothing changed.
+- **No more waiting on a sign-in window.**
+  - `map-diff snapshot`, `detail-restore plan` and `apply` run each read under a watch. If the Lacerte driver opens a window in the CLI (its Intuit sign-in), the command stops at once with "STOPPED: not signed in" (exit 4), and the window closes with it.
+  - A read with no answer after 120 s stops too (exit 5), naming any sign-in window open on the desktop. `LACERTE_CLI_READ_SECONDS` changes the limit; 0 means none.
+  - The DELETE / INSERT worker answers "Not signed in" the same way.
+  - `detail-restore list` only reads files in the backup folder. It can't open a sign-in window: one seen while it ran came from somewhere else.
+- **The server's sign-in.** The server marks itself signed out only when a sign-in attempt fails or times out, or 24 hours after its last sign-in. A sign-in attempt runs at a server start, on Reconnect or Sign in on the control page, and after the `lacerte-mcp login` the server opens on the desktop by itself, every 30 minutes, while it has no live sign-in. Nothing in the server watches Lacerte. My reading of 12:48 is in the next bullet. Step 2 checks it against the activity log, and from v0.2.22 the log also records Lacerte opening and closing on this PC.
+- **My reading of 12:48** (not confirmed): the server and the CLI's reads ride the Intuit sign-in that was live on this PC; closing Lacerte ended it. The server then found out at its next sign-in attempt. The window you saw was most likely the CLI's own ODBC driver asking for a sign-in (`plan`), or the `lacerte-mcp login` the server opens by itself.
+- **The installer** refuses to install an older release over a newer install (`-AllowDowngrade` to do it on purpose). Brief steps 5 and 11 now download the installed version's zip and call its `install-http.ps1` by full path with `&`.
+- Not in this release: W-2 codes 5 and 7.
 
 **Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Its "Hands-off runs" section applies if you drive Lacerte's screens yourself. In short:
 
@@ -45,44 +43,59 @@ Your fix brief from the v0.2.20 run (Stage 5.10's `detail-restore apply` stopped
 
 **Steps.**
 
-1. Update, with nightly auto-update still off:
+1. Sign-in first. Open the control page and record the "Lacerte sign-in" row. If it does not say "Signed in", OPERATOR runs `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" login` in a normal PowerShell window and finishes the Intuit window; record the row again. Keep Lacerte open (at the client list) from here to the end of step 4.
+
+2. The 12:48 evidence, read-only. From `%APPDATA%\lacerte-mcp\activity.jsonl`, record every `"system"` entry (time, title, detail) from the v0.2.21 run, from the update until you stopped. Those entries are about the server, not client data. Say in particular:
+   - whether the server restarted between 12:40 and 13:30 ("Server stopping", "The server had stopped…", "Lacerte MCP started");
+   - which sign-in entries appear and when ("Signed in to Lacerte", "No live Intuit sign-in…", "Lacerte sign-in failed", "No live Intuit sign-in: opened the sign-in window on this PC", "Reconnected…").
+   Also record `%APPDATA%\lacerte-mcp\server-run.json` as it is now.
+
+3. Update:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   Record the whole output and the exit code. Expected: "Updated v0.2.20 -> v0.2.21", and this PC's `1040.w2.wages` kept. If a "Conflict" line appears, record it word for word.
+   Record the whole output and the exit code. Expected: "Updated v0.2.21 -> v0.2.22", and this PC's `1040.w2.wages` kept. Then record the "Lacerte sign-in" row again (the update restarts the server, which signs in again).
 
-2. Quick checks, read-only.
-   1. The `settings` value in `%APPDATA%\lacerte-mcp\server-run.json` contains `liveDetailWrites=on`. If it says `off`, stop and tell me.
-   2. Open `/healthz` and record the "Writable fields" line. Expected: "… 1 detail code(s) can be written (live detail writes are on); other detail codes are refused."
-   3. Run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off`. Expected: exit 0 and "There is no "LacertMCP auto-update" scheduled task to remove: nightly updates were already off." Record the output and the exit code.
+4. Brief Stage 5.10, the undo, with Lacerte open and `ZZTEST3` closed. In a normal PowerShell window:
 
-3. The unknown-argument check. Keep your context **read-only** for this, so that even if something is wrong the write is refused. Call `lacerte_detail_write` to `ZZTEST3` with Series 11, Code 3, Prefix 2, Suffix 1000, State `US`, amount `1`, description `MCP TEST`, and `"trueRun": true` (no `dryRun`). Expected: `9017 InvalidArgument`, `context.unknownArguments` = `["trueRun"]`, and the reason suggests `dryRun`. Record the whole response. If you get `9001` (read-only) instead, the check didn't run: record it and tell me.
+   ```powershell
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore plan --journal "$env:APPDATA\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl"
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore apply --journal "$env:APPDATA\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl" --confirm
+   ```
 
-4. Brief Stage 5.10, the undo.
-   1. OPERATOR closes Lacerte completely (not just the client).
-   2. Open a normal PowerShell window and `cd` to your scratch folder. Run `chcp` and record it. If it doesn't say 65001, run `chcp 65001`: this checks the byte order mark fix. Then turn on the wire log for this window only: `$env:LACERTE_DEBUG_WIRE = "1"`.
-   3. Run:
+   Record both outputs whole, and the exit codes. Expected from `apply`:
+   - `COUNT: SELECT COUNT(*) FROM [ZZTEST3-Detail] WHERE Series = 11 AND Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = 'US' AND (CityAbbr = '' OR CityAbbr IS NULL) … AND Amount >= 2345.665 AND Amount <= 2345.675 AND Description = 'MCP TEST'`;
+   - "the driver counts 1 matching row(s); 1 expected.";
+   - "the DELETE ran (rows affected: 1) in … s";
+   - "removed and verified", exit 0.
 
-      ```powershell
-      & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore plan --journal "$env:APPDATA\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl"
-      & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore apply --journal "$env:APPDATA\lacerte-mcp\detail-snapshots\20261211-114057-I25-ZZTEST3.journal.jsonl" --confirm
-      ```
+   If it stops, record everything and don't retry, except: a "STOPPED: not signed in" means OPERATOR signs in (step 1) and you run `apply` once more. A count of 0 means the driver still doesn't match the row. Then OPERATOR removes W-2 #2 (wages 2,345.67, "MCP TEST") by hand in Lacerte and closes the client. Run `detail-restore plan` (expected: the row is already gone) and `apply --confirm` (it records that).
 
-      Record both outputs whole, and the exit codes. Expected from `apply`:
-      - "Each DELETE and re-insert runs in its own worker process and is stopped after 60 s";
-      - "DELETE (timeout 60 s): DELETE FROM [ZZTEST3-Detail] WHERE Series = 11 AND Prefix = 2 AND Code = 3 …";
-      - "the DELETE ran (rows affected: 1) in … s";
-      - "removed and verified", exit 0.
-   4. Record the `DetailWorker.Delete` line(s) from the newest file in `logs\` under your scratch folder.
-   5. If `apply` stops: record everything, especially the worker's last step. Run `apply` once more with `--timeout 180`. If it stops again, OPERATOR deletes W-2 #2 (wages 2,345.67, "MCP TEST") by hand in Lacerte and closes the client; then run `detail-restore plan` (expected: the row is already gone) and `apply --confirm` (it records that). Don't run it again after that.
-   6. OPERATOR opens `ZZTEST3` in Lacerte: only the hand-entered W-2 is left, and total wages are back to 123,457.
+   Then OPERATOR opens `ZZTEST3`: only the hand-entered W-2 is left, and total wages are back to 123,457. OPERATOR closes the client.
 
-5. Brief step 11: OPERATOR re-runs the installer with `-LiveDetailWrites:$false`. Then read `server-run.json` again: `liveDetailWrites=off`. Your context stays read-only. Delete the `logs` folder and anything else in your scratch folder.
+5. Closing Lacerte and the sign-in: an experiment to settle the 12:48 question.
+   1. Record the "Lacerte sign-in" row and the time. OPERATOR exits Lacerte completely and tells you the time.
+   2. Wait 60 s. Record the "Lacerte sign-in" row and the newest `activity.jsonl` entries (expected: "Lacerte closed on this PC").
+   3. Run `detail-restore plan` on the same journal and record the output, exit code and how long it took. Expected: either it reads (the sign-in survived), or "STOPPED: not signed in" within a few seconds (exit 4). It must not wait.
+   4. Press Reconnect on the control page and record the result and the "Lacerte sign-in" row.
+   5. OPERATOR signs in again if needed (step 1) and reopens Lacerte.
+
+6. Brief step 11: OPERATOR turns live detail writes off with the installed version's installer by its full path, in an Administrator PowerShell window:
+
+   ```powershell
+   $v = (Get-Item "$env:LOCALAPPDATA\LacertMCP\server\LacertMCP.Server.exe").VersionInfo.ProductVersion -replace '[+ ].*$', ''
+   $dir = Join-Path $env:TEMP "LacertMCP-v$v"
+   Invoke-WebRequest "https://github.com/RealDealCPA-VR/LacertMCP/releases/download/v$v/LacertMCP-v$v.zip" -OutFile "$dir.zip"
+   Expand-Archive "$dir.zip" -DestinationPath $dir -Force
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+   & "$dir\install-http.ps1" -LiveDetailWrites:$false
+   ```
+
+   Record `$v` (expected 0.2.22) and the output. Then `server-run.json`'s `settings` must say `liveDetailWrites=off`. Your context stays read-only. Delete the zip, `$dir`, and anything in your scratch folder.
 
 **Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`. Number it after your last one and use the same shape as the earlier runs; keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular:
-- what `chcp` showed and whether `apply` read its request (step 4.2);
-- whether the DELETE ran, and how long it took, or the worker's last step if it was stopped (step 4);
-- the unknown-argument response (step 3);
-- the "Writable fields" line and the `--schedule off` output (step 2).
+- the activity entries around 12:48 (step 2) and what step 5 showed: did closing Lacerte end the sign-in, and did `plan` stop at once or read;
+- the COUNT line and the driver's count (step 4), and whether the DELETE removed the row;
+- any window that opened, with its title, and which command was running.

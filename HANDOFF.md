@@ -1,5 +1,48 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 12) — the DELETE matches as the driver stores; CLI reads never wait on a sign-in window; the installer won't downgrade (released as v0.2.22 on 2026-12-11)
+
+- v0.2.21 (round 11, c1c920e) was released and run on the office PC. The operator pasted four items:
+  1. the undo DELETE matched no row (exact `Amount = 2345.67`, `= ''` on blank text);
+  2. `detail-restore plan` / `list` / `map-diff snapshot` waited forever on an Intuit Sign In window;
+  3. explain why the server lost its sign-in when Lacerte was exited at 12:48;
+  4. brief 5.11: run the installed version's installer by full path with `&`.
+- **DELETE** (`Odbc/DetailRowWriter.cs`):
+  - `MatchConditions` is shared by `BuildDeleteSql` and the new `BuildCountSql`: blank text → `(Col = '' OR Col IS NULL)`; Amount → `Amount >= a-0.005 AND Amount <= a+0.005` (`AmountTolerance`).
+  - `TryParseDeleteSql` parses the new form; the canonical rebuild still decides.
+  - `MaskForLog` masks `>=` / `<=` amounts.
+- **Restore** (`Cli/Commands/DetailRestoreCommand.cs`):
+  - `RemoveOne` prints and runs `COUNT` (`TryCount`, via the read source) before recording "started". It deletes only when the count equals the copies found; otherwise it refuses with nothing changed, plus `ByHand`.
+  - `CloseLacerteNote` now says to close the client; closing Lacerte can end the sign-in.
+  - A timeout whose last step is "connecting" says it never connected.
+- **No waiting on a sign-in window:**
+  - `Odbc/SignInWindows.cs` (P/Invoke): `OwnVisibleWindow` (excludes the console), `SignInLikeWindows` (diagnostics), `Watch`, `TerminateThisProcess`.
+  - `Cli/Commands/OdbcReadGuard.cs`: `Run` / `Wrap`, used by `DetailRestoreCommand.Deps.SourceFactory` and `map-diff snapshot`. A window → exit 4 "not signed in"; `LACERTE_CLI_READ_SECONDS` (default 120, 0 = none) → exit 5.
+  - The worker's `RunMain` watches too: `ErrorType` "NotSignedIn", `NotSignedInError`, last step.
+- **Server sign-in (item 3):** explained (DECISIONS round 12), not changed. `HttpServer.LacerteChange` / `NoteLacerte`: the maintenance pass records "Lacerte is open / opened / closed / restarted on this PC" in the activity log.
+- **Installer** (`scripts/install-http.ps1`): a downgrade guard before anything is stopped (`Get-LacertMcpVersion`, `-AllowDowngrade`), and a note on running the installed version's installer by full path.
+- **Also fixed:** the round-11 real-exe worker test blocked on `.Result` (xUnit1031, 2 warnings shown only by a full rebuild): now async.
+- **Docs:**
+  - brief steps 5, 10 and 11 (download the installed version's zip, `&` its installer; the sign-in and COUNT notes);
+  - PC prompt rewritten for round 12 (activity entries around 12:48; update; undo with Lacerte open; a close-Lacerte experiment; installer by full path);
+  - README (status v0.2.22, installer, restore row, `LACERTE_CLI_READ_SECONDS`, "not signed in" troubleshooting);
+  - INSTRUCTION_MANUAL (env row, installer line);
+  - DECISIONS, REGRESSION_CHECKLIST "Round-12 live items", Todo.
+- **Tests:**
+  - new `Cli/Round12Tests.cs`: the PC's W-2 DELETE text, parser round-trips, new-form attack cases refused, the worker's not-signed-in text, `OdbcReadGuard` (rows/errors pass through, window → exit 4, deadline → exit 5, env parsing), `SignInWindows`, `LacerteChange`, the installer guard's placement;
+  - `DetailRestoreCommandTests` round-12 section: COUNT printed before the DELETE, count 0 / 2 / failure refused with nothing recorded, production reads guarded;
+  - old DELETE-shape tests updated; the harness's `FakeDetailDb` answers `COUNT(*)` (`CountOverride`).
+- **Not verified (no Lacerte here):** the driver accepting `IS NULL`, the parentheses and `COUNT(*)`; whether the driver's sign-in window belongs to the CLI's own process; whether closing Lacerte ends the sign-in.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 12) on the Lacerte PC.
+  2. Then work the report: REGRESSION_CHECKLIST "Round-12 live items (v0.2.22…)".
+
+### Verify Before Continuing (round 12)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2737 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 11) — the restore worker reads a request with a BOM; the DELETE's timing is visible; write tools refuse unknown arguments (released as v0.2.21 on 2026-12-11)
 
 - v0.2.20 (round 10, 5d3dd60) was released and run on the office PC. Stage 5.7–5.9 passed: W-2 #2 (Series 11, Prefix 2, Code 3, Suffix 1000, 2,345.67, "MCP TEST") written and verified, shown in Lacerte, total wages 125,802.67; the same-key replay added nothing. Stage 5.10's `detail-restore apply` stopped twice, safely: "Unreadable request … unexpected character 'ï'" on code page 65001, then "the DELETE timed out (the worker was stopped)" on 437. A `"trueRun": true` call ran as a real write.

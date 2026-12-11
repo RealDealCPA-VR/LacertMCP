@@ -46,31 +46,72 @@ namespace LacertMCP.Server.Odbc
         }
 
         /// <summary>
-        /// FP-2 restore — builds the DELETE that removes the rows equal to
+        /// FP-2 restore — builds the DELETE that removes the rows matching
         /// <paramref name="row"/> on EVERY column <see cref="BuildInsertSql"/>
-        /// writes for it (same columns, same order, same literals):
-        /// <c>DELETE FROM [&lt;KEY&gt;-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = '' AND ...</c>.
-        /// Same validation as the INSERT, plus a Suffix is required (every live
-        /// write carries one). An ODBC DELETE on a DBF removes EVERY row the
-        /// WHERE matches — the caller counts the rows it could match first and
-        /// re-inserts the copies that must stay (<c>lacerte-mcp detail-restore apply</c>).
+        /// writes for it (same columns, same order), as the Lacerte driver compares:
+        /// <c>DELETE FROM [&lt;KEY&gt;-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = 'US'
+        /// AND (CityAbbr = '' OR CityAbbr IS NULL) AND … AND Amount &gt;= 52000.495 AND Amount &lt;= 52000.505 AND Description = '…'</c>.
+        /// Round 12 — on the PC the exact form (<c>Amount = 2345.67</c>, <c>CityAbbr = ''</c>)
+        /// matched no row: a blank text column also matches NULL, and the Amount
+        /// matches within half a cent (<see cref="MatchConditions"/>). Same validation
+        /// as the INSERT, plus a Suffix is required (every live write carries one).
+        /// An ODBC DELETE on a DBF removes EVERY row the WHERE matches — the caller
+        /// counts them first (<see cref="BuildCountSql"/>, same WHERE) and re-inserts
+        /// the copies that must stay (<c>lacerte-mcp detail-restore apply</c>).
         /// The detail-write worker runs a DELETE only when it is exactly this
         /// method's output (<see cref="TryParseDeleteSql"/>).
         /// </summary>
         public static string BuildDeleteSql(string clientKey, DetailRow row)
+            => "DELETE FROM [" + clientKey + "-Detail] WHERE " + string.Join(" AND ", MatchConditions(clientKey, row));
+
+        /// <summary>
+        /// Round 12 — <c>SELECT COUNT(*)</c> with exactly the DELETE's WHERE: how many
+        /// rows the driver itself says the DELETE would remove. Run before the DELETE.
+        /// </summary>
+        public static string BuildCountSql(string clientKey, DetailRow row)
+            => "SELECT COUNT(*) FROM [" + clientKey + "-Detail] WHERE " + string.Join(" AND ", MatchConditions(clientKey, row));
+
+        /// <summary>Round 12 — the DELETE's Amount tolerance: half a cent either side, inclusive.</summary>
+        public const decimal AmountTolerance = 0.005m;
+
+        /// <summary>
+        /// The WHERE conditions shared by <see cref="BuildDeleteSql"/> and
+        /// <see cref="BuildCountSql"/>, from the INSERT's (column, literal) pairs:
+        /// <c>Col = literal</c>; a blank text column as <c>(Col = '' OR Col IS NULL)</c>;
+        /// the Amount as <c>Amount &gt;= a - 0.005 AND Amount &lt;= a + 0.005</c>.
+        /// </summary>
+        internal static List<string> MatchConditions(string clientKey, DetailRow row)
         {
             if (row == null) throw new ArgumentNullException(nameof(row));
             RequireLiveSuffix(row);
-            var cols = BuildColumns(clientKey, row);
-            return "DELETE FROM [" + clientKey + "-Detail] WHERE "
-                + string.Join(" AND ", cols.Select(c => c.Column + " = " + c.Literal));
+            var conditions = new List<string>(12);
+            foreach (var (column, literal) in BuildColumns(clientKey, row))
+            {
+                if (column == "Amount")
+                {
+                    var a = decimal.Parse(literal, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+                    conditions.Add("Amount >= " + DecimalLiteral(a - AmountTolerance));
+                    conditions.Add("Amount <= " + DecimalLiteral(a + AmountTolerance));
+                }
+                else if (literal == "''")
+                {
+                    conditions.Add("(" + column + " = '' OR " + column + " IS NULL)");
+                }
+                else
+                {
+                    conditions.Add(column + " = " + literal);
+                }
+            }
+            return conditions;
         }
+
+        private static string DecimalLiteral(decimal d) => d.ToString("0.############", CultureInfo.InvariantCulture);
 
         /// <summary>
         /// Parses a DELETE and accepts it only when it is byte-for-byte what
         /// <see cref="BuildDeleteSql"/> builds for the parsed client key and row:
         /// one statement on the detail table, every written column present in
-        /// the canonical order with canonical literals, nothing else. Never throws.
+        /// the canonical order and form, nothing else. Never throws.
         /// </summary>
         public static bool TryParseDeleteSql(string? sql, out string clientKey, out DetailRow? row)
         {
@@ -91,58 +132,105 @@ namespace LacertMCP.Server.Odbc
             }
             pos = keyEnd + tableTail.Length;
 
+            bool Expect(string text)
+            {
+                if (pos + text.Length > s.Length || string.CompareOrdinal(s, pos, text, 0, text.Length) != 0) return false;
+                pos += text.Length;
+                return true;
+            }
+            string? Ident()
+            {
+                int st = pos;
+                while (pos < s.Length && ((s[pos] >= 'A' && s[pos] <= 'Z') || (s[pos] >= 'a' && s[pos] <= 'z'))) pos++;
+                return pos == st ? null : s.Substring(st, pos - st);
+            }
+            string? Number()
+            {
+                int st = pos;
+                while (pos < s.Length && ((s[pos] >= '0' && s[pos] <= '9') || s[pos] == '-' || s[pos] == '.')) pos++;
+                return pos == st ? null : s.Substring(st, pos - st);
+            }
+
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
+            string? low = null, high = null;
             while (true)
             {
-                int colStart = pos;
-                while (pos < s.Length && ((s[pos] >= 'A' && s[pos] <= 'Z') || (s[pos] >= 'a' && s[pos] <= 'z'))) pos++;
-                if (pos == colStart) return false;
-                var col = s.Substring(colStart, pos - colStart);
-                if (values.ContainsKey(col)) return false;
-                if (pos + 3 > s.Length || string.CompareOrdinal(s, pos, " = ", 0, 3) != 0) return false;
-                pos += 3;
-                if (pos >= s.Length) return false;
-                string value;
-                if (s[pos] == '\'')
+                if (pos < s.Length && s[pos] == '(')
                 {
-                    var sb = new StringBuilder();
                     pos++;
-                    bool closed = false;
-                    while (pos < s.Length)
-                    {
-                        if (s[pos] == '\'')
-                        {
-                            if (pos + 1 < s.Length && s[pos + 1] == '\'') { sb.Append('\''); pos += 2; continue; }
-                            pos++;
-                            closed = true;
-                            break;
-                        }
-                        sb.Append(s[pos]);
-                        pos++;
-                    }
-                    if (!closed) return false;
-                    value = sb.ToString();
+                    var col = Ident();
+                    if (col == null || values.ContainsKey(col) || !Expect(" = '' OR ")) return false;
+                    var again = Ident();
+                    if (again != col || !Expect(" IS NULL)")) return false;
+                    values[col] = string.Empty;
                 }
                 else
                 {
-                    int numStart = pos;
-                    while (pos < s.Length && ((s[pos] >= '0' && s[pos] <= '9') || s[pos] == '-' || s[pos] == '.')) pos++;
-                    if (pos == numStart) return false;
-                    value = s.Substring(numStart, pos - numStart);
+                    var col = Ident();
+                    if (col == null) return false;
+                    if (col == "Amount" && Expect(" >= "))
+                    {
+                        if (low != null || (low = Number()) == null) return false;
+                    }
+                    else if (col == "Amount" && Expect(" <= "))
+                    {
+                        if (high != null || (high = Number()) == null) return false;
+                    }
+                    else
+                    {
+                        if (values.ContainsKey(col) || !Expect(" = ") || pos >= s.Length) return false;
+                        string value;
+                        if (s[pos] == '\'')
+                        {
+                            var sb = new StringBuilder();
+                            pos++;
+                            bool closed = false;
+                            while (pos < s.Length)
+                            {
+                                if (s[pos] == '\'')
+                                {
+                                    if (pos + 1 < s.Length && s[pos + 1] == '\'') { sb.Append('\''); pos += 2; continue; }
+                                    pos++;
+                                    closed = true;
+                                    break;
+                                }
+                                sb.Append(s[pos]);
+                                pos++;
+                            }
+                            if (!closed) return false;
+                            value = sb.ToString();
+                        }
+                        else
+                        {
+                            var n = Number();
+                            if (n == null) return false;
+                            value = n;
+                        }
+                        values[col] = value;
+                    }
                 }
-                values[col] = value;
                 if (pos == s.Length) break;
-                if (pos + 5 > s.Length || string.CompareOrdinal(s, pos, " AND ", 0, 5) != 0) return false;
-                pos += 5;
+                if (!Expect(" AND ")) return false;
             }
 
             string V(string c) => values.TryGetValue(c, out var v) ? v : string.Empty;
             double? amount = null;
-            if (values.TryGetValue("Amount", out var a))
+            if (low != null || high != null)
             {
-                if (!double.TryParse(a, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var d)) return false;
-                amount = d;
+                const NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+                if (low == null || high == null
+                    || !decimal.TryParse(low, styles, CultureInfo.InvariantCulture, out var lo)
+                    || !decimal.TryParse(high, styles, CultureInfo.InvariantCulture, out var hi)) return false;
+                try
+                {
+                    amount = (double)((lo + hi) / 2m);
+                }
+                catch (OverflowException)
+                {
+                    return false;
+                }
             }
+            if (values.ContainsKey("Amount")) return false;
             var parsed = new DetailRow(V("Series"), V("Prefix"), V("Code"), V("Suffix"), V("StateAbbr"), V("CityAbbr"),
                 V("Source"), V("TSJ"), string.Empty, amount, V("Description"));
             try
@@ -162,6 +250,10 @@ namespace LacertMCP.Server.Odbc
             {
                 return false;
             }
+            catch (FormatException)
+            {
+                return false;
+            }
             clientKey = key;
             row = parsed;
             return true;
@@ -171,14 +263,14 @@ namespace LacertMCP.Server.Odbc
         /// Round 11 — the statement's shape for the wire log: the client key, every
         /// quoted text and the Amount are masked; Series/Prefix/Code/Suffix (Lacerte's
         /// layout numbers) stay. <c>DELETE FROM [&lt;client&gt;-Detail] WHERE Series = 11 AND
-        /// Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = '?' … AND Amount = ? AND Description = '?'</c>.
+        /// Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = '?' … AND Amount >= ? AND Amount <= ? AND Description = '?'</c>.
         /// </summary>
         public static string MaskForLog(string? sql)
         {
             if (string.IsNullOrEmpty(sql)) return string.Empty;
             var s = System.Text.RegularExpressions.Regex.Replace(sql!, "\\[[^\\]]*-Detail\\]", "[<client>-Detail]");
             s = System.Text.RegularExpressions.Regex.Replace(s, "'(?:[^']|'')*'", "'?'");
-            s = System.Text.RegularExpressions.Regex.Replace(s, "Amount = -?[0-9.]+", "Amount = ?");
+            s = System.Text.RegularExpressions.Regex.Replace(s, "Amount (=|>=|<=) -?[0-9.]+", "Amount $1 ?");
             const string values = ") VALUES (";
             int open = s.IndexOf(" (", StringComparison.Ordinal);
             int mid = s.IndexOf(values, StringComparison.Ordinal);

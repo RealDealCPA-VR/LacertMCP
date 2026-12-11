@@ -69,7 +69,7 @@ namespace LacertMCP.Cli.Commands
                     r.GetValueForOption(outOpt) ?? string.Empty,
                     r.GetValueForOption(formOpt) ?? "auto",
                     r.GetValueForOption(overwriteOpt),
-                    cs => new DsnSnapshotSource(cs),
+                    cs => OdbcReadGuard.Wrap(new DsnSnapshotSource(cs)),
                     DateTime.UtcNow,
                     Environment.MachineName,
                     Console.Out,

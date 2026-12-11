@@ -52,7 +52,13 @@
     -RequireApproval                  agents can't write to returns directly; data reaches a return only
                                       through a proposal a person approved (control page Proposals tab or
                                       `lacerte-mcp proposal approve`). -RequireApproval:$false turns it off
+    -AllowDowngrade                   install this folder's release even when a NEWER version is installed
+                                      (refused without it: an old unzipped release would undo the updates)
     -Uninstall                        remove everything this script added
+
+  To change a setting later (for example -LiveDetailWrites:$false), run the installer of
+  the INSTALLED version by its full path: unzip that version's LacertMCP-v<version>.zip to
+  a new folder and run  & "<that folder>\install-http.ps1" -LiveDetailWrites:$false
 #>
 [CmdletBinding()]
 param(
@@ -63,6 +69,7 @@ param(
     [switch]$LiveDetailWrites,
     [switch]$AllowSdkCreate,
     [switch]$RequireApproval,
+    [switch]$AllowDowngrade,
     [switch]$Uninstall
 )
 
@@ -242,6 +249,28 @@ if ([string]::Equals($hereFull, $installFull, [StringComparison]::OrdinalIgnoreC
     Write-Host "Download LacertMCP-v<version>.zip from GitHub, unzip it elsewhere and run its install-http.ps1 -- or just run:" -ForegroundColor Red
     Write-Host "  & '$installDir\cli\lacerte-mcp.exe' update" -ForegroundColor Red
     exit 1
+}
+
+# Round 12 -- an older unzipped release (say the one first installed from) would put
+# its old version back over the one `lacerte-mcp update` brought in.
+function Get-LacertMcpVersion([string]$exe) {
+    try {
+        $pv = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+        if (-not $pv) { return $null }
+        return [version](($pv -split '[+ -]')[0])
+    } catch { return $null }
+}
+$installedExe = Join-Path $installDir 'server\LacertMCP.Server.exe'
+if ((Test-Path -LiteralPath $installedExe) -and -not $AllowDowngrade) {
+    $haveVersion = Get-LacertMcpVersion $installedExe
+    $thisVersion = Get-LacertMcpVersion (Join-Path $srcServer 'LacertMCP.Server.exe')
+    if ($haveVersion -and $thisVersion -and $thisVersion -lt $haveVersion) {
+        Write-Host "This folder holds v$thisVersion, but v$haveVersion is installed: running it would put the older version back. Nothing was changed." -ForegroundColor Red
+        Write-Host "Run the v$haveVersion installer instead: unzip LacertMCP-v$haveVersion.zip (GitHub releases) to a new folder and run" -ForegroundColor Red
+        Write-Host "  & '<that folder>\install-http.ps1' <options>" -ForegroundColor Red
+        Write-Host "Or add -AllowDowngrade to go back to v$thisVersion on purpose." -ForegroundColor Red
+        exit 1
+    }
 }
 
 Write-Host '==> Stopping any running copy'

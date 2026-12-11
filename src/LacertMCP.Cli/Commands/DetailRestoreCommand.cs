@@ -58,7 +58,8 @@ namespace LacertMCP.Cli.Commands
         public sealed class Deps
         {
             /// <summary>ODBC connection string → a fresh read-only source (one per read).</summary>
-            public Func<string, ISnapshotQuerySource> SourceFactory { get; set; } = cs => new DsnSnapshotSource(cs);
+            /// <remarks>Round 12 — production reads stop at once when the driver opens a sign-in window (<see cref="OdbcReadGuard"/>).</remarks>
+            public Func<string, ISnapshotQuerySource> SourceFactory { get; set; } = cs => OdbcReadGuard.Wrap(new DsnSnapshotSource(cs));
             public IDetailWriteRunner InsertRunner { get; set; } = new ProcessDetailWriteRunner();
             public IDetailDeleteRunner DeleteRunner { get; set; } = new ProcessDetailWriteRunner();
             public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
@@ -74,9 +75,14 @@ namespace LacertMCP.Cli.Commands
             public Action ReleaseReadConnections { get; set; } = System.Data.Odbc.OdbcConnection.ReleaseObjectPool;
         }
 
-        /// <summary>Round 11 — printed before an apply: an open Lacerte can make ODBC calls wait (README, 9207).</summary>
+        /// <summary>
+        /// Printed before an apply. Round 11 said to close Lacerte completely (an open
+        /// Lacerte can make ODBC calls wait, README 9207); round 12 found that closing
+        /// Lacerte on the office PC ended the Intuit sign-in the reads need.
+        /// </summary>
         internal const string CloseLacerteNote =
-            "Close Lacerte completely first (not just the client): while Lacerte holds the client's files a DELETE can wait until it is stopped.";
+            "Close the client in Lacerte first. Closing Lacerte itself can end this PC's Intuit sign-in (it did on the office PC): "
+            + "a read then stops with \"not signed in\"; sign in again (`lacerte-mcp login`) and run this again.";
 
         /// <summary>Round 11 — the worker timeout for each DELETE / re-insert unless --timeout says otherwise.</summary>
         public const int DefaultTimeoutSeconds = 60;
@@ -825,10 +831,11 @@ namespace LacertMCP.Cli.Commands
             }
             var othersBefore = before.Where(r => !DetailRowWriter.RowMatches(row, r)).ToList();
 
-            string deleteSql, insertSql;
+            string deleteSql, countSql, insertSql;
             try
             {
                 deleteSql = DetailRowWriter.BuildDeleteSql(jc.Client, row);
+                countSql = DetailRowWriter.BuildCountSql(jc.Client, row);
                 insertSql = DetailRowWriter.BuildInsertSql(jc.Client, row);
             }
             catch (Exception ex) when (ex is LacerteSDKError || ex is ArgumentException)
@@ -837,6 +844,23 @@ namespace LacertMCP.Cli.Commands
             }
 
             stdout.WriteLine($"  removing one of {n} cop{(n == 1 ? "y" : "ies")}: {Describe(row)}");
+
+            // Round 12 — the driver counts what the DELETE's WHERE matches before anything
+            // is deleted: on the PC the exact-match DELETE matched no row.
+            stdout.WriteLine($"    COUNT: {countSql}");
+            if (!TryCount(jc, deps, countSql, out var counted, out var countError))
+            {
+                return Stop(stderr, removed, $"refused before changing anything: the COUNT with the DELETE's conditions failed ({countError}). Nothing was changed. " + ByHand(jc, row), null);
+            }
+            stdout.WriteLine($"    the driver counts {counted} matching row(s); {n} expected.");
+            if (counted != n)
+            {
+                return Stop(stderr, removed, (counted == 0
+                        ? "refused before changing anything: the Lacerte driver matches no row for the DELETE's conditions, so the DELETE would remove nothing."
+                        : $"refused before changing anything: the Lacerte driver counts {counted} rows for the DELETE's conditions, but {n} identical cop{(n == 1 ? "y was" : "ies were")} expected, so the DELETE could remove a row this command can't put back.")
+                    + " Nothing was changed. " + ByHand(jc, row), null);
+            }
+
             if (!TryRecord(jc, deps, entry.EntryId, ResultStarted, n, null, stdout, removed, stderr)) return 1;
 
             // DELETE (worker process).
@@ -927,7 +951,9 @@ namespace LacertMCP.Cli.Commands
                 case DetailWriteRunStatus.Failed: return "failed (" + (r.SqlState != null ? "SQLSTATE " + r.SqlState + ": " : string.Empty) + (r.Error ?? "error") + ")";
                 case DetailWriteRunStatus.TimedOut:
                     return "timed out after " + Seconds(timeout) + " (the worker was stopped"
-                        + (string.IsNullOrEmpty(r.Progress) ? "; it reported no progress" : "; its last step: " + r.Progress) + ")";
+                        + (string.IsNullOrEmpty(r.Progress) ? "; it reported no progress" : "; its last step: " + r.Progress)
+                        + (r.Progress == "connecting" ? "; it never connected: with no live Intuit sign-in the driver waits on a sign-in window" : "")
+                        + ")";
                 case DetailWriteRunStatus.NotStarted: return "could not start (" + (r.Error ?? "?") + ")";
                 default: return "crashed (the worker exited without a result" + (string.IsNullOrEmpty(r.Progress) ? "" : "; its last step: " + r.Progress) + ")";
             }
@@ -998,6 +1024,36 @@ namespace LacertMCP.Cli.Commands
                 else extra.Add(r);
             }
             return (pool.Values.SelectMany(l => l).ToList(), extra);
+        }
+
+        /// <summary>Round 12 — runs <paramref name="countSql"/> (one row, one number) through the read source.</summary>
+        private static bool TryCount(JournalContext jc, Deps deps, string countSql, out long count, out string? error)
+        {
+            count = 0;
+            error = null;
+            try
+            {
+                using var source = deps.SourceFactory(jc.ConnectionString);
+                var rows = source.Query(countSql);
+                var value = rows.Count == 1 && rows[0].Count == 1 ? rows[0].Values.First() : null;
+                if (value == null)
+                {
+                    error = "the driver did not return one number";
+                    return false;
+                }
+                count = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch (LacerteSDKError ex)
+            {
+                error = $"{ex.StatusCode} {ex.StatusName}: {ex.UserMessage}";
+                return false;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                error = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
         }
 
         private static bool TryReadCurrent(JournalContext jc, Deps deps, out IReadOnlyList<DetailRow> rows, out string? error)

@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Threading;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -455,8 +456,42 @@ namespace LacertMCP.Server.Odbc
         {
             using var stdin = Console.OpenStandardInput();
             using var stdout = Console.OpenStandardOutput();
+            // Round 12 — with no live Intuit sign-in the Lacerte driver opens a sign-in
+            // window and waits on it: answer "not signed in" and end at once instead.
+            using var watch = SignInWindows.Watch(title =>
+            {
+                if (Interlocked.CompareExchange(ref _responded, 1, 0) != 0) return;
+                try
+                {
+                    WriteUnguarded(stdout, new DetailWriteResponse
+                    {
+                        Ok = false,
+                        Error = NotSignedInError(title, Volatile.Read(ref _lastStep)),
+                        ErrorType = ErrorTypeNotSignedIn,
+                    });
+                    Console.Error.WriteLine(ProgressPrefix + "stopped: the driver opened a window (\"" + title + "\")");
+                }
+                catch (Exception)
+                {
+                    // the exit below still ends it
+                }
+                SignInWindows.TerminateThisProcess(ExitFailed);
+            }, TimeSpan.FromMilliseconds(250));
             return Run(stdin, stdout, cs => new OdbcConnection(cs), Console.Error);
         }
+
+        /// <summary>Round 12 — <see cref="DetailWriteResponse.ErrorType"/> when the driver opened a sign-in window.</summary>
+        public const string ErrorTypeNotSignedIn = "NotSignedIn";
+
+        private static int _responded;
+        private static string? _lastStep;
+
+        /// <summary>Round 12 — the worker's answer when the driver opened a window instead of running the statement.</summary>
+        public static string NotSignedInError(string title, string? lastStep)
+            => "Not signed in: the Lacerte ODBC driver opened a window (\"" + title + "\") in the worker instead of running the statement, "
+               + "which means this PC has no live Lacerte (Intuit) sign-in. The worker stopped at once"
+               + (string.IsNullOrEmpty(lastStep) ? "" : " (its last step: " + lastStep + ")")
+               + ". Sign in (`lacerte-mcp login` in a normal PowerShell window, finish the Intuit window), then run this again.";
 
         /// <summary>Testable core.</summary>
         public static int Run(Stream input, Stream output, Func<string, DbConnection> connectionFactory)
@@ -467,6 +502,7 @@ namespace LacertMCP.Server.Odbc
         {
             void Report(string step)
             {
+                Volatile.Write(ref _lastStep, step);
                 try { progress?.WriteLine(ProgressPrefix + step); progress?.Flush(); }
                 catch (Exception) { /* diagnostics only */ }
             }
@@ -570,6 +606,13 @@ namespace LacertMCP.Server.Odbc
         }
 
         private static void Write(Stream output, DetailWriteResponse response)
+        {
+            // The sign-in window watch (RunMain) answers only while nothing else has.
+            Interlocked.Exchange(ref _responded, 1);
+            WriteUnguarded(output, response);
+        }
+
+        private static void WriteUnguarded(Stream output, DetailWriteResponse response)
         {
             var bytes = Serialize(response);
             output.Write(bytes, 0, bytes.Length);

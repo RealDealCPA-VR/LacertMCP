@@ -549,5 +549,81 @@ namespace LacertMCP.Tests.Cli
             Assert.Equal(2, System.CommandLine.CommandExtensions.Invoke(DetailRestoreCommand.Build(), new[] { "apply", "--journal", "missing.journal.jsonl", "--timeout", "5" }));
             Assert.Equal(2, System.CommandLine.CommandExtensions.Invoke(DetailRestoreCommand.Build(), new[] { "apply", "--journal", "missing.journal.jsonl", "--timeout", "601" }));
         }
+
+        // ---- Round 12 -------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Round12_Apply_CountsWithTheDeletesWhere_ThenDeletes()
+        {
+            var o = await ServerWrite(A);
+
+            var (exit, output, err) = Apply(JournalOf(o));
+
+            Assert.True(exit == 0, output + err);
+            var count = _db.Sql.Single(q => q.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+            Assert.Equal("SELECT COUNT(*) FROM [SMIT-Detail] WHERE" + _deletes.Single().Substring("DELETE FROM [SMIT-Detail] WHERE".Length), count);
+            Assert.Contains("    COUNT: " + count, output);
+            Assert.Contains("the driver counts 1 matching row(s); 1 expected.", output);
+            Assert.True(output.IndexOf("COUNT:", StringComparison.Ordinal) < output.IndexOf("DELETE (timeout", StringComparison.Ordinal));
+            Assert.Contains("(CityAbbr = '' OR CityAbbr IS NULL)", _deletes.Single());
+            Assert.Contains("Amount >= 52000.495 AND Amount <= 52000.505", _deletes.Single());
+            Assert.Empty(Rows);
+        }
+
+        [Fact]
+        public async Task Round12_Apply_DriverCountsNoRow_RefusedBeforeTheDelete_NothingRecorded()
+        {
+            var o = await ServerWrite(A);
+            _db.CountOverride = _ => 0;
+
+            var (exit, _, err) = Apply(JournalOf(o));
+
+            Assert.Equal(1, exit);
+            Assert.Contains("refused before changing anything: the Lacerte driver matches no row for the DELETE's conditions", err);
+            Assert.Contains("Nothing was changed.", err);
+            Assert.Contains("remove it by hand", err);
+            Assert.Empty(_deletes);
+            Assert.Empty(_inserts);
+            Assert.Empty(Records(JournalOf(o)));
+            Assert.Equal(1, Count(Rows, A));
+        }
+
+        [Fact]
+        public async Task Round12_Apply_DriverCountsMoreThanTheCopies_Refused()
+        {
+            var o = await ServerWrite(A);
+            _db.CountOverride = _ => 2;
+
+            var (exit, _, err) = Apply(JournalOf(o));
+
+            Assert.Equal(1, exit);
+            Assert.Contains("the Lacerte driver counts 2 rows for the DELETE's conditions, but 1 identical copy was expected", err);
+            Assert.Empty(_deletes);
+            Assert.Equal(1, Count(Rows, A));
+        }
+
+        [Fact]
+        public async Task Round12_Apply_CountFails_Refused_NothingChanged()
+        {
+            var o = await ServerWrite(A);
+            _db.FailReads = () => _db.Sql.Last().StartsWith("SELECT COUNT(*)", StringComparison.Ordinal) ? new InvalidOperationException("no COUNT here") : null;
+
+            var (exit, _, err) = Apply(JournalOf(o));
+
+            Assert.Equal(1, exit);
+            Assert.Contains("refused before changing anything: the COUNT with the DELETE's conditions failed (InvalidOperationException: no COUNT here)", err);
+            Assert.Empty(_deletes);
+            Assert.Equal(1, Count(Rows, A));
+        }
+
+        [Fact]
+        public void Round12_ProductionReads_GoThroughTheSignInGuard()
+        {
+            using var source = new DetailRestoreCommand.Deps().SourceFactory("Driver={LacerteDSIIDriver};DataDir={C:\\nowhere};TaxYear=2025;ReturnType=Individual");
+            Assert.Equal("GuardedSource", source.GetType().Name);
+            Assert.IsAssignableFrom<ISnapshotColumnWidths>(source);
+            Assert.Contains("Close the client in Lacerte first", DetailRestoreCommand.CloseLacerteNote);
+            Assert.Contains("lacerte-mcp login", DetailRestoreCommand.CloseLacerteNote);
+        }
     }
 }

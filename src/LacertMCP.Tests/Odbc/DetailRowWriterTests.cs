@@ -174,9 +174,14 @@ namespace LacertMCP.Tests.Odbc
         {
             var row = Row(suffix: "1000", source: "source", tsj: "t", amount: 52000.5, description: "O'Brien Co W-2");
             Assert.Equal(
-                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = '' AND CityAbbr = '' " +
-                "AND Source = 'Source' AND TSJ = 'Taxpayer' AND Amount = 52000.5 AND Description = 'O''Brien Co W-2'",
+                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND (StateAbbr = '' OR StateAbbr IS NULL) " +
+                "AND (CityAbbr = '' OR CityAbbr IS NULL) AND Source = 'Source' AND TSJ = 'Taxpayer' AND Amount >= 52000.495 AND Amount <= 52000.505 " +
+                "AND Description = 'O''Brien Co W-2'",
                 DetailRowWriter.BuildDeleteSql("SMIT", row));
+            // Round 12 — the COUNT has exactly the DELETE's WHERE.
+            Assert.Equal(
+                "SELECT COUNT(*) FROM [SMIT-Detail] WHERE" + DetailRowWriter.BuildDeleteSql("SMIT", row).Substring("DELETE FROM [SMIT-Detail] WHERE".Length),
+                DetailRowWriter.BuildCountSql("SMIT", row));
 
             // Prefix when written; Amount only when written (as the INSERT).
             Assert.Equal(
@@ -236,10 +241,20 @@ namespace LacertMCP.Tests.Odbc
         public void ParseDelete_AcceptsTheMinimalCanonicalShape()
         {
             Assert.True(DetailRowWriter.TryParseDeleteSql(
-                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = '' AND CityAbbr = '' AND Source = '' AND TSJ = '' AND Description = 'x'",
+                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND (StateAbbr = '' OR StateAbbr IS NULL) "
+                + "AND (CityAbbr = '' OR CityAbbr IS NULL) AND (Source = '' OR Source IS NULL) AND (TSJ = '' OR TSJ IS NULL) AND Description = 'x'",
                 out var key, out var row));
             Assert.Equal("SMIT", key);
             Assert.Null(row!.Amount);
+
+            // Round 12 — the old exact form (Amount = …, Col = '') is no longer accepted.
+            Assert.False(DetailRowWriter.TryParseDeleteSql(
+                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = '' AND CityAbbr = '' AND Source = '' AND TSJ = '' AND Description = 'x'",
+                out _, out _));
+            Assert.False(DetailRowWriter.TryParseDeleteSql(
+                "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = 'US' AND CityAbbr = 'LA' AND Source = 'Source' "
+                + "AND TSJ = 'Taxpayer' AND Amount = 2345.67 AND Description = 'x'",
+                out _, out _));
         }
 
         [Fact]

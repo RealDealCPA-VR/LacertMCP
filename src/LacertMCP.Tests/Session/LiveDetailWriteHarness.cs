@@ -31,6 +31,9 @@ namespace LacertMCP.Tests.Session
         /// <summary>When set, every query throws this (after recording the SQL).</summary>
         public Func<Exception?>? FailReads;
 
+        /// <summary>Round 12 — when set and non-null, the answer to a restore's <c>SELECT COUNT(*)</c>.</summary>
+        public Func<string, int?>? CountOverride;
+
         public List<DetailRow> For(string client)
         {
             if (!Tables.TryGetValue(client, out var l))
@@ -72,6 +75,22 @@ namespace LacertMCP.Tests.Session
                     data1.Rows.Add(cols.Values.Select(v => v is string s ? Pad(s, 20) : v).ToArray());
                 }
                 return data1;
+            }
+            const string countHead = "SELECT COUNT(*) FROM [";
+            if (sql.StartsWith(countHead, StringComparison.Ordinal))
+            {
+                // Round 12 — the restore's COUNT has exactly the DELETE's WHERE.
+                var n = CountOverride?.Invoke(sql);
+                if (n == null)
+                {
+                    if (!DetailRowWriter.TryParseDeleteSql("DELETE FROM [" + sql.Substring(countHead.Length), out var key, out var written))
+                        throw new InvalidOperationException("Not a restore COUNT: " + sql);
+                    n = Tables.TryGetValue(key, out var counted) ? counted.Count(r => DetailRowWriter.RowMatches(written!, r)) : 0;
+                }
+                var countTable = new DataTable();
+                countTable.Columns.Add("Expr1000", typeof(object));
+                countTable.Rows.Add(n.Value);
+                return countTable;
             }
             var start = sql.IndexOf('[');
             var end = sql.IndexOf("-Detail]", StringComparison.Ordinal);

@@ -107,8 +107,9 @@ namespace LacertMCP.Tests.Odbc
         // ---- restore DELETE request type ---------------------------------------------------
 
         private const string GoodDelete =
-            "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND StateAbbr = '' AND CityAbbr = '' " +
-            "AND Source = 'Source' AND TSJ = 'Taxpayer' AND Amount = 52000.5 AND Description = 'Renée''s W-2'";
+            "DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000 AND (StateAbbr = '' OR StateAbbr IS NULL) " +
+            "AND (CityAbbr = '' OR CityAbbr IS NULL) AND Source = 'Source' AND TSJ = 'Taxpayer' AND Amount >= 52000.495 AND Amount <= 52000.505 " +
+            "AND Description = 'Renée''s W-2'";
 
         private static byte[] DeleteRequest(string cs, string sql, string? op = DetailWriteWorker.OpDeleteDetailRow)
             => DetailWriteWorker.Serialize(new DetailWriteRequest { ConnectionString = cs, Sql = sql, Op = op });
@@ -342,7 +343,7 @@ namespace LacertMCP.Tests.Odbc
             var delete = DetailRowWriter.BuildDeleteSql("ZZTEST3", row);
             var masked = DetailRowWriter.MaskForLog(delete);
             Assert.Equal("DELETE FROM [<client>-Detail] WHERE Series = 11 AND Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = '?' "
-                + "AND CityAbbr = '?' AND Source = '?' AND TSJ = '?' AND Amount = ? AND Description = '?'", masked);
+                + "AND (CityAbbr = '?' OR CityAbbr IS NULL) AND Source = '?' AND TSJ = '?' AND Amount >= ? AND Amount <= ? AND Description = '?'", masked);
             Assert.DoesNotContain("ZZTEST3", masked);
             Assert.DoesNotContain("2345", masked);
             Assert.Equal(string.Empty, DetailRowWriter.MaskForLog(null));
@@ -350,7 +351,7 @@ namespace LacertMCP.Tests.Odbc
 
         /// <summary>The built worker exe reads a request that starts with a BOM (bytes written straight to its stdin).</summary>
         [Fact]
-        public void Round11_RealWorkerExe_RequestWithByteOrderMark_ReachesTheDriverManager()
+        public async System.Threading.Tasks.Task Round11_RealWorkerExe_RequestWithByteOrderMark_ReachesTheDriverManager()
         {
             var exe = ProcessDetailWriteRunner.DefaultExePath();
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe)
@@ -377,10 +378,10 @@ namespace LacertMCP.Tests.Odbc
             proc.StandardInput.Close();
             Assert.True(proc.WaitForExit(60000), "worker did not exit");
 
-            var response = DetailWriteWorker.ParseResponse(stdoutTask.Result);
+            var response = DetailWriteWorker.ParseResponse(await stdoutTask);
             Assert.NotNull(response);
             Assert.Equal("IM002", response!.SqlState); // read the request; failed only at the driver manager
-            Assert.Equal("connecting", DetailWriteWorker.LastProgress(stderrTask.Result));
+            Assert.Equal("connecting", DetailWriteWorker.LastProgress(await stderrTask));
         }
     }
 }

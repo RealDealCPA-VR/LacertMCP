@@ -127,12 +127,23 @@ Live amount writes are refused unless the target is in the field dictionary, and
    Expected: exit 0, "added '1040.w2.wages' -> detail Series 11 Code 3 Suffix 1000", a line saying Prefix 1 is the form's instance number and is not recorded (since v0.2.19: the entry applies to every W-2), an "Also changed by this entry" list (codes 5, 6, 7, 8, 800, 810, 850) and a "Left out" list (Lacerte's save counter `C1_G84`, Series 1 Codes 1000110082 / 1000110084, and the Series 95 rows). `--screen`, `--label` and `--expect` are required. Use the code F1 showed, with the series from the compare output, if they differ from 11:3.
 
    If `record` refuses, record its full output and stop this stage here. Do not use `--ignore`, `--replace` or another `--code` to force it: `--ignore` is only for changes Lacerte makes by itself, and `--code` only for the row you typed the value in.
-5. OPERATOR re-runs the installer from the unzipped release folder as Administrator with `-LiveDetailWrites`. The always-on server runs hidden, so its startup banner goes nowhere you can see. Since v0.2.19 the same line is kept in two places: the `settings` value in `%APPDATA%\lacerte-mcp\server-run.json`, and the detail of the newest "Lacerte MCP started" entry in `%APPDATA%\lacerte-mcp\activity.jsonl` (the control page's activity list shows it too). Record the line; it must contain `liveDetailWrites=on`.
+5. OPERATOR turns live detail writes on by running the installer of the INSTALLED version, by its full path, in a PowerShell window opened as Administrator. Don't run `.\install-http.ps1` from whatever folder the window is in: outside the release folder it fails. Don't run an older unzipped release either (for example the one first installed from): it would put its old version back. Since v0.2.22 the installer refuses that. Get the installed version's own zip and call its installer with `&`:
+
+   ```powershell
+   $v = (Get-Item "$env:LOCALAPPDATA\LacertMCP\server\LacertMCP.Server.exe").VersionInfo.ProductVersion -replace '[+ ].*$', ''
+   $dir = Join-Path $env:TEMP "LacertMCP-v$v"
+   Invoke-WebRequest "https://github.com/RealDealCPA-VR/LacertMCP/releases/download/v$v/LacertMCP-v$v.zip" -OutFile "$dir.zip"
+   Expand-Archive "$dir.zip" -DestinationPath $dir -Force
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+   & "$dir\install-http.ps1" -LiveDetailWrites
+   ```
+
+   Record `$v` and the installer's output. The always-on server runs hidden, so its startup banner goes nowhere you can see. Since v0.2.19 the same line is kept in two places: the `settings` value in `%APPDATA%\lacerte-mcp\server-run.json`, and the detail of the newest "Lacerte MCP started" entry in `%APPDATA%\lacerte-mcp\activity.jsonl` (the control page's activity list shows it too). Record the line; it must contain `liveDetailWrites=on`.
 6. Call `lacerte_reload_schema`, then `lacerte_field_dictionary(module: "I")`: record the entry.
 7. `lacerte_detail_write` to `ZZTEST3` as a second W-2: the Series, Code and Suffix from that entry, **Prefix 2** (the Prefix is the form's instance number: the hand-entered W-2 is Prefix 1, so Prefix 2 makes a second W-2 and leaves the first alone), State `US` as the compare output showed, amount `2345.67`, description `MCP TEST`, and one `idempotencyKey` (for example `phase-a-5.7`) used for both calls: `dryRun: true` first, then the same call with `dryRun: false`. Since v0.2.20 a dry run is not stored under the key, so the real call with the same key writes the row. Record both responses in full. Expected: the dry run succeeds and writes nothing; the real call returns `verified: true` and a `snapshot` path. A `9012` that names an entry "limited to Prefix 1" means the entry still pins the first W-2: stop and report it (since v0.2.20 the server reads a recorded entry for every instance, so this should not happen).
 8. OPERATOR opens `ZZTEST3` in Lacerte: is there a second W-2 with wages 2,345.67? Does Lacerte recalculate without errors? Anything odd on the screen?
 9. Re-send the identical real call with the same `idempotencyKey`. Expected: a replay, no new row.
-10. Undo, with Lacerte closed completely (not just the client). Run the commands in a normal PowerShell window. Before v0.2.21, `apply` failed in a console on code page 65001 (UTF-8; `chcp` shows it) with "Unreadable request … unexpected character 'ï'": on v0.2.20 or earlier run `chcp 437` first.
+10. Undo, with the client closed in Lacerte. Lacerte itself may stay open: on this PC closing Lacerte ended the Intuit sign-in (round 12), and the reads need one. If Lacerte was closed, check the control page's "Lacerte sign-in" row first; if it isn't signed in, OPERATOR runs `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" login` in a normal PowerShell window and finishes the Intuit window. Run the commands in a normal PowerShell window. Before v0.2.21, `apply` failed in a console on code page 65001 (UTF-8; `chcp` shows it) with "Unreadable request … unexpected character 'ï'": on v0.2.20 or earlier run `chcp 437` first.
 
     ```powershell
     & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore list
@@ -142,8 +153,10 @@ Live amount writes are refused unless the target is in the field dictionary, and
 
     Record all three outputs. OPERATOR confirms in Lacerte that the MCP-written W-2 is gone and the hand-entered one is still there.
 
+    Since v0.2.22 `apply` first prints `COUNT: SELECT COUNT(*) …` with exactly the DELETE's conditions, then "the driver counts N matching row(s); M expected". Only when N equals M does it delete. A blank text column matches blank or NULL, and the amount matches within half a cent. Since v0.2.22, too, a read never waits on a sign-in window. If the Lacerte driver opens one, the command stops at once with "STOPPED: not signed in" (exit 4); a read that gets no answer stops after 120 s (exit 5). Then sign in as above and run the command again.
+
     If `apply` stops: record its whole output. Every STOPPED message says whether anything changed; a re-read that "shows nothing was changed" means the row is still there and nothing else moved. Since v0.2.21 the output also gives the DELETE's SQL, its timeout, how long it took and the worker's last step ("connecting", or "connected in … ms; running the DELETE"). Don't run `apply` again in a loop: once more at most, with `--timeout 180`. If it still stops, OPERATOR removes the MCP's W-2 by hand in Lacerte (the output names it; Prefix 2 is W-2 #2), closes the client, and you run `detail-restore plan` to confirm it is gone.
-11. OPERATOR re-runs the installer with `-LiveDetailWrites:$false`. Delete `before.json`, `after.json` and your scratch folder.
+11. OPERATOR turns live detail writes off the same way as step 5: the installed version's installer by its full path, as Administrator (`& "$dir\install-http.ps1" -LiveDetailWrites:$false`, with `$v` and `$dir` set as in step 5). Delete `before.json`, `after.json`, the downloaded zip and folder, and your scratch folder.
 
 If item 7's real call fails or returns `9022 WriteNotVerified`: record the full response, have OPERATOR check whether a row landed in Lacerte anyway, and stop. Do not retry with a new idempotency key: a new key could append a second copy of a row that did land.
 

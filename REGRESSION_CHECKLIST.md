@@ -220,11 +220,21 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-11 live items (v0.2.21; none verified on the Lacerte PC yet)
+### Round-12 live items (v0.2.22; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 12).
+
+- [ ] `detail-restore apply` on `ZZTEST3`'s journal prints the COUNT with `(CityAbbr = '' OR CityAbbr IS NULL)` and `Amount >= 2345.665 AND Amount <= 2345.675`, the driver counts 1, the DELETE removes 1, "removed and verified"; Lacerte shows only the hand-entered W-2, wages 123,457.
+- [ ] A CLI read with no live sign-in stops at once with "STOPPED: not signed in" (exit 4) and no window is left open; it never waits.
+- [ ] The activity log shows "Lacerte closed on this PC" when Lacerte is exited; whether the server's sign-in drops then is recorded.
+- [ ] The v0.2.21 run's activity entries around 12:48 are recorded (server restart or not; which sign-in entries).
+- [ ] Brief step 11 with the installed version's installer by full path; `liveDetailWrites=off`.
+
+### Round-11 live items (v0.2.21; run on the Lacerte PC 2026-12-11)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
 
-- [ ] `detail-restore apply` in a console on code page 65001 reads its request (no "Unreadable request … 'ï'").
+- [ ] `detail-restore apply` in a console on code page 65001 reads its request (no "Unreadable request … 'ï'"). (The DELETE then ran but matched no row: round 12.)
 - [ ] With Lacerte closed, `apply` on `ZZTEST3`'s journal: the DELETE runs ("rows affected: 1 in … s"), "removed and verified"; Lacerte shows only the hand-entered W-2, wages 123,457. Or, if it stops, the worker's last step is recorded and the by-hand fallback works (`plan` then shows the row gone).
 - [ ] The wire log has a `DetailWorker.Delete` line with the masked statement and the time taken.
 - [ ] `lacerte_detail_write` with `"trueRun": true` returns 9017 naming `trueRun` and suggesting `dryRun` (context read-only, so nothing could be written).
