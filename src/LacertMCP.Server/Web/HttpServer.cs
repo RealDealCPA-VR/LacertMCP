@@ -1139,6 +1139,14 @@ namespace LacertMCP.Server.Web
 
         public sealed record HealthCheck(string Name, string Status, string Summary, string? Fix);
 
+        /// <summary>Round 13 — the "CLI sign-in (lacerte-mcp)" row: the last recorded outcome; never "bad".</summary>
+        internal static HealthCheck CliSignInCheck(Odbc.CliSignInState.Entry? last, DateTime nowUtc,
+            IReadOnlyList<Odbc.SignInWindows.WindowInfo>? openNow)
+        {
+            var (status, summary, fix) = Odbc.CliSignInState.Describe(last, nowUtc, openNow);
+            return new HealthCheck(Odbc.CliSignInState.RowName, status, summary, fix);
+        }
+
         private async Task<List<HealthCheck>> HealthAsync(bool deep)
         {
             var list = new List<HealthCheck>();
@@ -1165,6 +1173,10 @@ namespace LacertMCP.Server.Web
 
             if (snap.Mode == SessionMode.Live && IsWindows())
             {
+                // Round 13 — lacerte-mcp commands sign in apart from this server (the
+                // office PC: "Signed in (23 h left)" here while the CLI needed a login).
+                list.Add(CliSignInCheck(Odbc.CliSignInState.Read(Odbc.CliSignInState.DefaultPath()), DateTime.UtcNow,
+                    Odbc.SignInWindows.IntuitSignInWindows()));
                 list.Add(OdbcDriverInstalled()
                     ? new HealthCheck("Lacerte ODBC driver", "ok", "LacerteDSIIDriver is installed.", null)
                     : new HealthCheck("Lacerte ODBC driver", "bad", "The 64-bit Lacerte ODBC driver (LacerteDSIIDriver) is not installed, so nothing can be read.", "Install the 64-bit Lacerte SDK MSI from Intuit."));

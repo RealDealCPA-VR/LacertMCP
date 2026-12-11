@@ -24,8 +24,14 @@ Lacerte MCP is an MCP server that lets an AI agent read and write Intuit Lacerte
 When you drive Lacerte's screens yourself (screen control) instead of asking the operator at each step:
 
 - **The PC must stay unlocked.** A locked screen or the sign-in screen stops every click. Ask the operator to turn off the screen lock for the run, and turn it back on afterwards.
-- **TeamViewer:** while a TeamViewer session is connected, its window blocks clicks on Lacerte unless it is minimized. Minimize it (don't close the session) before clicking in Lacerte.
+- **TeamViewer:** while a TeamViewer session is connected, its window blocks clicks on Lacerte unless it is minimized. Worse, in Run 17b:
+  - TeamViewer's black screen (the remote screen blanked) hid everything from screenshots;
+  - in one session, clicks and keys sent from this PC were dropped even with TeamViewer minimized;
+  - ending the TeamViewer session locked the PC once ("Lock remote computer" on session end).
+
+  What worked: OPERATOR sets TeamViewer's lock on session end to Never, disconnects TeamViewer, and drives the session over Claude Remote Control. Ask for that before a hands-off run.
 - **The Intuit sign-in lasts 24 hours** and must be renewed by a person: the operator runs `lacerte-mcp setup` (or `lacerte-mcp login`) and finishes the Intuit window. Check `/healthz` ("Lacerte sign-in") before a long run, and stop and ask when it says the sign-in has run out. Never type the operator's Intuit password.
+- **The server's sign-in is not the CLI's.** "Lacerte sign-in" on the control page is the server's. `lacerte-mcp` commands that read Lacerte (`map-diff snapshot`, `detail-restore plan / apply`, `lock-check`) need a sign-in of their own: in Run 17b the control page said "Signed in (23 h left)" while they needed `lacerte-mcp login`. Since v0.2.23 the control page and `doctor` show it on a row of its own, "CLI sign-in (lacerte-mcp)" (`doctor` tries a one-row read). Check that row before the CLI steps.
 
 ## Stage 0: inventory (read-only)
 
@@ -153,9 +159,12 @@ Live amount writes are refused unless the target is in the field dictionary, and
 
     Record all three outputs. OPERATOR confirms in Lacerte that the MCP-written W-2 is gone and the hand-entered one is still there.
 
-    Since v0.2.22 `apply` first prints `COUNT: SELECT COUNT(*) …` with exactly the DELETE's conditions, then "the driver counts N matching row(s); M expected". Only when N equals M does it delete. A blank text column matches blank or NULL, and the amount matches within half a cent. Since v0.2.22, too, a read never waits on a sign-in window. If the Lacerte driver opens one, the command stops at once with "STOPPED: not signed in" (exit 4); a read that gets no answer stops after 120 s (exit 5). Then sign in as above and run the command again.
+    A journal whose row was already removed by hand is fine: `apply` records the row as "already gone" and ends with exit 0 and "Removed 0". That is not a failure.
+
+    Since v0.2.22 `apply` first prints `COUNT: SELECT COUNT(*) …` with exactly the DELETE's conditions, then "the driver counts N matching row(s); M expected". Only when N equals M does it delete. A blank text column matches blank or NULL, and the amount matches within half a cent. Since v0.2.22, too, a read never waits on a sign-in window. If the Lacerte driver opens one, the command stops at once with "STOPPED: not signed in" (exit 4); a read that gets no answer stops after 120 s (exit 5). Then sign in as above and run the command again. Since v0.2.23 the CLI also refuses to start a read while an Intuit "Sign In" window (process `AccountServer`) is already open (exit 4, nothing read). It closes the sign-in window its own read caused, and the message says so. In Run 17b each stopped run left one behind.
 
     If `apply` stops: record its whole output. Every STOPPED message says whether anything changed; a re-read that "shows nothing was changed" means the row is still there and nothing else moved. Since v0.2.21 the output also gives the DELETE's SQL, its timeout, how long it took and the worker's last step ("connecting", or "connected in … ms; running the DELETE"). Don't run `apply` again in a loop: once more at most, with `--timeout 180`. If it still stops, OPERATOR removes the MCP's W-2 by hand in Lacerte (the output names it; Prefix 2 is W-2 #2), closes the client, and you run `detail-restore plan` to confirm it is gone.
+    The installer keeps the data root saved in `install.json` without asking (since v0.2.23), so `-DataRoot` isn't needed. On v0.2.22 or older it asks "Use … from now on? [Y/n]" when Lacerte's settings name another folder: answer `n` to keep the saved one.
 11. OPERATOR turns live detail writes off the same way as step 5: the installed version's installer by its full path, as Administrator (`& "$dir\install-http.ps1" -LiveDetailWrites:$false`, with `$v` and `$dir` set as in step 5). Delete `before.json`, `after.json`, the downloaded zip and folder, and your scratch folder.
 
 If item 7's real call fails or returns `9022 WriteNotVerified`: record the full response, have OPERATOR check whether a row landed in Lacerte anyway, and stop. Do not retry with a new idempotency key: a new key could append a second copy of a row that did land.
@@ -167,6 +176,18 @@ One exception: a `9102 IdempotencyConflict` is refused before anything is sent t
 1. **Calculated results.** `lacerte_table_read(table: 6)` for `ZZTEST3` before and after OPERATOR opens and closes the return with the W-2 in it. Did any column change, and does any column look like a computed figure (AGI, tax, refund)? Column names and the test values only.
 2. **Exports.** OPERATOR checks Lacerte's menus: is there a way to print or export the forms, a client summary, or the diagnostics list to a file (PDF, text, Excel) without e-filing? Record the menu path and where the file lands.
 3. **Mapping shortcuts.** On a W-2 input screen in Lacerte, does the help, a status bar, or a right-click show a field or code number for the input under the cursor? Record what it shows for the wages field and compare it with the Series/Code from Stage 5.
+4. **W-2 Social Security and Medicare wages (codes 5 and 7).** When the operator types wages on the W-2 screen, Lacerte fills codes 5 and 7 with the same amount. A W-2 the MCP writes gets only the codes it is given, so with only `1040.w2.wages` mapped, its Social Security and Medicare wages stay blank (seen in Run 15). Map both, writes off. Use the same steps as Stage 5 items 1–4:
+   - Snapshot `before.json`.
+   - OPERATOR opens `ZZTEST3`'s hand-entered W-2 (#1) and types Social Security wages `120001` and Medicare wages `121001`, then closes the client.
+   - Snapshot `after.json` and compare.
+   - Use F1 on each field to get its screen, label and code. Then:
+
+   ```powershell
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.ss_wages --concept "W-2 box 3 Social Security wages" --form W-2 --line 3 --expect 120001 --code 11:5 --screen "<screen title>" --label "<field label>"
+   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.medicare_wages --concept "W-2 box 5 Medicare wages" --form W-2 --line 5 --expect 121001 --code 11:7 --screen "<screen title>" --label "<field label>"
+   ```
+
+   Use the codes F1 shows if they differ. Record both outputs. Then OPERATOR types both fields back to `123457` and closes the client. Delete the two snapshots.
 
 ## Report format
 

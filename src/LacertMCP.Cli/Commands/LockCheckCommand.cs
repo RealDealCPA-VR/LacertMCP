@@ -63,6 +63,11 @@ namespace LacertMCP.Cli.Commands
             public bool Answered { get; set; }
             public double Seconds { get; set; }
             public string? Error { get; set; }
+            /// <summary>
+            /// Round 13 — set when the read stopped on a sign-in window instead (what
+            /// opened, and whether it was closed), or did not start because one was open.
+            /// </summary>
+            public string? NotSignedIn { get; set; }
         }
 
         public sealed class Deps
@@ -202,6 +207,10 @@ namespace LacertMCP.Cli.Commands
             {
                 stdout.WriteLine("  answered in " + read.Seconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
             }
+            else if (read.NotSignedIn != null)
+            {
+                stdout.WriteLine("  stopped after " + read.Seconds.ToString("0.0", CultureInfo.InvariantCulture) + " s: " + read.NotSignedIn);
+            }
             else if (read.Error != null)
             {
                 stdout.WriteLine("  failed after " + read.Seconds.ToString("0.0", CultureInfo.InvariantCulture) + " s: " + read.Error);
@@ -225,6 +234,11 @@ namespace LacertMCP.Cli.Commands
                 return lacerteOpen
                     ? "Result: reads work right now with Lacerte open on this PC."
                     : "Result: reads work right now (Lacerte is not open on this PC).";
+            }
+            if (read.NotSignedIn != null)
+            {
+                return "Result: not signed in. The read waited on an Intuit sign-in, not on Lacerte: this says nothing about Lacerte holding the file. " +
+                       "Run `lacerte-mcp login` in a normal PowerShell window, finish the Intuit window, then run lock-check again.";
             }
             if (read.Error != null)
             {
@@ -386,9 +400,32 @@ namespace LacertMCP.Cli.Commands
         }
 
         internal static ReadProbe OneRowRead(string folder, char module, int year, TimeSpan wait)
+            => OneRowRead(folder, module, year, wait, new SignInWatch(), w => SignInWindows.Close(w, TimeSpan.FromSeconds(2)), CliSignInState.Record);
+
+        /// <summary>
+        /// Round 13 — the one-row read under the sign-in watch (<see cref="OdbcReadGuard"/>'s
+        /// rules, without ending the process): it does not start while an Intuit sign-in
+        /// window is open, and stops (closing the window) when one opens during the read.
+        /// Without this, a missing sign-in looked like "Lacerte is holding the data file".
+        /// </summary>
+        internal static ReadProbe OneRowRead(string folder, char module, int year, TimeSpan wait, SignInWatch watch,
+            Func<IReadOnlyList<SignInWindows.WindowInfo>, (IReadOnlyList<SignInWindows.WindowInfo> Closed, IReadOnlyList<SignInWindows.WindowInfo> Left)> close,
+            Action<string, string?>? record)
         {
             var info = Modules.GetByChar(module)!;
             var sw = Stopwatch.StartNew();
+            var openBefore = watch.Baseline();
+            if (openBefore.Count > 0)
+            {
+                var windows = SignInWindows.Describe(openBefore);
+                record?.Invoke(CliSignInState.NotSignedIn, "An Intuit sign-in window was already open: " + windows + ".");
+                return new ReadProbe
+                {
+                    Answered = false,
+                    Seconds = sw.Elapsed.TotalSeconds,
+                    NotSignedIn = "not read: an Intuit sign-in window is already open on this PC (" + windows + "). Finish it if it is the `lacerte-mcp login` you started; otherwise close it.",
+                };
+            }
             Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> task;
             try
             {
@@ -405,7 +442,28 @@ namespace LacertMCP.Cli.Commands
             }
             try
             {
-                if (!task.Wait(wait)) return new ReadProbe { Answered = false, Seconds = sw.Elapsed.TotalSeconds };
+                var step = TimeSpan.FromMilliseconds(250);
+                while (!task.Wait(step))
+                {
+                    var seen = watch.Check();
+                    if (seen != null)
+                    {
+                        var (closed, left) = seen.NewIntuitWindows.Count > 0
+                            ? close(seen.NewIntuitWindows)
+                            : (Array.Empty<SignInWindows.WindowInfo>(), Array.Empty<SignInWindows.WindowInfo>());
+                        var note = SignInWindows.ClosedNote(closed, left);
+                        record?.Invoke(CliSignInState.NotSignedIn, "The sign-in window: " + seen.Describe() + (left.Count > 0 ? " (left open)." : "."));
+                        return new ReadProbe
+                        {
+                            Answered = false,
+                            Seconds = sw.Elapsed.TotalSeconds,
+                            NotSignedIn = "a sign-in window opened (" + seen.Describe() + ") instead of the read answering: not signed in" +
+                                          (note.Length > 0 ? "; " + note : string.Empty) + ".",
+                        };
+                    }
+                    if (sw.Elapsed >= wait) return new ReadProbe { Answered = false, Seconds = sw.Elapsed.TotalSeconds };
+                }
+                record?.Invoke(CliSignInState.ReadOk, null);
                 return new ReadProbe { Answered = true, Seconds = sw.Elapsed.TotalSeconds };
             }
             catch (AggregateException ex)

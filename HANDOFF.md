@@ -1,5 +1,54 @@
 # Handoff State
 
+## Last Session Summary (2026-12-12, round 13) — Intuit's sign-in window, the CLI's own sign-in, the installer's data root (released as v0.2.23 on 2026-12-12)
+
+- **Run 17b (v0.2.22) passed Stage 5 end to end:** COUNT 1, DELETE 1 row in 1.3 s, verified; writes off again. The operator pasted what was left:
+  1. `plan` stopped at 120 s (exit 5), not at once: the "Sign In" window was Intuit's `AccountServer`, and every run left one more open;
+  2. `/healthz` said signed in while the CLI needed `lacerte-mcp login`;
+  3. the installer asked about the data root;
+  4. five older items to check;
+  5. brief notes (TeamViewer, "already gone").
+- **Windows** (`Odbc/SignInWindows.cs`): `IntuitSignInProcesses` (`AccountServer`), `IntuitSignInWindows()`, `WindowInfo`, `Describe` ("x4"), `Close` (`WM_CLOSE`, 2 s), `ClosedNote`; new `SignInWatch` (baseline, then new windows or our own) and `SignInSighting`. `Watch()` now takes a `SignInWatch`.
+- **Guard** (`Cli/Commands/OdbcReadGuard.cs`):
+  - before its first read, it refuses while an Intuit window is open (exit 4, nothing read, the windows named and left);
+  - during a read, a new window stops it (exit 4) and the new window is closed;
+  - outcomes are recorded via `Record` (null in tests).
+- **Worker** (`DetailWriteWorker.RunMain`): the same watch; closes what it caused; `NotSignedInError(window, lastStep, closedNote)`.
+- **lock-check / doctor:**
+  - `LockCheckCommand.OneRowRead` has a watch overload, and `ReadProbe.NotSignedIn`; the verdict no longer says "held" for a sign-in.
+  - `doctor`'s `ProbeLacerteOpenAndCliSignIn` makes one shared read: a new row "CLI sign-in (lacerte-mcp)" (`CliSignInRow`), and `LacerteOpenRow` handles `NotSignedIn`. `doctor` now reads even with Lacerte closed (when a data folder is known).
+- **CLI sign-in record** (`Odbc/CliSignInState.cs`, `%APPDATA%\lacerte-mcp\cli-signin.json`): written by the guard, `lock-check` / `doctor` reads, and `lacerte-mcp login` (`LoginCommand` handler). `HttpServer.CliSignInCheck` shows the row on the control page and `/healthz` (live, Windows); it is never `bad`.
+- **Installer:** a saved data root is kept without asking (a NOTE when Lacerte's settings differ); the help text was updated.
+- **Older items:**
+  - fixed earlier: `update --schedule off` (v0.2.19), `field-access list` C1_2 (v0.2.18), `map-diff record` C1_42 (v0.2.18);
+  - open: W-2 codes 5 and 7, now brief Stage 6 item 4 to map them;
+  - "reads hang while Lacerte runs": a `lock-check` step in four states in the PC prompt. Run 10's hang may have been this sign-in wait: `lock-check` couldn't tell the two apart then.
+- **Docs:**
+  - brief (hands-off TeamViewer notes, "server's sign-in is not the CLI's", step 10 "already gone" and the AccountServer behavior, the data-root note, Stage 6 item 4);
+  - PC prompt round 13;
+  - README (status v0.2.23, control page row, troubleshooting rewritten, env row, restore row, installer data root);
+  - INSTRUCTION_MANUAL env row;
+  - DECISIONS (round-12 outcome, round 13), REGRESSION_CHECKLIST (round-12 outcomes, round-13 items), Todo.
+- **Tests:**
+  - new `Cli/Round13Tests.cs`:
+    - the guard: already open, a new window closed (only it), cannot close, ReadOk recorded once;
+    - the watch; `Describe`;
+    - the worker text;
+    - the state file round trip, `Describe`, the health row never `bad`;
+    - the `doctor` rows; `lock-check` already-open and the verdict;
+    - the installer pin.
+  - `Round12Tests` updated to the new messages and fakes.
+- **Not verified (no Lacerte here):** closing the `AccountServer` window ending the driver's wait; `lacerte-mcp login` being what signs the CLI in.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 13) on the Lacerte PC.
+  2. Then work the report: REGRESSION_CHECKLIST "Round-13 live items (v0.2.23…)".
+
+### Verify Before Continuing (round 13)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2757 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 12) — the DELETE matches as the driver stores; CLI reads never wait on a sign-in window; the installer won't downgrade (released as v0.2.22 on 2026-12-11)
 
 - v0.2.21 (round 11, c1c920e) was released and run on the office PC. The operator pasted four items:

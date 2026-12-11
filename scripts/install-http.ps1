@@ -27,9 +27,10 @@
 
   Options (remembered in %LOCALAPPDATA%\LacertMCP\install.json; a re-run without
   them keeps the previous values):
-    -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live. Not given: the folder
-                                      Lacerte's own settings name (asked when that differs from the saved
-                                      one, or when it can't be told). A mapped drive (B:\...) is stored as
+    -DataRoot \\fileserver\Lacerte   where the {YY}Tax\{Module}Data folders live. Not given: the saved
+                                      one, without asking (a note says when Lacerte's own settings name
+                                      another); on a first install, the folder Lacerte's settings name
+                                      (asked when it can't be told). A mapped drive (B:\...) is stored as
                                       its network path (\\server\share\...), with LACERTE_ALLOW_UNC=1.
                                       Lacerte keeping return types in different places: give each
                                       root, separated by ';' (-DataRoot "\\fileserver\Lacerte;C:\Lacerte").
@@ -352,10 +353,10 @@ if (-not $useSimulation) {
             Write-Host "==> Data root: $lacerteRoot (where Lacerte's settings keep its data)"
             $DataRoot = $lacerteRoot
         } elseif (-not (& $sameRoot $DataRoot $lacerteRoot)) {
-            Write-Host "Lacerte's own settings keep its data under $lacerteRoot," -ForegroundColor Yellow
-            Write-Host "but this install has been using $DataRoot." -ForegroundColor Yellow
-            $answer = Read-Host "Use $lacerteRoot from now on? [Y/n]"
-            if ($answer -notmatch '^\s*[nN]') { $DataRoot = $lacerteRoot }
+            # Round 13: a re-run keeps the saved data root without asking (the office
+            # PC added -DataRoot to every re-run to get past this question).
+            Write-Host "NOTE: keeping this install's data root $DataRoot (saved in install.json)." -ForegroundColor Yellow
+            Write-Host "      Lacerte's own settings keep its data under $lacerteRoot; to use that instead, re-run with -DataRoot `"$lacerteRoot`"." -ForegroundColor Yellow
         }
     } elseif (-not $dataRootGiven -and -not $dataRootSaved) {
         Write-Host "Couldn't tell from Lacerte's settings where it keeps its data:" -ForegroundColor Yellow

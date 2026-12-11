@@ -449,7 +449,9 @@ namespace LacertMCP.Cli.Commands
                 if (endpointRow != null) results.Add(endpointRow);
 
                 // 5h. Round 7: is Lacerte open on this PC, and does a read answer while it is?
-                results.Add(ProbeLacerteOpen(dataYear));
+                //     Round 13: the same one-row read tells whether lacerte-mcp itself is
+                //     signed in (the server's sign-in does not carry over to it).
+                results.AddRange(ProbeLacerteOpenAndCliSignIn(dataYear));
             }
 
             // 6. LACERTE_DATA_PATH env (mode-independent — useful even off-Windows for sim)
@@ -1193,26 +1195,65 @@ namespace LacertMCP.Cli.Commands
         /// Individual folder Lacerte uses (15 s at most) says whether reads work
         /// right now.
         /// </summary>
-        private static ProbeResult ProbeLacerteOpen(int? year)
+        private static IEnumerable<ProbeResult> ProbeLacerteOpenAndCliSignIn(int? year)
         {
+            var rows = new List<ProbeResult>();
             try
             {
                 var running = LacertMCP.Server.Session.LacerteProcesses.Running();
                 string? folder = null;
-                if (running.Count > 0 && year != null)
+                if (year != null)
                 {
                     var root = ConfiguredDataRoot(out _) ?? Environment.GetEnvironmentVariable("LACERTE_DATA_ROOT");
                     folder = LacertMCP.Server.Session.LacerteDataPaths.ScanThisPc(root).InUse(year.Value, 'I')?.Folder;
                 }
+                // One read, shared by both rows (run on first use).
+                LockCheckCommand.ReadProbe? done = null;
                 Func<LockCheckCommand.ReadProbe>? read = folder == null || year == null
                     ? null
-                    : () => LockCheckCommand.OneRowRead(folder, 'I', year.Value, TimeSpan.FromSeconds(LacerteOpenReadSeconds));
-                return LacerteOpenRow(running, folder, read);
+                    : () => done ??= LockCheckCommand.OneRowRead(folder, 'I', year.Value, TimeSpan.FromSeconds(LacerteOpenReadSeconds));
+                rows.Add(LacerteOpenRow(running, folder, read));
+                rows.Add(CliSignInRow(folder, read,
+                    () => LacertMCP.Server.Odbc.CliSignInState.Read(LacertMCP.Server.Odbc.CliSignInState.DefaultPath()),
+                    LacertMCP.Server.Odbc.SignInWindows.IntuitSignInWindows, DateTime.UtcNow));
             }
             catch (Exception ex)
             {
-                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn, "could not be checked: " + ex.Message);
+                rows.Add(new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn, "could not be checked: " + ex.Message));
             }
+            return rows;
+        }
+
+        /// <summary>
+        /// Round 13 — "CLI sign-in (lacerte-mcp)": on the office PC the control page said
+        /// "Signed in" while lacerte-mcp's own reads needed `lacerte-mcp login`. With a
+        /// data folder to read, a one-row read under the sign-in watch decides (a sign-in
+        /// window it causes is closed); without one, the last recorded outcome is shown.
+        /// </summary>
+        internal static ProbeResult CliSignInRow(string? folder, Func<LockCheckCommand.ReadProbe>? read,
+            Func<LacertMCP.Server.Odbc.CliSignInState.Entry?> recorded,
+            Func<IReadOnlyList<LacertMCP.Server.Odbc.SignInWindows.WindowInfo>> openNow, DateTime nowUtc)
+        {
+            const string Name = LacertMCP.Server.Odbc.CliSignInState.RowName;
+            const string Login = "In a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window, then run doctor again.";
+            if (folder != null && read != null)
+            {
+                var r = read();
+                var secs = r.Seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                if (r.Answered) return new ProbeResult(Name, ProbeStatus.Pass, "signed in: a one-row read of " + folder + " answered in " + secs + " s");
+                if (r.NotSignedIn != null)
+                {
+                    return new ProbeResult(Name, ProbeStatus.Warn,
+                        "not signed in: " + r.NotSignedIn + " The server's sign-in does not carry over to lacerte-mcp commands (detail-restore, map-diff snapshot, lock-check).",
+                        Login);
+                }
+                if (r.Error != null) return new ProbeResult(Name, ProbeStatus.Warn, "unknown: the one-row read of " + folder + " failed: " + r.Error);
+                return new ProbeResult(Name, ProbeStatus.Warn,
+                    "unknown: the one-row read of " + folder + " got no answer in " + LacerteOpenReadSeconds + " s and no sign-in window opened (see \"" + LacerteOpenRowName + "\").");
+            }
+            var (status, summary, fix) = LacertMCP.Server.Odbc.CliSignInState.Describe(recorded(), nowUtc, openNow());
+            return new ProbeResult(Name, status == "ok" ? ProbeStatus.Pass : ProbeStatus.Warn,
+                "no data folder to try a read on; " + summary, fix);
         }
 
         internal const string LacerteOpenRowName = "Lacerte open on this PC";
@@ -1231,6 +1272,12 @@ namespace LacertMCP.Cli.Commands
             if (r.Answered)
             {
                 return new ProbeResult(LacerteOpenRowName, ProbeStatus.Pass, who + "; a one-row read of " + folder + " answered in " + secs + " s");
+            }
+            if (r.NotSignedIn != null)
+            {
+                return new ProbeResult(LacerteOpenRowName, ProbeStatus.Pass,
+                    who + "; whether Lacerte holds the data file is unknown: the one-row read stopped on a sign-in (see \"" +
+                    LacertMCP.Server.Odbc.CliSignInState.RowName + "\")");
             }
             if (r.Error != null)
             {

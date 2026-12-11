@@ -21,6 +21,17 @@ namespace LacertMCP.Cli.Commands
     /// </list>
     /// The read thread is still inside the driver, so the process is ended rather than the
     /// read abandoned. Whatever the command finished before stays done.
+    ///
+    /// <para>
+    /// Round 13 — on the PC the sign-in window was Intuit's (<c>"Sign In"</c>, process
+    /// <c>AccountServer</c>), not the CLI's, so the read ran into the 120 s limit, and each
+    /// run left one more window open. Now:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><description>before its first read, a guard refuses to start while an Intuit sign-in window is open (exit 4, nothing read);</description></item>
+    ///   <item><description>an Intuit sign-in window that appears during a read stops it at once (exit 4), and that window is closed;</description></item>
+    ///   <item><description>each outcome is recorded for the control page and <c>doctor</c> (<see cref="CliSignInState"/>).</description></item>
+    /// </list>
     /// </summary>
     internal sealed class OdbcReadGuard
     {
@@ -31,6 +42,13 @@ namespace LacertMCP.Cli.Commands
 
         public Func<string?> OwnWindow { get; set; } = SignInWindows.OwnVisibleWindow;
         public Func<IReadOnlyList<string>> SignInLikeWindows { get; set; } = SignInWindows.SignInLikeWindows;
+        /// <summary>Round 13 — Intuit's sign-in windows open now (AccountServer).</summary>
+        public Func<IReadOnlyList<SignInWindows.WindowInfo>> IntuitWindows { get; set; } = SignInWindows.IntuitSignInWindows;
+        /// <summary>Round 13 — closes the windows a read of ours made appear.</summary>
+        public Func<IReadOnlyList<SignInWindows.WindowInfo>, (IReadOnlyList<SignInWindows.WindowInfo> Closed, IReadOnlyList<SignInWindows.WindowInfo> Left)> CloseWindows { get; set; }
+            = w => SignInWindows.Close(w, TimeSpan.FromSeconds(2));
+        /// <summary>Round 13 — records an outcome (state, detail) for the control page and doctor; null records nothing.</summary>
+        public Action<string, string?>? Record { get; set; } = CliSignInState.Record;
         /// <summary>Null: no limit.</summary>
         public TimeSpan? Deadline { get; set; } = DeadlineFrom(Environment.GetEnvironmentVariable(ReadSecondsEnvVar));
         public TimeSpan Poll { get; set; } = TimeSpan.FromMilliseconds(250);
@@ -55,11 +73,22 @@ namespace LacertMCP.Cli.Commands
         internal const string AfterStop =
             "Anything this command finished before this read stays done; if it was `detail-restore apply`, run `detail-restore plan` next: it shows where the restore stopped.";
 
-        internal static string NotSignedInMessage(string title)
-            => "STOPPED: not signed in. The Lacerte ODBC driver opened a window (\"" + title + "\") instead of answering the read, "
-               + "which means this PC has no live Lacerte (Intuit) sign-in. This command stopped at once and the window closed with it. "
-               + "Sign in first: in a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window "
-               + "(or press Sign in to Lacerte on the control page), then run this command again. " + AfterStop;
+        internal const string SignInFirst =
+            "Sign in first: in a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window, then run this command again. "
+            + "(The server's sign-in on the control page does not carry over to lacerte-mcp commands.) ";
+
+        internal static string NotSignedInMessage(string window, string? closedNote)
+            => "STOPPED: not signed in. A sign-in window opened (" + window + ") instead of the read answering: "
+               + "lacerte-mcp on this PC has no live Lacerte (Intuit) sign-in. This command stopped at once"
+               + (string.IsNullOrEmpty(closedNote) ? "" : "; it " + closedNote)
+               + ". " + SignInFirst + AfterStop;
+
+        /// <summary>Round 13 — before the first read: an Intuit sign-in window is already open.</summary>
+        internal static string AlreadyOpenMessage(string windows)
+            => "STOPPED: not signed in. An Intuit sign-in window is already open on this PC: " + windows + ". "
+               + "This command read nothing: while one is open, the Lacerte driver opens another and waits on it. "
+               + "If it is the `lacerte-mcp login` you started, finish it; otherwise close those windows (they can be left from earlier runs). "
+               + SignInFirst + AfterStop;
 
         internal static string TimedOutMessage(TimeSpan deadline, IReadOnlyList<string> signInWindows)
             => "STOPPED: a read of Lacerte's data did not answer within " + ((int)deadline.TotalSeconds).ToString(CultureInfo.InvariantCulture)
@@ -70,9 +99,24 @@ namespace LacertMCP.Cli.Commands
                + AfterStop;
 
         /// <summary>Runs <paramref name="read"/> under the watch; returns its result or rethrows its exception.</summary>
+        private bool _checkedBefore;
+        private bool _recordedOk;
+
         public T Run<T>(Func<T> read)
         {
             if (read == null) throw new ArgumentNullException(nameof(read));
+            var watch = new SignInWatch { OwnWindow = OwnWindow, IntuitWindows = IntuitWindows };
+            var openBefore = watch.Baseline();
+            if (!_checkedBefore)
+            {
+                _checkedBefore = true;
+                if (openBefore.Count > 0)
+                {
+                    var windows = SignInWindows.Describe(openBefore);
+                    Stop(ExitNotSignedIn, AlreadyOpenMessage(windows), CliSignInState.NotSignedIn, "An Intuit sign-in window was already open: " + windows + ".");
+                    throw new OperationCanceledException("Stopped: an Intuit sign-in window is already open (not signed in).");
+                }
+            }
             T result = default!;
             ExceptionDispatchInfo? failure = null;
             var done = new ManualResetEventSlim(false);
@@ -91,25 +135,40 @@ namespace LacertMCP.Cli.Commands
             var clock = Stopwatch.StartNew();
             while (!done.Wait(Poll))
             {
-                var title = OwnWindow();
-                if (title != null)
+                var seen = watch.Check();
+                if (seen != null)
                 {
-                    Stderr.WriteLine(NotSignedInMessage(title));
-                    Stderr.Flush();
-                    End(ExitNotSignedIn);
-                    throw new OperationCanceledException("Stopped: the Lacerte ODBC driver opened a window (not signed in).");
+                    var (closed, left) = seen.NewIntuitWindows.Count > 0
+                        ? CloseWindows(seen.NewIntuitWindows)
+                        : (Array.Empty<SignInWindows.WindowInfo>(), Array.Empty<SignInWindows.WindowInfo>());
+                    var window = seen.Describe();
+                    Stop(ExitNotSignedIn, NotSignedInMessage(window, SignInWindows.ClosedNote(closed, left)), CliSignInState.NotSignedIn,
+                        "The sign-in window: " + window + (left.Count > 0 ? " (left open)." : "."));
+                    throw new OperationCanceledException("Stopped: a sign-in window opened during the read (not signed in).");
                 }
                 if (Deadline is TimeSpan limit && clock.Elapsed >= limit)
                 {
-                    Stderr.WriteLine(TimedOutMessage(limit, SignInLikeWindows()));
-                    Stderr.Flush();
-                    End(ExitReadTimedOut);
+                    Stop(ExitReadTimedOut, TimedOutMessage(limit, SignInLikeWindows()), CliSignInState.TimedOut,
+                        "No answer within " + ((int)limit.TotalSeconds).ToString(CultureInfo.InvariantCulture) + " s.");
                     throw new OperationCanceledException("Stopped: a Lacerte read did not answer in time.");
                 }
             }
             done.Dispose();
             failure?.Throw();
+            if (!_recordedOk)
+            {
+                _recordedOk = true;
+                Record?.Invoke(CliSignInState.ReadOk, null);
+            }
             return result;
+        }
+
+        private void Stop(int exitCode, string message, string state, string detail)
+        {
+            Stderr.WriteLine(message);
+            Stderr.Flush();
+            Record?.Invoke(state, detail);
+            End(exitCode);
         }
 
         private sealed class GuardedSource : ISnapshotQuerySource, ISnapshotColumnWidths

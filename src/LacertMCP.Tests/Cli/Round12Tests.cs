@@ -86,8 +86,8 @@ namespace LacertMCP.Tests.Cli
         [Fact]
         public void Worker_NotSignedInAnswer_SaysWhatHappenedAndWhatToDo()
         {
-            var text = DetailWriteWorker.NotSignedInError("Intuit Sign In", "connecting");
-            Assert.StartsWith("Not signed in: the Lacerte ODBC driver opened a window (\"Intuit Sign In\")", text);
+            var text = DetailWriteWorker.NotSignedInError("\"Intuit Sign In\" (this process)", "connecting");
+            Assert.StartsWith("Not signed in: a sign-in window opened (\"Intuit Sign In\" (this process)) while the worker waited on the Lacerte ODBC driver", text);
             Assert.Contains("(its last step: connecting)", text);
             Assert.Contains("lacerte-mcp login", text);
             Assert.Equal("NotSignedIn", DetailWriteWorker.ErrorTypeNotSignedIn);
@@ -117,6 +117,8 @@ namespace LacertMCP.Tests.Cli
             {
                 OwnWindow = window,
                 SignInLikeWindows = () => new[] { "\"Intuit Sign In\" (lacerte-mcp, pid 42)" },
+                IntuitWindows = () => Array.Empty<SignInWindows.WindowInfo>(),
+                Record = null,
                 Deadline = deadline,
                 Poll = TimeSpan.FromMilliseconds(20),
                 Stderr = err,
@@ -156,7 +158,7 @@ namespace LacertMCP.Tests.Cli
 
             Assert.Equal(new[] { OdbcReadGuard.ExitNotSignedIn }, ends);
             var text = err.ToString();
-            Assert.StartsWith("STOPPED: not signed in. The Lacerte ODBC driver opened a window (\"Intuit Sign In\")", text);
+            Assert.StartsWith("STOPPED: not signed in. A sign-in window opened (\"Intuit Sign In\" (this process)) instead of the read answering", text);
             Assert.Contains("lacerte-mcp login", text);
             Assert.Contains("`detail-restore plan`", text);
             Assert.Contains("not signed in", ex.Message);

@@ -53,6 +53,14 @@ namespace LacertMCP.Cli.Commands
                 var appName = context.ParseResult.GetValueForOption(appNameOpt)!;
                 var taxYear = context.ParseResult.GetValueForOption(taxYearOpt);
                 var code = Run(appName, CliTaxYear.Resolve(taxYear), Registration.Register);
+                // Round 13 — the control page and doctor show the CLI's sign-in apart
+                // from the server's; a login is what makes lacerte-mcp reads work.
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    LacertMCP.Server.Odbc.CliSignInState.Record(
+                        code == 0 ? LacertMCP.Server.Odbc.CliSignInState.LoginOk : LacertMCP.Server.Odbc.CliSignInState.LoginFailed,
+                        code == 0 ? null : "It ended with exit code " + code + ".");
+                }
                 if (code == 0 && !context.ParseResult.GetValueForOption(noReconnectOpt)
                     && Environment.OSVersion.Platform == PlatformID.Win32NT)
                 {

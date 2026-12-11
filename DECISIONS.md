@@ -1075,4 +1075,39 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** that the driver accepts `IS NULL`, the parentheses and `COUNT(*)` with this WHERE; that the window the driver opens belongs to the CLI process (if it belongs to a helper process the read stops at the 120 s limit instead); that closing Lacerte ends the sign-in.
 
+**Outcome (Run 17b, v0.2.22):**
+- The DELETE and COUNT worked: count 1, 1 row removed in 1.3 s, verified.
+- The sign-in window belonged to a helper process (Intuit's `AccountServer`), so the read stopped at 120 s, and each run left a window open (round 13).
+
+## 2026-12-12 — Round 13: Intuit's sign-in window, the CLI's own sign-in, the installer's data root
+
+**Context:** Run 17b on v0.2.22 passed Stage 5 end to end. Three things were left:
+- Before `lacerte-mcp login`, `detail-restore plan` ran 153 s and stopped at the 120 s limit (exit 5), not at once. The "Sign In" window belonged to Intuit's `AccountServer` (pid 25812), which already had three such windows from earlier runs; the run added a fourth.
+- `/healthz` said "Signed in (23 h left)" throughout, while the CLI's reads needed their own `lacerte-mcp login`.
+- Re-running the installer asked about the data root, so every run passed `-DataRoot`.
+
+**Chosen:**
+- **Intuit's window** (`Odbc/SignInWindows`):
+  - `IntuitSignInWindows()` is the visible, titled, non-empty top-level windows of the processes in `IntuitSignInProcesses` (`AccountServer`), with pids from `Process.GetProcessesByName`.
+  - `SignInWatch` takes a baseline of those windows and reports a NEW one, or a window of this process (round 12).
+  - `Close()` posts `WM_CLOSE` (what the X does) and waits up to 2 s.
+- **The read guard** (`OdbcReadGuard`; also the worker, `lock-check`'s one-row read and `doctor`'s):
+  - **Refuse:** before its first read, the guard refuses (exit 4, nothing read) while an `AccountServer` window is open. Those windows are named, not closed: one may be the operator's own `lacerte-mcp login`.
+  - **Stop:** a new window during a read stops it at once (exit 4), and only the new windows are closed, since that read caused them.
+  - `lock-check` and `doctor` no longer call a sign-in wait "Lacerte is holding the file".
+- **The CLI's sign-in shown apart** (`Odbc/CliSignInState`, `%APPDATA%\lacerte-mcp\cli-signin.json`):
+  - Each guarded read (first success, or a stop) and each `lacerte-mcp login` records its outcome. The control page's **Sign in to Lacerte** runs that same login.
+  - The row "CLI sign-in (lacerte-mcp)" appears on the control page and `/healthz`, showing the record plus any Intuit window open now; it is never `bad`, so `/healthz` doesn't turn 503 and `update` doesn't roll back.
+  - In `doctor`, the same row is decided by a one-row read under the watch.
+- **Installer:** with a saved data root and no `-DataRoot`, it keeps the saved one and prints a note when Lacerte's settings name another; no question.
+
+**Rejected:**
+- **CLI reads through the server's session:** the restore and `map-diff` would need a new local endpoint for reads, COUNT and the DELETE/INSERT. The restore is the undo of last resort and must work with the server down.
+- **The CLI calling `Register` itself before reading:** with no live sign-in it shows the same window, now from our own call.
+- **Closing every `AccountServer` window:** one may be a sign-in the operator is in the middle of.
+- **Treating any window titled "Sign in" as the trigger:** that remains the timeout message's hint only.
+- **The MCP's W-2 write filling codes 5 and 7 from code 3:** boxes 3 and 5 can differ from box 1. Map them (brief Stage 6 item 4) and let the agent write each box.
+
+**Unverified (no Lacerte here):** that closing the `AccountServer` window ends the driver's wait (if not, the process still ends); that `lacerte-mcp login` is what signs the CLI in (Run 17b suggests so).
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

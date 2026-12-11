@@ -458,18 +458,21 @@ namespace LacertMCP.Server.Odbc
             using var stdout = Console.OpenStandardOutput();
             // Round 12 — with no live Intuit sign-in the Lacerte driver opens a sign-in
             // window and waits on it: answer "not signed in" and end at once instead.
-            using var watch = SignInWindows.Watch(title =>
+            // Round 13 — the window can belong to Intuit's AccountServer, not this
+            // process; one that appeared while the worker ran is closed before it ends.
+            using var watch = SignInWindows.Watch(new SignInWatch(), seen =>
             {
                 if (Interlocked.CompareExchange(ref _responded, 1, 0) != 0) return;
                 try
                 {
+                    var (closed, left) = SignInWindows.Close(seen.NewIntuitWindows, TimeSpan.FromSeconds(2));
                     WriteUnguarded(stdout, new DetailWriteResponse
                     {
                         Ok = false,
-                        Error = NotSignedInError(title, Volatile.Read(ref _lastStep)),
+                        Error = NotSignedInError(seen.Describe(), Volatile.Read(ref _lastStep), SignInWindows.ClosedNote(closed, left)),
                         ErrorType = ErrorTypeNotSignedIn,
                     });
-                    Console.Error.WriteLine(ProgressPrefix + "stopped: the driver opened a window (\"" + title + "\")");
+                    Console.Error.WriteLine(ProgressPrefix + "stopped: a sign-in window opened (" + seen.Describe() + ")");
                 }
                 catch (Exception)
                 {
@@ -487,10 +490,15 @@ namespace LacertMCP.Server.Odbc
         private static string? _lastStep;
 
         /// <summary>Round 12 — the worker's answer when the driver opened a window instead of running the statement.</summary>
-        public static string NotSignedInError(string title, string? lastStep)
-            => "Not signed in: the Lacerte ODBC driver opened a window (\"" + title + "\") in the worker instead of running the statement, "
-               + "which means this PC has no live Lacerte (Intuit) sign-in. The worker stopped at once"
+        public static string NotSignedInError(string window, string? lastStep)
+            => NotSignedInError(window, lastStep, null);
+
+        /// <summary>Round 13 — with what happened to the window (<see cref="SignInWindows.ClosedNote"/>).</summary>
+        public static string NotSignedInError(string window, string? lastStep, string? closedNote)
+            => "Not signed in: a sign-in window opened (" + window + ") while the worker waited on the Lacerte ODBC driver, instead of the statement running, "
+               + "which means lacerte-mcp on this PC has no live Lacerte (Intuit) sign-in. The worker stopped at once"
                + (string.IsNullOrEmpty(lastStep) ? "" : " (its last step: " + lastStep + ")")
+               + (string.IsNullOrEmpty(closedNote) ? "" : "; it " + closedNote)
                + ". Sign in (`lacerte-mcp login` in a normal PowerShell window, finish the Intuit window), then run this again.";
 
         /// <summary>Testable core.</summary>

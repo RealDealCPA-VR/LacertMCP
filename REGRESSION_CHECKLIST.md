@@ -220,15 +220,28 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-12 live items (v0.2.22; none verified on the Lacerte PC yet)
+### Round-13 live items (v0.2.23; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 13).
+
+- [ ] `doctor`'s "CLI sign-in (lacerte-mcp)" row matches what the CLI then does (signed in → reads work; not signed in → exit 4).
+- [ ] With no CLI sign-in, `detail-restore plan` stops within seconds (exit 4), the "Sign In" window it caused is closed, and the count of `AccountServer` windows does not grow.
+- [ ] With a "Sign In" window already open, a CLI read refuses at once ("already open … read nothing", exit 4).
+- [ ] The control page's "CLI sign-in (lacerte-mcp)" row shows `lacerte-mcp login` and the last read.
+- [ ] `field-access list --module I --table 1` shows `C1_2` writable; `update --schedule off` with no task says "nothing … to remove", exit 0.
+- [ ] `lock-check` in four states (client list, client open, just saved, closed again): results recorded; a "not signed in" result is never reported as Lacerte holding the file.
+- [ ] W-2 codes 5 and 7 recorded (`1040.w2.ss_wages`, `1040.w2.medicare_wages`).
+- [ ] A re-run of the installer without `-DataRoot` keeps the saved data root and asks nothing.
+
+### Round-12 live items (v0.2.22; run on the Lacerte PC, Run 17b)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 12).
 
-- [ ] `detail-restore apply` on `ZZTEST3`'s journal prints the COUNT with `(CityAbbr = '' OR CityAbbr IS NULL)` and `Amount >= 2345.665 AND Amount <= 2345.675`, the driver counts 1, the DELETE removes 1, "removed and verified"; Lacerte shows only the hand-entered W-2, wages 123,457.
-- [ ] A CLI read with no live sign-in stops at once with "STOPPED: not signed in" (exit 4) and no window is left open; it never waits.
+- [x] (Run 17b: COUNT "1 matching, 1 expected", 1 row in 1.3 s, verified; 93 -> 92 rows) `detail-restore apply` on `ZZTEST3`'s journal prints the COUNT with `(CityAbbr = '' OR CityAbbr IS NULL)` and `Amount >= 2345.665 AND Amount <= 2345.675`, the driver counts 1, the DELETE removes 1, "removed and verified"; Lacerte shows only the hand-entered W-2, wages 123,457.
+- [ ] A CLI read with no live sign-in stops at once with "STOPPED: not signed in" (exit 4) and no window is left open; it never waits. (Run 17b: no — the window was `AccountServer`'s; exit 5 after 153 s, a fourth window left open. Round 13.)
 - [ ] The activity log shows "Lacerte closed on this PC" when Lacerte is exited; whether the server's sign-in drops then is recorded.
 - [ ] The v0.2.21 run's activity entries around 12:48 are recorded (server restart or not; which sign-in entries).
-- [ ] Brief step 11 with the installed version's installer by full path; `liveDetailWrites=off`.
+- [x] Brief step 11 with the installed version's installer by full path; `liveDetailWrites=off`. (Run 17b; `-DataRoot` was added to skip the data-root question: round 13.)
 
 ### Round-11 live items (v0.2.21; run on the Lacerte PC 2026-12-11)
 
