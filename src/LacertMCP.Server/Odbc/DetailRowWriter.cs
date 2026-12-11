@@ -168,6 +168,35 @@ namespace LacertMCP.Server.Odbc
         }
 
         /// <summary>
+        /// Round 11 — the statement's shape for the wire log: the client key, every
+        /// quoted text and the Amount are masked; Series/Prefix/Code/Suffix (Lacerte's
+        /// layout numbers) stay. <c>DELETE FROM [&lt;client&gt;-Detail] WHERE Series = 11 AND
+        /// Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = '?' … AND Amount = ? AND Description = '?'</c>.
+        /// </summary>
+        public static string MaskForLog(string? sql)
+        {
+            if (string.IsNullOrEmpty(sql)) return string.Empty;
+            var s = System.Text.RegularExpressions.Regex.Replace(sql!, "\\[[^\\]]*-Detail\\]", "[<client>-Detail]");
+            s = System.Text.RegularExpressions.Regex.Replace(s, "'(?:[^']|'')*'", "'?'");
+            s = System.Text.RegularExpressions.Regex.Replace(s, "Amount = -?[0-9.]+", "Amount = ?");
+            const string values = ") VALUES (";
+            int open = s.IndexOf(" (", StringComparison.Ordinal);
+            int mid = s.IndexOf(values, StringComparison.Ordinal);
+            if (s.StartsWith("INSERT INTO ", StringComparison.Ordinal) && open > 0 && mid > open && s.EndsWith(")", StringComparison.Ordinal))
+            {
+                var cols = s.Substring(open + 2, mid - open - 2).Split(new[] { ", " }, StringSplitOptions.None);
+                var vals = s.Substring(mid + values.Length, s.Length - mid - values.Length - 1).Split(new[] { ", " }, StringSplitOptions.None);
+                int amount = Array.IndexOf(cols, "Amount");
+                if (amount >= 0 && cols.Length == vals.Length)
+                {
+                    vals[amount] = "?";
+                    s = s.Substring(0, mid + values.Length) + string.Join(", ", vals) + ")";
+                }
+            }
+            return s;
+        }
+
+        /// <summary>
         /// The (column, SQL literal) pairs the INSERT writes for <paramref name="row"/>,
         /// in order. Shared by the INSERT and the DELETE so the two can never
         /// disagree about which columns identify a written row.

@@ -61,9 +61,25 @@ namespace LacertMCP.Cli.Commands
             public Func<string, ISnapshotQuerySource> SourceFactory { get; set; } = cs => new DsnSnapshotSource(cs);
             public IDetailWriteRunner InsertRunner { get; set; } = new ProcessDetailWriteRunner();
             public IDetailDeleteRunner DeleteRunner { get; set; } = new ProcessDetailWriteRunner();
-            public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(60);
+            public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
             public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.Now;
+
+            /// <summary>
+            /// Round 11 — closes this process's pooled ODBC connections before a worker
+            /// writes. On .NET Framework System.Data.Odbc turns on the Driver Manager's
+            /// connection pool, so the read just before the DELETE leaves its
+            /// connection to the client's detail file open in this process; on the PC
+            /// the DELETE then hung until the timeout.
+            /// </summary>
+            public Action ReleaseReadConnections { get; set; } = System.Data.Odbc.OdbcConnection.ReleaseObjectPool;
         }
+
+        /// <summary>Round 11 — printed before an apply: an open Lacerte can make ODBC calls wait (README, 9207).</summary>
+        internal const string CloseLacerteNote =
+            "Close Lacerte completely first (not just the client): while Lacerte holds the client's files a DELETE can wait until it is stopped.";
+
+        /// <summary>Round 11 — the worker timeout for each DELETE / re-insert unless --timeout says otherwise.</summary>
+        public const int DefaultTimeoutSeconds = 60;
 
         public static Command Build()
         {
@@ -110,13 +126,23 @@ namespace LacertMCP.Cli.Commands
                 "in a separate worker process, verified by a re-read). Stops at the first failure. Without --confirm it only prints the plan.");
             var journalOpt = new Option<string>("--journal", "The <backup>.journal.jsonl file (see `detail-restore list`).") { IsRequired = true };
             var confirmOpt = new Option<bool>("--confirm", () => false, "Actually remove the rows. Without it, the plan is printed and nothing changes.");
+            var timeoutOpt = new Option<int>("--timeout", () => DefaultTimeoutSeconds,
+                "Seconds each DELETE / re-insert may take in its worker process before it is stopped (10-600).");
             c.AddOption(journalOpt);
             c.AddOption(confirmOpt);
+            c.AddOption(timeoutOpt);
             c.SetHandler(context =>
             {
                 var r = context.ParseResult;
+                var seconds = r.GetValueForOption(timeoutOpt);
+                if (seconds < 10 || seconds > 600)
+                {
+                    Console.Error.WriteLine("--timeout must be between 10 and 600 seconds. Nothing was changed.");
+                    context.ExitCode = 2;
+                    return;
+                }
                 context.ExitCode = RunApply(r.GetValueForOption(journalOpt) ?? string.Empty, r.GetValueForOption(confirmOpt),
-                    new Deps(), Console.Out, Console.Error);
+                    new Deps { Timeout = TimeSpan.FromSeconds(seconds) }, Console.Out, Console.Error);
             });
             return c;
         }
@@ -702,6 +728,8 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine($"# Restoring client {jc.Client} (module {jc.Module}, TY{jc.Year}, data path {jc.DataPath})");
             stdout.WriteLine("  " + UnverifiedWarning);
             stdout.WriteLine("  " + StopWritersWarning);
+            stdout.WriteLine($"  Each DELETE and re-insert runs in its own worker process and is stopped after {Seconds(deps.Timeout)} (--timeout).");
+            stdout.WriteLine("  " + CloseLacerteNote);
             var removed = new List<DetailJournalEntry>();
             var skipped = new HashSet<string>(StringComparer.Ordinal);
 
@@ -812,13 +840,16 @@ namespace LacertMCP.Cli.Commands
             if (!TryRecord(jc, deps, entry.EntryId, ResultStarted, n, null, stdout, removed, stderr)) return 1;
 
             // DELETE (worker process).
+            stdout.WriteLine($"    DELETE (timeout {Seconds(deps.Timeout)}): {deleteSql}");
+            ReleaseReadConnections(deps);
             DetailWriteRunResult del;
             try { del = deps.DeleteRunner.RunDelete(jc.ConnectionString, deleteSql, deps.Timeout) ?? new DetailWriteRunResult { Status = DetailWriteRunStatus.NotStarted, Error = "no result" }; }
             catch (Exception ex) { del = new DetailWriteRunResult { Status = DetailWriteRunStatus.NotStarted, Error = ex.GetType().Name + ": " + ex.Message }; }
+            stdout.WriteLine($"    the DELETE {Outcome(del, deps.Timeout)}{Took(del)}.");
 
             if (!TryReadCurrent(jc, deps, out var after1, out var err1))
             {
-                return Stop(stderr, removed, $"the DELETE {Outcome(del)}, and the rows could not be re-read ({err1}): the state of this row is UNKNOWN. Run `detail-restore plan` to see it.", null);
+                return Stop(stderr, removed, $"the DELETE {Outcome(del, deps.Timeout)}, and the rows could not be re-read ({err1}): the state of this row is UNKNOWN. Run `detail-restore plan` to see it.", null);
             }
             int c1 = DetailRowWriter.CountMatching(after1, row);
             var (missing1, extra1) = MultisetDiff(othersBefore, after1.Where(r => !DetailRowWriter.RowMatches(row, r)));
@@ -826,22 +857,24 @@ namespace LacertMCP.Cli.Commands
 
             if (c1 == n && othersSame1)
             {
-                if (!TryRecord(jc, deps, entry.EntryId, ResultAborted, n, "DELETE " + Outcome(del), stdout, removed, stderr)) return 1;
+                if (!TryRecord(jc, deps, entry.EntryId, ResultAborted, n, "DELETE " + Outcome(del, deps.Timeout) + Took(del), stdout, removed, stderr)) return 1;
                 return Stop(stderr, removed,
-                    del.Status == DetailWriteRunStatus.Ok
-                        ? "the DELETE ran but removed nothing (the Lacerte driver did not match the row). Nothing was changed for this row; remove it by hand in Lacerte."
-                        : $"the DELETE {Outcome(del)}. A re-read shows nothing was changed for this row.",
+                    (del.Status == DetailWriteRunStatus.Ok
+                        ? "the DELETE ran but removed nothing (the Lacerte driver did not match the row). Nothing was changed for this row."
+                        : $"the DELETE {Outcome(del, deps.Timeout)}. A re-read shows nothing was changed for this row.")
+                    + " " + ByHand(jc, row),
                     null);
             }
             if (!(c1 == 0 && othersSame1))
             {
-                return Stop(stderr, removed, $"the DELETE {Outcome(del)} and did not remove exactly the {n} identical cop{(n == 1 ? "y" : "ies")} expected.",
+                return Stop(stderr, removed, $"the DELETE {Outcome(del, deps.Timeout)} and did not remove exactly the {n} identical cop{(n == 1 ? "y" : "ies")} expected.",
                     StateReport(row, n - 1, c1, missing1, extra1));
             }
 
             // Re-insert n-1 copies (worker process each, same INSERT the server uses).
             for (int i = 1; i <= n - 1; i++)
             {
+                ReleaseReadConnections(deps);
                 DetailWriteRunResult ins;
                 try { ins = deps.InsertRunner.Run(jc.ConnectionString, insertSql, deps.Timeout) ?? new DetailWriteRunResult { Status = DetailWriteRunStatus.NotStarted, Error = "no result" }; }
                 catch (Exception ex) { ins = new DetailWriteRunResult { Status = DetailWriteRunStatus.NotStarted, Error = ex.GetType().Name + ": " + ex.Message }; }
@@ -849,12 +882,12 @@ namespace LacertMCP.Cli.Commands
                 {
                     if (!TryReadCurrent(jc, deps, out var afterFail, out var errFail))
                     {
-                        return Stop(stderr, removed, $"re-inserting copy {i} of {n - 1} {Outcome(ins)}, and the rows could not be re-read ({errFail}). "
+                        return Stop(stderr, removed, $"re-inserting copy {i} of {n - 1} {Outcome(ins, deps.Timeout)}, and the rows could not be re-read ({errFail}). "
                             + $"Up to {n - 1} cop{(n - 1 == 1 ? "y" : "ies")} of {Describe(row)} may need re-entering in Lacerte; run `detail-restore plan`.", null);
                     }
                     int cf = DetailRowWriter.CountMatching(afterFail, row);
                     var (mf, ef) = MultisetDiff(othersBefore, afterFail.Where(r => !DetailRowWriter.RowMatches(row, r)));
-                    return Stop(stderr, removed, $"re-inserting copy {i} of {n - 1} {Outcome(ins)}.", StateReport(row, n - 1, cf, mf, ef));
+                    return Stop(stderr, removed, $"re-inserting copy {i} of {n - 1} {Outcome(ins, deps.Timeout)}.", StateReport(row, n - 1, cf, mf, ef));
                 }
             }
 
@@ -886,16 +919,44 @@ namespace LacertMCP.Cli.Commands
             return 0;
         }
 
-        private static string Outcome(DetailWriteRunResult r)
+        internal static string Outcome(DetailWriteRunResult r, TimeSpan timeout)
         {
             switch (r.Status)
             {
                 case DetailWriteRunStatus.Ok: return "ran (rows affected: " + (r.RowsAffected.HasValue ? r.RowsAffected.Value.ToString(CultureInfo.InvariantCulture) : "?") + ")";
                 case DetailWriteRunStatus.Failed: return "failed (" + (r.SqlState != null ? "SQLSTATE " + r.SqlState + ": " : string.Empty) + (r.Error ?? "error") + ")";
-                case DetailWriteRunStatus.TimedOut: return "timed out (the worker was stopped)";
+                case DetailWriteRunStatus.TimedOut:
+                    return "timed out after " + Seconds(timeout) + " (the worker was stopped"
+                        + (string.IsNullOrEmpty(r.Progress) ? "; it reported no progress" : "; its last step: " + r.Progress) + ")";
                 case DetailWriteRunStatus.NotStarted: return "could not start (" + (r.Error ?? "?") + ")";
-                default: return "crashed (the worker exited without a result)";
+                default: return "crashed (the worker exited without a result" + (string.IsNullOrEmpty(r.Progress) ? "" : "; its last step: " + r.Progress) + ")";
             }
+        }
+
+        private static string Took(DetailWriteRunResult r)
+            => r.Elapsed > TimeSpan.Zero && r.Status != DetailWriteRunStatus.TimedOut
+                ? " in " + r.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s"
+                : string.Empty;
+
+        private static string Seconds(TimeSpan t) => ((int)Math.Round(t.TotalSeconds)).ToString(CultureInfo.InvariantCulture) + " s";
+
+        private static void ReleaseReadConnections(Deps deps)
+        {
+            try { deps.ReleaseReadConnections?.Invoke(); }
+            catch (Exception) { /* best effort: the worker still runs */ }
+        }
+
+        /// <summary>
+        /// Round 11 — the fallback when the Lacerte driver does not complete a DELETE:
+        /// remove the form in Lacerte, then let `plan` confirm it.
+        /// </summary>
+        internal static string ByHand(JournalContext jc, DetailRow row)
+        {
+            var prefix = (row.Prefix ?? string.Empty).Trim();
+            return "If the Lacerte ODBC driver can't delete this row, remove it by hand: open client "
+                + jc.Client + " in Lacerte, delete the entry holding " + Describe(row)
+                + (prefix.Length > 0 ? " (Prefix " + prefix + " is the form's instance number: for Series 11 that is W-2 #" + prefix + ")" : string.Empty)
+                + ", and close the client. Then run `detail-restore plan`: it shows the row as already gone, and `apply` records it.";
         }
 
         private static List<string> StateReport(DetailRow row, int want, int now, List<DetailRow> missingOthers, List<DetailRow> extraOthers)

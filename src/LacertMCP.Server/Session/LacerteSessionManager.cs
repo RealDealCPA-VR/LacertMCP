@@ -3232,7 +3232,7 @@ namespace LacertMCP.Server.Session
                     var typeData = new Dictionary<string, object?>
                     {
                         ["idempotencyKey"] = key,
-                        ["reason"] = "Idempotency key reused across operations with different return types.",
+                        ["reason"] = "Idempotency key reused across operations with different return types. Nothing was written: the call was refused before anything was sent to Lacerte.",
                         ["cachedType"] = entry.Result?.GetType().FullName ?? "null",
                         ["requestedType"] = typeof(T).FullName,
                         ["existingEntryCreatedAt"] = entry.CreatedAt.ToString("O"),
@@ -3267,7 +3267,7 @@ namespace LacertMCP.Server.Session
                 var data = new Dictionary<string, object?>
                 {
                     ["idempotencyKey"] = key,
-                    ["reason"] = "Idempotency key reused with a different payload. Pick a fresh key, or replay the original payload byte-for-byte.",
+                    ["reason"] = "Idempotency key reused with a different payload. Nothing was written: the call was refused before anything was sent to Lacerte. Pick a fresh key, or replay the original payload byte-for-byte.",
                     ["existingEntryCreatedAt"] = entry.CreatedAt.ToString("O"),
                     ["existingEntryAgeMs"] = (DateTimeOffset.UtcNow - entry.CreatedAt).TotalMilliseconds,
                 };

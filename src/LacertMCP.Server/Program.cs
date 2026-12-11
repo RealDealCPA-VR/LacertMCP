@@ -180,6 +180,11 @@ namespace LacertMCP.Server
                 mcp.WithStdioServerTransport();
             }
 
+            // Round 11 — write tools refuse arguments they don't take (a misspelled
+            // dryRun ran as a real write on the PC). Added after the activity filter,
+            // so a refused call is still recorded there.
+            Tools.ToolArgumentCheck.AddTo(mcp);
+
             // P15-046 — capture the host so `using` guarantees disposal on
             // graceful shutdown. Host.CreateApplicationBuilder already wires
             // ConsoleLifetime (Ctrl+C + ProcessExit -> StopAsync), so a

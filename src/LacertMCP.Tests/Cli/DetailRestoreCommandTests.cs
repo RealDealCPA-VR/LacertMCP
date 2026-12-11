@@ -34,6 +34,7 @@ namespace LacertMCP.Tests.Cli
         private readonly List<string> _inserts = new List<string>();
         private Func<string, DetailWriteRunResult>? _deleteBehavior;
         private Func<string, int, DetailWriteRunResult>? _insertBehavior;
+        private readonly List<string> _workerOrder = new List<string>();
 
         public DetailRestoreCommandTests()
         {
@@ -108,15 +109,18 @@ namespace LacertMCP.Tests.Cli
             SourceFactory = cs => new ReaderSource(_db.Factory(cs)),
             DeleteRunner = new DelegateDeleteRunner(sql =>
             {
+                _workerOrder.Add("delete");
                 _deletes.Add(sql);
                 return (_deleteBehavior ?? DriverDelete)(sql);
             }),
             InsertRunner = new DelegateInsertRunner(sql =>
             {
+                _workerOrder.Add("insert");
                 _inserts.Add(sql);
                 return _insertBehavior != null ? _insertBehavior(sql, _inserts.Count) : DriverInsert(sql);
             }),
             Now = () => new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero),
+            ReleaseReadConnections = () => _workerOrder.Add("release"),
         };
 
         private (int Exit, string Out, string Err) Plan(string journal)
@@ -487,6 +491,63 @@ namespace LacertMCP.Tests.Cli
             var cmd = DetailRestoreCommand.Build();
             Assert.Equal("detail-restore", cmd.Name);
             Assert.Equal(new[] { "list", "plan", "apply" }, cmd.Subcommands.Select(s => s.Name).ToArray());
+        }
+
+        // ---- Round 11 -------------------------------------------------------------------------
+
+        [Fact]
+        public async Task Round11_Apply_ReleasesPooledReads_BeforeEachWorker_AndPrintsTimeoutSqlAndTime()
+        {
+            await ServerWrite(A);
+            var o = await ServerWrite(A);   // two identical copies: DELETE both, re-insert one
+
+            var (exit, output, err) = Apply(JournalOf(o));
+
+            Assert.True(exit == 0, output + err);
+            Assert.Equal(new[] { "release", "delete", "release", "insert" }, _workerOrder.Skip(_workerOrder.IndexOf("release")).Take(4));
+            Assert.Contains("is stopped after 60 s (--timeout).", output);
+            Assert.Contains(DetailRestoreCommand.CloseLacerteNote, output);
+            Assert.Contains("DELETE (timeout 60 s): DELETE FROM [SMIT-Detail] WHERE Series = 11 AND Code = 1 AND Suffix = 1000", output);
+            Assert.Contains("the DELETE ran (rows affected: 2).", output);
+        }
+
+        [Fact]
+        public async Task Round11_Apply_DeleteTimesOut_SaysHowFarTheWorkerGot_AndHowToRemoveTheRowByHand()
+        {
+            var second = new DetailRow("11", "2", "1", "1000", "US", "", "Source", "Taxpayer", "", 2345.67, "MCP TEST");
+            var o = await ServerWrite(second);
+            _deleteBehavior = _ => new DetailWriteRunResult
+            {
+                Status = DetailWriteRunStatus.TimedOut,
+                Error = "The worker did not finish within 90 s and was stopped.",
+                Progress = "connected in 120 ms; running the DELETE",
+                Elapsed = TimeSpan.FromSeconds(90),
+            };
+            var deps = Deps();
+            deps.Timeout = TimeSpan.FromSeconds(90);
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+
+            var exit = DetailRestoreCommand.RunApply(JournalOf(o), true, deps, stdout, stderr);
+
+            var err = stderr.ToString();
+            Assert.Equal(1, exit);
+            Assert.Contains("is stopped after 90 s (--timeout).", stdout.ToString());
+            Assert.Contains("the DELETE timed out after 90 s (the worker was stopped; its last step: connected in 120 ms; running the DELETE). "
+                + "A re-read shows nothing was changed for this row.", err);
+            Assert.Contains("If the Lacerte ODBC driver can't delete this row, remove it by hand: open client SMIT in Lacerte", err);
+            Assert.Contains("for Series 11 that is W-2 #2", err);
+            Assert.Contains("`detail-restore plan`", err);
+            Assert.Equal(1, Count(Rows, second));
+            var last = Records(JournalOf(o)).Last();
+            Assert.Equal(DetailRestoreCommand.ResultAborted, last.Result);
+        }
+
+        [Fact]
+        public void Round11_ApplyTimeout_OutsideTenToSixHundredSeconds_IsRefused()
+        {
+            Assert.Equal(2, System.CommandLine.CommandExtensions.Invoke(DetailRestoreCommand.Build(), new[] { "apply", "--journal", "missing.journal.jsonl", "--timeout", "5" }));
+            Assert.Equal(2, System.CommandLine.CommandExtensions.Invoke(DetailRestoreCommand.Build(), new[] { "apply", "--journal", "missing.journal.jsonl", "--timeout", "601" }));
         }
     }
 }

@@ -422,8 +422,8 @@ namespace LacertMCP.Server.Errors
             [IdempotencyConflict] = new StatusInfo(
                 "IdempotencyConflict",
                 Severity.Error,
-                "The same idempotency key was reused with a different payload fingerprint.",
-                "Pick a fresh idempotency key, or replay the original payload byte-for-byte."),
+                "The same idempotency key was reused with a different payload fingerprint. Nothing was written: the call was refused before anything was sent to Lacerte.",
+                "Pick a fresh idempotency key, or replay the original payload byte-for-byte. A new key is safe here, because this call wrote nothing (check context.existingEntryAgeMs for when the key was first used)."),
 
             [InvalidAppId] = new StatusInfo(
                 "InvalidAppId",

@@ -376,6 +376,7 @@ Every write/create tool (single and bulk) accepts `dryRun: true`. Behavior:
 - Snapshot / apply / restore — no persisted change.
 - Returns the would-be TAPIStatus (bulk-create dry-run rows report `clientNumber=null` — a dry run cannot mint a real ClientNumber).
 - A dry run is not stored in the idempotency cache (since v0.2.20): it never replays as a real write, and the real call may use the same key.
+- Spell `dryRun` exactly. Since v0.2.21 a write tool refuses any argument it doesn't take (`9017`, `context.unknownArguments`, nothing run); before that a misspelled switch such as `"trueRun": true` was dropped and the call ran as a real write.
 
 Use to validate args before committing. Especially valuable on the bulk tools — preview the entries, then resubmit with `dryRun: false` (same or new prefix).
 

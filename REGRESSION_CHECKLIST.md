@@ -220,13 +220,23 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-10 live items (v0.2.20; none verified on the Lacerte PC yet)
+### Round-11 live items (v0.2.21; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `detail-restore apply` in a console on code page 65001 reads its request (no "Unreadable request … 'ï'").
+- [ ] With Lacerte closed, `apply` on `ZZTEST3`'s journal: the DELETE runs ("rows affected: 1 in … s"), "removed and verified"; Lacerte shows only the hand-entered W-2, wages 123,457. Or, if it stops, the worker's last step is recorded and the by-hand fallback works (`plan` then shows the row gone).
+- [ ] The wire log has a `DetailWorker.Delete` line with the masked statement and the time taken.
+- [ ] `lacerte_detail_write` with `"trueRun": true` returns 9017 naming `trueRun` and suggesting `dryRun` (context read-only, so nothing could be written).
+- [ ] `/healthz` "Writable fields" counts the detail code; `update --schedule off` with no task exits 0.
+
+### Round-10 live items (v0.2.20; verified on the Lacerte PC 2026-12-11 except the undo)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
 
 - [ ] `lacerte-mcp update` v0.2.19 → v0.2.20 keeps `1040.w2.wages` (no prefix) and `liveDetailWrites=on` in `server-run.json`.
-- [ ] Brief Stage 5.7 under ONE key (`phase-a-5.7-r10`): the dry run succeeds and writes nothing; the real call with the same key writes the second W-2 (Prefix 2) with `verified: true`.
-- [ ] Steps 8–11: Lacerte shows two W-2s, the first unchanged; the same-key real call replays (no new row); detail-restore leaves only the hand-entered W-2; `liveDetailWrites=off` after the installer.
+- [x] Brief Stage 5.7 under ONE key (`phase-a-5.7-r10`): the dry run succeeds and writes nothing; the real call with the same key writes the second W-2 (Prefix 2) with `verified: true`.
+- [ ] Steps 8–11: Lacerte shows two W-2s, the first unchanged (done: W-2 #2, wages 125,802.67); the same-key real call replays (done: no new row); detail-restore leaves only the hand-entered W-2 (failed: round 11); `liveDetailWrites=off` after the installer.
 - [ ] (Other PCs) a dictionary whose recorded detail entry still has `"prefix": 1` accepts Prefix 2 without re-recording.
 
 ### Round-9 live items (v0.2.19; none verified on the Lacerte PC yet)

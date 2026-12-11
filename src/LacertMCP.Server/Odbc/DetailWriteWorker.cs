@@ -81,6 +81,16 @@ namespace LacertMCP.Server.Odbc
         public int? ExitCode { get; set; }
         /// <summary>Tail of the worker's stderr (diagnostics only; may be empty).</summary>
         public string? Stderr { get; set; }
+
+        /// <summary>Round 11 — how long the worker ran (start to exit, or to the timeout).</summary>
+        public TimeSpan Elapsed { get; set; }
+
+        /// <summary>
+        /// Round 11 — the last step the worker reported on stderr ("connecting",
+        /// "connected in 120 ms; running the statement", …): on a timeout it says
+        /// whether the driver hung opening the connection or running the statement.
+        /// </summary>
+        public string? Progress { get; set; }
     }
 
     /// <summary>
@@ -158,7 +168,50 @@ namespace LacertMCP.Server.Odbc
                 Op = DetailWriteWorker.OpDeleteDetailRow,
             }, timeout);
 
+        /// <summary>
+        /// Round 11 — every worker run goes to the wire log (op DetailWorker.Insert /
+        /// DetailWorker.Delete) with the statement's shape (<see cref="DetailRowWriter.MaskForLog"/>:
+        /// client key, text and amount masked), the timeout, and the outcome; the
+        /// wire log adds the time taken. The full SQL is never logged.
+        /// </summary>
         private DetailWriteRunResult RunRequest(DetailWriteRequest request, TimeSpan timeout)
+        {
+            var op = request.Op == DetailWriteWorker.OpDeleteDetailRow ? "DetailWorker.Delete" : "DetailWorker.Insert";
+            DetailWriteRunResult? full = null;
+            try
+            {
+                LacertMCP.Server.Logging.WireLog.RecordSync(op,
+                    new { sqlShape = DetailRowWriter.MaskForLog(request.Sql), timeoutSeconds = (int)Math.Round(timeout.TotalSeconds) },
+                    () =>
+                    {
+                        full = RunCore(request, timeout);
+                        return new
+                        {
+                            status = full.Status.ToString(),
+                            rowsAffected = full.RowsAffected,
+                            sqlState = full.SqlState,
+                            exitCode = full.ExitCode,
+                            elapsedMs = (long)full.Elapsed.TotalMilliseconds,
+                            progress = full.Progress,
+                        };
+                    });
+            }
+            catch (Exception)
+            {
+                // Logging is best-effort; RunCore itself never throws.
+            }
+            return full ?? RunCore(request, timeout);
+        }
+
+        private DetailWriteRunResult RunCore(DetailWriteRequest request, TimeSpan timeout)
+        {
+            var clock = Stopwatch.StartNew();
+            var result = RunProcess(request, timeout);
+            result.Elapsed = clock.Elapsed;
+            return result;
+        }
+
+        private DetailWriteRunResult RunProcess(DetailWriteRequest request, TimeSpan timeout)
         {
             if (!File.Exists(_exePath))
             {
@@ -227,17 +280,21 @@ namespace LacertMCP.Server.Odbc
                 {
                     try { proc.Kill(); } catch (Exception) { /* already gone */ }
                     try { proc.WaitForExit(5000); } catch (Exception) { /* best effort */ }
+                    var stderrAtKill = SafeResult(stderrTask, 2000);
                     return new DetailWriteRunResult
                     {
                         Status = DetailWriteRunStatus.TimedOut,
                         Error = "The worker did not finish within " + timeout.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s and was stopped.",
-                        Stderr = Tail(SafeResult(stderrTask, 2000)),
+                        Stderr = Tail(stderrAtKill),
+                        Progress = DetailWriteWorker.LastProgress(stderrAtKill),
                     };
                 }
                 proc.WaitForExit(); // flush async readers
 
                 var stdout = SafeResult(stdoutTask, 5000);
-                var stderr = Tail(SafeResult(stderrTask, 5000));
+                var stderrAll = SafeResult(stderrTask, 5000);
+                var progress = DetailWriteWorker.LastProgress(stderrAll);
+                var stderr = Tail(stderrAll);
                 int exitCode = proc.ExitCode;
                 var response = DetailWriteWorker.ParseResponse(stdout);
                 if (response == null)
@@ -248,6 +305,7 @@ namespace LacertMCP.Server.Odbc
                         ExitCode = exitCode,
                         Error = "The worker exited (code " + exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) + ") without a result.",
                         Stderr = stderr,
+                        Progress = progress,
                     };
                 }
                 return new DetailWriteRunResult
@@ -259,6 +317,7 @@ namespace LacertMCP.Server.Odbc
                     ErrorType = response.ErrorType,
                     ExitCode = exitCode,
                     Stderr = stderr,
+                    Progress = progress,
                 };
             }
             finally
@@ -356,6 +415,38 @@ namespace LacertMCP.Server.Odbc
                && sql.StartsWith("DELETE FROM [", StringComparison.Ordinal)
                && DetailRowWriter.TryParseDeleteSql(sql, out _, out _);
 
+        /// <summary>Round 11 — prefix of the progress lines the worker writes to stderr.</summary>
+        public const string ProgressPrefix = "[worker] ";
+
+        /// <summary>The text of the last progress line in <paramref name="stderr"/>, or null.</summary>
+        public static string? LastProgress(string? stderr)
+        {
+            if (string.IsNullOrEmpty(stderr)) return null;
+            string? last = null;
+            foreach (var raw in stderr!.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith(ProgressPrefix, StringComparison.Ordinal)) last = line.Substring(ProgressPrefix.Length).Trim();
+            }
+            return last;
+        }
+
+        /// <summary>
+        /// Round 11 — the request bytes without a leading UTF-8 byte order mark. On
+        /// .NET Framework, Process.Start builds the child's stdin writer from the
+        /// console's input code page and turns AutoFlush on, which writes that
+        /// encoding's preamble at once: under code page 65001 (UTF-8) the pipe starts
+        /// with EF BB BF before the request (seen on the PC: "Encountered unexpected
+        /// character 'ï'"). net48's ProcessStartInfo has no StandardInputEncoding, so
+        /// the worker skips it.
+        /// </summary>
+        internal static ArraySegment<byte> WithoutByteOrderMark(byte[] bytes)
+        {
+            int start = 0;
+            while (bytes.Length - start >= 3 && bytes[start] == 0xEF && bytes[start + 1] == 0xBB && bytes[start + 2] == 0xBF) start += 3;
+            return new ArraySegment<byte>(bytes, start, bytes.Length - start);
+        }
+
         public static bool IsWorkerInvocation(string[]? args)
             => args != null && args.Length > 0 && string.Equals(args[0], WorkerSwitch, StringComparison.Ordinal);
 
@@ -364,12 +455,21 @@ namespace LacertMCP.Server.Odbc
         {
             using var stdin = Console.OpenStandardInput();
             using var stdout = Console.OpenStandardOutput();
-            return Run(stdin, stdout, cs => new OdbcConnection(cs));
+            return Run(stdin, stdout, cs => new OdbcConnection(cs), Console.Error);
         }
 
         /// <summary>Testable core.</summary>
         public static int Run(Stream input, Stream output, Func<string, DbConnection> connectionFactory)
+            => Run(input, output, connectionFactory, null);
+
+        /// <summary>Testable core; <paramref name="progress"/> gets the "[worker] …" lines (stderr in production).</summary>
+        public static int Run(Stream input, Stream output, Func<string, DbConnection> connectionFactory, TextWriter? progress)
         {
+            void Report(string step)
+            {
+                try { progress?.WriteLine(ProgressPrefix + step); progress?.Flush(); }
+                catch (Exception) { /* diagnostics only */ }
+            }
             DetailWriteResponse response;
             int exit;
             DetailWriteRequest? request = null;
@@ -377,8 +477,9 @@ namespace LacertMCP.Server.Odbc
             {
                 using var ms = new MemoryStream();
                 input.CopyTo(ms);
-                ms.Position = 0;
-                request = (DetailWriteRequest?)new DataContractJsonSerializer(typeof(DetailWriteRequest)).ReadObject(ms);
+                var body = WithoutByteOrderMark(ms.ToArray());
+                using var json = new MemoryStream(body.Array!, body.Offset, body.Count, writable: false);
+                request = (DetailWriteRequest?)new DataContractJsonSerializer(typeof(DetailWriteRequest)).ReadObject(json);
             }
             catch (Exception ex)
             {
@@ -421,11 +522,18 @@ namespace LacertMCP.Server.Odbc
 
             try
             {
+                var clock = Stopwatch.StartNew();
+                Report("connecting");
                 using var conn = connectionFactory(request.ConnectionString!);
                 conn.Open();
+                var connectedMs = clock.ElapsedMilliseconds;
+                Report("connected in " + connectedMs.ToString(System.Globalization.CultureInfo.InvariantCulture) + " ms; running the "
+                    + (request.Op == null ? "INSERT" : "DELETE"));
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = request.Sql;
                 int n = cmd.ExecuteNonQuery();
+                Report("the " + (request.Op == null ? "INSERT" : "DELETE") + " finished in "
+                    + (clock.ElapsedMilliseconds - connectedMs).ToString(System.Globalization.CultureInfo.InvariantCulture) + " ms");
                 response = new DetailWriteResponse { Ok = true, RowsAffected = n };
                 exit = ExitOk;
             }

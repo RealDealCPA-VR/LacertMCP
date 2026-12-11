@@ -1,5 +1,38 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 11) — the restore worker reads a request with a BOM; the DELETE's timing is visible; write tools refuse unknown arguments (released as v0.2.21 on 2026-12-11)
+
+- v0.2.20 (round 10, 5d3dd60) was released and run on the office PC. Stage 5.7–5.9 passed: W-2 #2 (Series 11, Prefix 2, Code 3, Suffix 1000, 2,345.67, "MCP TEST") written and verified, shown in Lacerte, total wages 125,802.67; the same-key replay added nothing. Stage 5.10's `detail-restore apply` stopped twice, safely: "Unreadable request … unexpected character 'ï'" on code page 65001, then "the DELETE timed out (the worker was stopped)" on 437. A `"trueRun": true` call ran as a real write.
+- **BOM** (`Odbc/DetailWriteWorker.cs`): net48 `Process.Start` writes `Console.InputEncoding`'s preamble into the child's stdin (AutoFlush). `WithoutByteOrderMark` skips leading EF BB BF before the request is parsed.
+- **The DELETE hang** (cause unknown; see DECISIONS round 11):
+  - The worker writes "[worker] connecting / connected in N ms; running the DELETE|INSERT / … finished in N ms" to stderr (`Run(input, output, factory, progress)`); `LastProgress(stderr)`.
+  - `DetailWriteRunResult.Elapsed` / `Progress`, also on a timeout.
+  - `ProcessDetailWriteRunner.RunRequest` writes `DetailWorker.Insert` / `DetailWorker.Delete` to the wire log: `DetailRowWriter.MaskForLog(sql)` (client key, text and amount masked), the timeout, status, rows, SQLSTATE, elapsed ms and the last step.
+  - `Cli/Commands/DetailRestoreCommand.cs`:
+    - `apply --timeout <s>` (10–600, default 60);
+    - the header prints the timeout and `CloseLacerteNote`;
+    - each DELETE prints its SQL and timeout;
+    - `Deps.ReleaseReadConnections` (`OdbcConnection.ReleaseObjectPool`) runs before each worker;
+    - results say how long they took (`Took`); `Outcome` gives a timeout's length and the worker's last step;
+    - a stop with nothing changed adds `ByHand` (delete the entry in Lacerte; Prefix = W-2 #; then `plan`).
+  - The DELETE's WHERE is unchanged (Amount 2345.6700000000001 is 2345.67 at 17 digits; a miss returns 0 rows at once, it doesn't hang).
+- **Unknown arguments** (`Tools/ToolArgumentCheck.cs`, registered in `Program.cs` after the activity filter, both transports): write tools (`WriteTools` list, or a schema taking `dryRun` / `idempotencyKey`) refuse an argument their input schema doesn't list: 9017 envelope with `tool`, `unknownArguments`, `allowedArguments` and a closest-name hint. Nothing runs. Read tools unchanged.
+- **9102** (`Errors/SyntheticStatusCodes.cs`, `TryReplayIdempotent` reasons) says nothing was written and a new key is safe.
+- **The "small items" from the paste** were already fixed: `/healthz` detail count and `update --schedule off` (v0.2.19), `record` lock retry (v0.2.20). The PC prompt re-checks the first two.
+- **Not done (later):** W-2 codes 5 and 7 (Social Security and Medicare wages): Todo.
+- **Docs:** brief 5.10 (close Lacerte; code page 65001 note for ≤ v0.2.20; "if it stops"); PC prompt rewritten for round 11; README (status v0.2.21, detail-restore row, 9017 troubleshooting); INSTRUCTION_MANUAL 9017 row; SKILL.md dry-run note (re-upload wherever installed); DECISIONS; REGRESSION_CHECKLIST "Round-11 live items"; Todo.
+- **Tests:** `Odbc/DetailWriteWorkerTests` (BOM in-process and through the built worker exe, progress lines, `MaskForLog`); `Cli/DetailRestoreCommandTests` (pool released before each worker, timeout/SQL/time printed, timed-out DELETE with last step and by-hand text, `--timeout` range); new `Tools/ToolArgumentCheckTests` (refusal and hint, pass-through, over the wire through an in-process MCP server, every tool taking dryRun/idempotencyKey/readOnly/previewToken is checked, 9102 text).
+- **Not verified (no Lacerte here):** whether the DELETE completes with Lacerte closed and the pool released; whether the LacerteDSII driver supports DELETE.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 11) on the Lacerte PC.
+  2. Then work the report: REGRESSION_CHECKLIST "Round-11 live items (v0.2.21…)".
+
+### Verify Before Continuing (round 11)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2696 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 10) — a dry run doesn't use up the idempotency key; the loader reads a recorded Prefix as unset; `record` retries a locked file (released as v0.2.20 on 2026-12-11)
 
 - v0.2.19 (round 9, 2d1ca19) was released and run on the office PC. Stage 5.7 stopped: the real call under the dry run's key got 9102, nothing was written. The operator pasted a 3-item fix list; item 1 was the blocker. Built on master and released as v0.2.20 on the operator's go-ahead.

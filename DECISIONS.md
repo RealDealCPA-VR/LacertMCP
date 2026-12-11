@@ -1018,4 +1018,33 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** the same-key dry run → real write on the PC; that the Prefix-2 W-2 shows in Lacerte as a second W-2 (still outstanding from round 9).
 
+## 2026-12-11 — Round 11: the restore worker reads a request with a BOM; the DELETE's timing is visible; write tools refuse unknown arguments
+
+**Context:** the v0.2.20 run on the office PC passed Stage 5.7–5.9: W-2 #2 written and verified, shown by Lacerte, total wages 125,802.67, the same-key replay added nothing. Stage 5.10's `detail-restore apply` stopped twice, safely (a re-read showed nothing changed; `plan` found the one row):
+- In a console on code page 65001 the worker refused the request: "Unreadable request … unexpected character 'ï'".
+- Under `chcp 437` the DELETE timed out (60 s) and the worker was stopped.
+- Also: a `lacerte_detail_write` with `"trueRun": true` and no `dryRun` ran as a real write (the SDK binds by name and drops the rest).
+- For later: Lacerte fills W-2 codes 5 and 7 (Social Security and Medicare wages) only when box 1 is typed on screen.
+
+**Chosen:**
+- **BOM:** on .NET Framework `Process.Start` builds the child's stdin writer from `Console.InputEncoding` and sets `AutoFlush = true`, which writes the encoding's preamble at once. Under code page 65001 that is EF BB BF before our bytes (we write to `BaseStream`, too late to avoid it). net48's `ProcessStartInfo` has no `StandardInputEncoding`, so the worker skips leading BOMs (`DetailWriteWorker.WithoutByteOrderMark`). The worker exe updates with the CLI, so one release fixes both.
+- **The DELETE hang (cause unknown):**
+  - Most likely a lock. System.Data.Odbc turns on Driver Manager connection pooling per process (`SQL_CP_ONE_PER_HENV`), so the read `apply` makes just before the DELETE leaves a connection to the client's detail file open in the CLI. An open Lacerte has also made ODBC calls wait on this PC (the 9207 reads). An INSERT worked under the same conditions, so a DELETE may need a stronger lock.
+  - `apply` calls `OdbcConnection.ReleaseObjectPool()` before each worker (`Deps.ReleaseReadConnections`) and tells the operator to close Lacerte completely.
+  - The worker writes "[worker] connecting / connected in N ms; running the DELETE / … finished in N ms" to stderr; the runner keeps the last step (`Progress`) and the time (`Elapsed`), also on a timeout.
+  - `apply` prints the SQL, the timeout (`--timeout`, 10–600 s), the time taken, and on a stop the by-hand fallback (delete the form in Lacerte, then `plan`).
+  - The wire log gets `DetailWorker.Insert` / `DetailWorker.Delete` with `DetailRowWriter.MaskForLog` (client key, text and amount masked), the timeout and the outcome. The full SQL stays out of the log (its `sql` key is redacted on purpose) and appears only on the PC's console.
+  - The WHERE is unchanged. A non-matching exact Amount returns 0 rows at once ("ran but removed nothing"), it doesn't hang; 2345.6700000000001 is the double 2345.67 at 17 digits, so the literal matches. `CouldDeleteMatch` already treats ±1.00 as possibly matched, so a range would add risk with no evidence for it.
+- **Unknown arguments:** a call-tool filter (`Tools/ToolArgumentCheck`, both transports, after the activity filter) compares argument names with the tool's published input schema. For write tools (an explicit list: create, write, update-return, proposal changes, `lacerte_set_context`; plus any tool whose schema takes `dryRun` or `idempotencyKey`), an unknown name returns the usual error envelope: 9017 InvalidArgument, `unknownArguments`, `allowedArguments`, a closest-name hint. Nothing runs. Read tools are unchanged.
+- **9102** says nothing was written and that a new key is safe after it.
+- The "small items" `/healthz` detail count, `--schedule off` and the record lock were already fixed (v0.2.19, v0.2.19, v0.2.20); the round-11 PC prompt re-checks the first two.
+
+**Rejected:**
+- Writing the request to the worker another way (a temp file, a handle argument): the BOM skip is enough and keeps the protocol.
+- Changing `Console.InputEncoding` in the parent: it changes the console's code page for the whole process.
+- Refusing unknown arguments on read tools too: not asked, and it would change how every read behaves for hosts that add names.
+- A range or ROUND() on Amount in the DELETE (see above).
+
+**Unverified (no Lacerte here):** whether the DELETE completes with the pool released and Lacerte closed; whether the LacerteDSII driver supports DELETE at all. W-2 codes 5 and 7 are left for later: they need mapping on the PC first.
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

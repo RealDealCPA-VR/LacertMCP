@@ -132,7 +132,7 @@ Live amount writes are refused unless the target is in the field dictionary, and
 7. `lacerte_detail_write` to `ZZTEST3` as a second W-2: the Series, Code and Suffix from that entry, **Prefix 2** (the Prefix is the form's instance number: the hand-entered W-2 is Prefix 1, so Prefix 2 makes a second W-2 and leaves the first alone), State `US` as the compare output showed, amount `2345.67`, description `MCP TEST`, and one `idempotencyKey` (for example `phase-a-5.7`) used for both calls: `dryRun: true` first, then the same call with `dryRun: false`. Since v0.2.20 a dry run is not stored under the key, so the real call with the same key writes the row. Record both responses in full. Expected: the dry run succeeds and writes nothing; the real call returns `verified: true` and a `snapshot` path. A `9012` that names an entry "limited to Prefix 1" means the entry still pins the first W-2: stop and report it (since v0.2.20 the server reads a recorded entry for every instance, so this should not happen).
 8. OPERATOR opens `ZZTEST3` in Lacerte: is there a second W-2 with wages 2,345.67? Does Lacerte recalculate without errors? Anything odd on the screen?
 9. Re-send the identical real call with the same `idempotencyKey`. Expected: a replay, no new row.
-10. Undo, with the client closed:
+10. Undo, with Lacerte closed completely (not just the client). Run the commands in a normal PowerShell window. Before v0.2.21, `apply` failed in a console on code page 65001 (UTF-8; `chcp` shows it) with "Unreadable request … unexpected character 'ï'": on v0.2.20 or earlier run `chcp 437` first.
 
     ```powershell
     & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" detail-restore list
@@ -141,6 +141,8 @@ Live amount writes are refused unless the target is in the field dictionary, and
     ```
 
     Record all three outputs. OPERATOR confirms in Lacerte that the MCP-written W-2 is gone and the hand-entered one is still there.
+
+    If `apply` stops: record its whole output. Every STOPPED message says whether anything changed; a re-read that "shows nothing was changed" means the row is still there and nothing else moved. Since v0.2.21 the output also gives the DELETE's SQL, its timeout, how long it took and the worker's last step ("connecting", or "connected in … ms; running the DELETE"). Don't run `apply` again in a loop: once more at most, with `--timeout 180`. If it still stops, OPERATOR removes the MCP's W-2 by hand in Lacerte (the output names it; Prefix 2 is W-2 #2), closes the client, and you run `detail-restore plan` to confirm it is gone.
 11. OPERATOR re-runs the installer with `-LiveDetailWrites:$false`. Delete `before.json`, `after.json` and your scratch folder.
 
 If item 7's real call fails or returns `9022 WriteNotVerified`: record the full response, have OPERATOR check whether a row landed in Lacerte anyway, and stop. Do not retry with a new idempotency key: a new key could append a second copy of a row that did land.

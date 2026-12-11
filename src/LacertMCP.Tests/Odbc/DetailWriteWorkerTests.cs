@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.IO;
+using System.Linq;
 using System.Text;
 using LacertMCP.Server.Odbc;
 using Xunit;
@@ -281,6 +282,105 @@ namespace LacertMCP.Tests.Odbc
             Assert.Equal(DetailWriteRunStatus.Failed, bad.Status);
             Assert.Equal(DetailWriteWorker.ExitBadRequest, bad.ExitCode);
             Assert.Equal("BadRequest", bad.ErrorType);
+        }
+
+        // ---- Round 11 -------------------------------------------------------------------------
+
+        /// <summary>
+        /// Round 11 — on .NET Framework Process.Start writes the console input
+        /// encoding's preamble into the child's stdin; under code page 65001 the
+        /// request started with EF BB BF and the worker refused it ("Unreadable
+        /// request … unexpected character 'ï'").
+        /// </summary>
+        [Fact]
+        public void Round11_Worker_RequestStartingWithAByteOrderMark_IsRead()
+        {
+            var conn = new FakeConn();
+            var request = Request("DSN=LacerteDSII", GoodSql);
+            var withBom = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(request).ToArray();
+
+            var (exit, response, raw) = RunWorker(withBom, _ => conn);
+
+            Assert.True(exit == DetailWriteWorker.ExitOk, raw);
+            Assert.True(response!.Ok);
+            Assert.Equal(new[] { GoodSql }, conn.Executed);
+            var none = DetailWriteWorker.WithoutByteOrderMark(request);
+            Assert.Equal(0, none.Offset);
+            Assert.Equal(request.Length, none.Count);
+        }
+
+        [Fact]
+        public void Round11_Worker_ReportsHowFarItGot_OnStderr()
+        {
+            var conn = new FakeConn();
+            var progress = new StringWriter();
+            using var input = new MemoryStream(DetailWriteWorker.Serialize(new DetailWriteRequest
+            {
+                ConnectionString = "DSN=LacerteDSII",
+                Sql = GoodDelete,
+                Op = DetailWriteWorker.OpDeleteDetailRow,
+            }));
+            using var output = new MemoryStream();
+
+            Assert.Equal(DetailWriteWorker.ExitOk, DetailWriteWorker.Run(input, output, _ => conn, progress));
+
+            var lines = progress.ToString().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
+            Assert.Equal("[worker] connecting", lines[0]);
+            Assert.Matches("^\\[worker\\] connected in \\d+ ms; running the DELETE$", lines[1]);
+            Assert.Matches("^\\[worker\\] the DELETE finished in \\d+ ms$", lines[2]);
+            Assert.StartsWith("the DELETE finished in ", DetailWriteWorker.LastProgress("driver noise\r\n" + progress));
+            Assert.Null(DetailWriteWorker.LastProgress("nothing from the worker"));
+        }
+
+        [Fact]
+        public void Round11_MaskForLog_KeepsTheShape_HidesClientTextAndAmount()
+        {
+            Assert.Equal(
+                "INSERT INTO [<client>-Detail] (Series, Code, StateAbbr, CityAbbr, Source, TSJ, Amount, Description) VALUES (11, 1, '?', '?', '?', '?', ?, '?')",
+                DetailRowWriter.MaskForLog(GoodSql));
+            var row = new LacertMCP.Server.Session.DetailRow("11", "2", "3", "1000", "US", "", "Source", "Taxpayer", "", 2345.67, "MCP TEST");
+            var delete = DetailRowWriter.BuildDeleteSql("ZZTEST3", row);
+            var masked = DetailRowWriter.MaskForLog(delete);
+            Assert.Equal("DELETE FROM [<client>-Detail] WHERE Series = 11 AND Prefix = 2 AND Code = 3 AND Suffix = 1000 AND StateAbbr = '?' "
+                + "AND CityAbbr = '?' AND Source = '?' AND TSJ = '?' AND Amount = ? AND Description = '?'", masked);
+            Assert.DoesNotContain("ZZTEST3", masked);
+            Assert.DoesNotContain("2345", masked);
+            Assert.Equal(string.Empty, DetailRowWriter.MaskForLog(null));
+        }
+
+        /// <summary>The built worker exe reads a request that starts with a BOM (bytes written straight to its stdin).</summary>
+        [Fact]
+        public void Round11_RealWorkerExe_RequestWithByteOrderMark_ReachesTheDriverManager()
+        {
+            var exe = ProcessDetailWriteRunner.DefaultExePath();
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)
+                || !exe.EndsWith("LacertMCP.Server.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return; // worker exe not available in this test layout
+            }
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, DetailWriteWorker.WorkerSwitch)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            var stdoutTask = proc.StandardOutput.ReadLineAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+            var payload = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(Request(
+                "Driver={No Such Lacerte Test Driver};DataDir={C:\\nowhere};TaxYear=2024;ReturnType=Individual", GoodSql)).ToArray();
+            proc.StandardInput.BaseStream.Write(payload, 0, payload.Length);
+            proc.StandardInput.Close();
+            Assert.True(proc.WaitForExit(60000), "worker did not exit");
+
+            var response = DetailWriteWorker.ParseResponse(stdoutTask.Result);
+            Assert.NotNull(response);
+            Assert.Equal("IM002", response!.SqlState); // read the request; failed only at the driver manager
+            Assert.Equal("connecting", DetailWriteWorker.LastProgress(stderrTask.Result));
         }
     }
 }
