@@ -220,6 +220,15 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-10 live items (v0.2.20; none verified on the Lacerte PC yet)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.
+
+- [ ] `lacerte-mcp update` v0.2.19 → v0.2.20 keeps `1040.w2.wages` (no prefix) and `liveDetailWrites=on` in `server-run.json`.
+- [ ] Brief Stage 5.7 under ONE key (`phase-a-5.7-r10`): the dry run succeeds and writes nothing; the real call with the same key writes the second W-2 (Prefix 2) with `verified: true`.
+- [ ] Steps 8–11: Lacerte shows two W-2s, the first unchanged; the same-key real call replays (no new row); detail-restore leaves only the hand-entered W-2; `liveDetailWrites=off` after the installer.
+- [ ] (Other PCs) a dictionary whose recorded detail entry still has `"prefix": 1` accepts Prefix 2 without re-recording.
+
 ### Round-9 live items (v0.2.19; none verified on the Lacerte PC yet)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md`.

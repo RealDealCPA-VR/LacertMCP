@@ -171,11 +171,38 @@ namespace LacertMCP.Tests.Cli
             var r = Run((w, e) => MapDiffCommand.RunRecord(Opts(), w, e));
             Assert.True(r.exit == 0, r.stderr);
             Assert.Contains("updated '1040.w2.wages'", r.stdout);
-            Assert.Contains("The earlier entry was limited to Prefix 1; it now applies to every instance.", r.stdout);
+            // Round 10 — the loader reads the recorded Prefix as unset; record says
+            // the file is written without it.
+            Assert.Contains("Written for every instance of the form: 1040.w2.wages (was Prefix 1).", r.stdout);
             var entry = Assert.Single(Individual());
             Assert.Null(entry.Prefix);
             Assert.True(entry.IsUnpinnedFormOf(pinned));
             Assert.False(pinned.IsUnpinnedFormOf(entry));
+        }
+
+        [Fact]
+        public void Round10_Record_WhenTheDictionaryStaysLocked_SaysSoPlainly_AndChangesNothing()
+        {
+            var before = File.ReadAllText(IndividualPath);
+            MapDiffCommand.PauseForTests.Value = _ => { };
+            MapDiffCommand.ReplaceFileForTests.Value = (_, __) => throw new IOException("Unable to remove the file to be replaced.");
+            try
+            {
+                var r = Run((w, e) => MapDiffCommand.RunRecord(Opts(), w, e));
+                Assert.Equal(1, r.exit);
+                Assert.Contains("Could not write " + IndividualPath + ": Unable to remove the file to be replaced.", r.stderr);
+                Assert.Contains("still in use after 5 tries", r.stderr);
+                Assert.Contains("Nothing was changed: run the same command again.", r.stderr);
+                Assert.DoesNotContain("   at ", r.stderr);
+                Assert.Equal(string.Empty, r.stdout);
+                Assert.Equal(before, File.ReadAllText(IndividualPath));
+                Assert.Equal(Modules.All.Count(), Directory.GetFiles(_dictDir).Length);
+            }
+            finally
+            {
+                MapDiffCommand.ReplaceFileForTests.Value = null;
+                MapDiffCommand.PauseForTests.Value = null;
+            }
         }
     }
 
@@ -277,10 +304,10 @@ namespace LacertMCP.Tests.Cli
             FieldDictionaryLoader.ReloadCaches();
         }
 
-        private static FieldDictionaryEntry Wages(int? prefix)
+        private static FieldDictionaryEntry Wages(int? prefix, string source = FieldDictionaryLoader.SourceMapDiff)
             => new FieldDictionaryEntry("1040.w2.wages", "W-2 box 1 wages", "W-2", "1", FieldDictionaryLoader.KindDetail,
                 null, null, 11, 3, prefix, 1000, false, true, "amount", null, null, "TY2025 on TEST-PC, 2026-12-11",
-                FieldDictionaryLoader.SourceMapDiff, "10 - Wages, Salaries, Tips", "Wages, tips, other compensation");
+                source, "10 - Wages, Salaries, Tips", "Wages, tips, other compensation");
 
         [Fact]
         public async Task EntryWithoutPrefix_AcceptsASecondW2()
@@ -297,19 +324,21 @@ namespace LacertMCP.Tests.Cli
         }
 
         [Fact]
-        public async Task EntryLimitedToPrefix1_RefusesPrefix2_WithOneStoryInAllThreeTexts()
+        public async Task HandWrittenEntryLimitedToPrefix1_RefusesPrefix2_WithOneStoryInAllThreeTexts()
         {
             var db = new FakeDetailDb();
             db.For("ZZTEST3");
             var runner = new FakeDetailWriteRunner();
             using var mgr = NewEnabled(db, runner, _dir);
-            Map(Wages(1));
+            // Round 10 — only a hand-written entry keeps its Prefix on load.
+            Map(Wages(1, FieldDictionaryLoader.SourceManual));
 
             var ex = await Assert.ThrowsAsync<LacerteSDKError>(() => mgr.WriteDetail("ZZTEST3", SecondW2(), dryRun: true));
             Assert.Equal(SyntheticStatusCodes.UnknownFieldAccess, ex.StatusCode);
             Assert.Equal("UnknownFieldAccess", ex.StatusName);
             Assert.StartsWith("Detail row Series 11 Code 3 Prefix 2 Suffix 1000 is not in the verified field dictionary for module I, TY2024", ex.UserMessage);
             Assert.Contains("that entry is limited to Prefix 1", ex.UserMessage);
+            Assert.Contains("written by hand or shares its row with another entry", ex.UserMessage);
             Assert.Contains("'1040.w2.wages'", ex.UserMessage);
             Assert.StartsWith("Call lacerte_field_dictionary(module, taxYear)", ex.Remediation);
             Assert.Contains("lacerte-mcp map-diff record", ex.Remediation);

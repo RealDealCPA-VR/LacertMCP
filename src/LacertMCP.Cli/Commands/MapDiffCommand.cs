@@ -633,6 +633,7 @@ namespace LacertMCP.Cli.Commands
             }
             var path = FieldDictionaryLoader.FilePathFor(module, dir)!;
             var existing = new List<FieldDictionaryEntry>();
+            IReadOnlyList<string> unpinnedOnLoad = Array.Empty<string>();
             if (File.Exists(path))
             {
                 var parsed = FieldDictionaryLoader.ValidateFile(path, module, out var error);
@@ -642,6 +643,7 @@ namespace LacertMCP.Cli.Commands
                     return 1;
                 }
                 existing.AddRange(parsed.Entries);
+                unpinnedOnLoad = parsed.UnpinnedOnLoad;
             }
 
             var prior = existing.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
@@ -691,7 +693,16 @@ namespace LacertMCP.Cli.Commands
                 stderr.WriteLine($"Refusing to write: the new entry is invalid ({ex.Message}).");
                 return 1;
             }
-            WriteAtomically(path, text);
+            try
+            {
+                WriteAtomically(path, text);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                stderr.WriteLine($"Could not write {path}: {ex.Message.Trim()} The file was still in use after {WriteAttempts} tries over about 3 seconds " +
+                                 "(the server reloading it, or an antivirus scan, can hold it for a moment). Nothing was changed: run the same command again.");
+                return 1;
+            }
             FieldDictionaryLoader.ReloadCaches();
 
             var change = cell != null
@@ -717,6 +728,12 @@ namespace LacertMCP.Cli.Commands
             if (prior != null && entry.IsUnpinnedFormOf(prior))
             {
                 stdout.WriteLine($"  The earlier entry was limited to Prefix {prior.Prefix}; it now applies to every instance.");
+            }
+            foreach (var u in unpinnedOnLoad)
+            {
+                // Round 10 — entries recorded before v0.2.19 kept a Prefix; the file
+                // is written without it now.
+                stdout.WriteLine($"  Written for every instance of the form: {u}.");
             }
             if (alsoChanged != null && alsoChanged.Count > 0)
             {
@@ -942,18 +959,52 @@ namespace LacertMCP.Cli.Commands
             return i >= 0 ? s.Substring(0, i) : s;
         }
 
-        private static void WriteAtomically(string path, string text)
+        /// <summary>Round 10 — tries before a locked dictionary file is reported (about 3 s in all).</summary>
+        internal const int WriteAttempts = 5;
+
+        /// <summary>Test seam (per test flow): replaces the dictionary file with the new copy.</summary>
+        internal static readonly System.Threading.AsyncLocal<Action<string, string>?> ReplaceFileForTests = new System.Threading.AsyncLocal<Action<string, string>?>();
+
+        /// <summary>Test seam (per test flow): the pause between tries, in milliseconds.</summary>
+        internal static readonly System.Threading.AsyncLocal<Action<int>?> PauseForTests = new System.Threading.AsyncLocal<Action<int>?>();
+
+        /// <summary>
+        /// Writes the dictionary through a temp file. Round 10: on the PC the first
+        /// `record --replace` failed with "Unable to remove the file to be replaced"
+        /// (the running server reloading the file, or an antivirus scan, held it for
+        /// a moment) and the second identical run worked, so a lock is retried
+        /// <see cref="WriteAttempts"/> times with a growing pause before it is thrown.
+        /// </summary>
+        internal static void WriteAtomically(string path, string text)
         {
             var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
             try
             {
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        if (File.Exists(path))
+                        {
+                            var replace = ReplaceFileForTests.Value;
+                            if (replace != null) replace(tmp, path);
+                            else File.Replace(tmp, path, null);
+                        }
+                        else File.Move(tmp, path);
+                        return;
+                    }
+                    catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < WriteAttempts)
+                    {
+                        var pause = PauseForTests.Value;
+                        if (pause != null) pause(200 * attempt);
+                        else System.Threading.Thread.Sleep(200 * attempt);
+                    }
+                }
             }
             finally
             {
-                if (File.Exists(tmp)) File.Delete(tmp);
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { /* a leftover temp file is harmless */ }
             }
         }
     }

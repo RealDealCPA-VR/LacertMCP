@@ -994,4 +994,28 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 
 **Unverified (no Lacerte here):** that the Prefix means the instance for every repeating detail screen (seen for the W-2 only); that the second W-2 written with Prefix 2 shows in Lacerte as a separate W-2; that `update` keeps `LACERTE_LIVE_DETAIL_WRITES=1`.
 
+## 2026-12-11 — Round 10: a dry run doesn't use up the idempotency key; the loader reads a recorded Prefix as unset; `record` retries a locked file
+
+**Context:** the v0.2.19 retry on the office PC stopped at brief Stage 5.7; nothing was written.
+- The brief said one `idempotencyKey`, dry run first, then for real. P18 had put `dryRun` in the payload fingerprint and cached the dry run, so the real call with the same key and arguments got 9102 (the entry was 6 s old). The brief's "do not retry with a new key" then stopped the run, though a 9102 is refused before anything is written.
+- `update` runs the CLI already installed. The first update to v0.2.19 was merged by v0.2.18's FieldDictionaryMerge, which has no Unpin, so `1040.w2.wages` kept `"prefix": 1`. The operator fixed this PC with `record --replace`; other PCs would hit it too.
+- `map-diff record --replace` died with an unhandled `IOException` ("Unable to remove the file to be replaced") in `File.Replace`; the second identical run worked.
+
+**Chosen:**
+- **A dry run stays out of the idempotency cache** (`LacerteSessionManager.CacheKeyFor`): no lookup, no store, no 9102, for WriteField, WriteDetail and CreateClient, in both modes. The key still serializes same-key calls. The real call's fingerprint is built with `dryRun: false`, so a real write replays only a real write, as P18 meant.
+  - A dry-run entry an older version cached for the same call (the cache survives restarts for 24 h) is dropped when the real call arrives, and the real call runs ("Idempotency.dryRunEntryDropped" in the wire log).
+  - The bulk tools' notes, the workflow prompts, INSTRUCTION_MANUAL and SKILL.md no longer require a different prefix for the commit pass; the `-preview` convention still works.
+  - Brief 5.7 names one key for both calls, and a 9102 allows one retry with a new key once the client's rows are checked unchanged.
+- **The loader reads a `map-diff` detail entry's Prefix as unset** (`FieldDictionaryLoader.Parse` → `UnpinRecordedInstances`), whichever CLI wrote or merged the file, unless another detail entry maps the same Series/Code/Suffix for overlapping years. `manual` entries keep theirs. `FieldDictionaryFile` gives `UnpinnedOnLoad` (reported by `update` and by `record`, which then writes the file without the Prefix) and `AsWritten`.
+  - The update merge keeps a recorded entry limited to its Prefix when the release already maps the row for every instance (round 9's behaviour), from `AsWritten`; round 9's `Unpin` is gone.
+  - The detail 9012 near miss no longer says "update to v0.2.19"; it says the entry was written by hand or shares its row.
+- **`record` retries a locked dictionary file** 5 times (200, 400, 600, 800 ms), then prints "Could not write …: … Nothing was changed: run the same command again." and exits 1. Output is printed only after the write.
+
+**Rejected:**
+- Leaving `dryRun` out of the fingerprint and keeping dry runs in the cache: the cached dry-run result would then replay as the real write (the P18 hazard) unless every replay checked which kind was cached; not storing them is simpler.
+- Running the merge from the new CLI after the swap: it would fix later updates, but not a PC that has already updated with the old merge; reading the Prefix as unset at load covers both.
+- Retrying in `record` forever, or deleting the target file first (not atomic).
+
+**Unverified (no Lacerte here):** the same-key dry run → real write on the PC; that the Prefix-2 W-2 shows in Lacerte as a second W-2 (still outstanding from round 9).
+
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.

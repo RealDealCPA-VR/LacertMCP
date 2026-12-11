@@ -370,9 +370,10 @@ namespace LacertMCP.Tests.Prompts
             // The commit prefix appears quote-delimited (the closing quote
             // distinguishes it from the preview prefix's leading substring).
             Assert.Contains("\"bulk-<batchId>\"", text);
-            // The rationale must be spelled out (dryRun in the fingerprint;
-            // shared key across dry-run + real write throws 9102).
-            Assert.Contains("DIFFERENT prefix", text);
+            // Round 10 — a dry run is not stored under its key, so the commit
+            // could reuse the preview prefix; the prompt says so.
+            Assert.Contains("a dry run is not stored under its key", text);
+            Assert.DoesNotContain("DIFFERENT prefix", text);
             Assert.Contains("9102", text);
             // Stale pre-P18 claims must be gone: previewed rows are NOT
             // skipped, and the commit must NOT reuse the preview prefix.

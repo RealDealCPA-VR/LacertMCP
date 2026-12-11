@@ -1739,12 +1739,18 @@ namespace LacertMCP.Server.Session
                 // SILENT cached replay: Success returned, the wire never
                 // fired, and the new-context write never landed. Same key +
                 // same args + different context now surfaces 9102.
-                string payload = string.IsNullOrEmpty(idempotencyKey)
+                // Round 10 — a dry run never enters the cache (see CacheKeyFor).
+                var cacheKey = CacheKeyFor(idempotencyKey, dryRun);
+                string payload = string.IsNullOrEmpty(cacheKey)
                     ? string.Empty
                     : BuildPayload("WriteField", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
-                        table, clientNumber, field, value, subClientId, stateAbbrev, dryRun);
+                        table, clientNumber, field, value, subClientId, stateAbbrev, false);
+                string dryRunPayload = string.IsNullOrEmpty(cacheKey)
+                    ? string.Empty
+                    : BuildPayload("WriteField", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
+                        table, clientNumber, field, value, subClientId, stateAbbrev, true);
 
-                if (TryReplayIdempotent(idempotencyKey, payload, out int cached))
+                if (TryReplayIdempotent(cacheKey, payload, out int cached, dryRunPayload))
                 {
                     return cached;
                 }
@@ -1899,7 +1905,7 @@ namespace LacertMCP.Server.Session
                 // stays uncached so the retry actually executes.
                 if (result == StatusCodes.Success)
                 {
-                    StoreIdempotent(idempotencyKey, payload, result);
+                    StoreIdempotent(cacheKey, payload, result);
                 }
                 // R7-01 — the live bridge RETURNS non-Success TAPIStatus ints
                 // instead of throwing (the sim throws). Raise them here so
@@ -2066,12 +2072,18 @@ namespace LacertMCP.Server.Session
                 // P18 — dryRun in the fingerprint; see WriteField for context.
                 // R6-03 — session context triple in the fingerprint; see
                 // WriteField for the silent-cross-context-replay rationale.
-                string payload = string.IsNullOrEmpty(idempotencyKey)
+                // Round 10 — a dry run never enters the cache (see CacheKeyFor).
+                var cacheKey = CacheKeyFor(idempotencyKey, dryRun);
+                string payload = string.IsNullOrEmpty(cacheKey)
                     ? string.Empty
                     : BuildPayload("WriteDetail", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
-                        clientNumber, row, replaceIndex, dryRun);
+                        clientNumber, row, replaceIndex, false);
+                string dryRunPayload = string.IsNullOrEmpty(cacheKey)
+                    ? string.Empty
+                    : BuildPayload("WriteDetail", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
+                        clientNumber, row, replaceIndex, true);
 
-                if (TryReplayIdempotent(idempotencyKey, payload, out int cached))
+                if (TryReplayIdempotent(cacheKey, payload, out int cached, dryRunPayload))
                 {
                     if (cached == SyntheticStatusCodes.WriteNotVerified)
                     {
@@ -2176,7 +2188,7 @@ namespace LacertMCP.Server.Session
                                 // "may have landed" result instead; the replay
                                 // above tells the caller to check the rows and
                                 // use a NEW key only if the row is missing.
-                                StoreIdempotent(idempotencyKey, payload, SyntheticStatusCodes.WriteNotVerified);
+                                StoreIdempotent(cacheKey, payload, SyntheticStatusCodes.WriteNotVerified);
                                 throw;
                             }
                             outcome = committed;
@@ -2236,7 +2248,7 @@ namespace LacertMCP.Server.Session
                 // sticky for 24h and the retry could never succeed).
                 if (result == StatusCodes.Success)
                 {
-                    StoreIdempotent(idempotencyKey, payload, result);
+                    StoreIdempotent(cacheKey, payload, result);
                 }
                 // R7-01 — see WriteField.
                 ThrowIfWriteFailed(result, "WriteDetail", new Dictionary<string, object?>
@@ -2311,12 +2323,18 @@ namespace LacertMCP.Server.Session
                 // the worst of the three: same key across modules replayed
                 // the module-I result and no client was ever created in
                 // module C.
-                string payload = string.IsNullOrEmpty(idempotencyKey)
+                // Round 10 — a dry run never enters the cache (see CacheKeyFor).
+                var cacheKey = CacheKeyFor(idempotencyKey, dryRun);
+                string payload = string.IsNullOrEmpty(cacheKey)
                     ? string.Empty
                     : BuildPayload("CreateClient", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
-                        args, dryRun);
+                        args, false);
+                string dryRunPayload = string.IsNullOrEmpty(cacheKey)
+                    ? string.Empty
+                    : BuildPayload("CreateClient", ctx.DataPath, ctx.Year, ctx.Module.ToString(),
+                        args, true);
 
-                if (TryReplayIdempotent(idempotencyKey, payload, out CreateClientResult cached))
+                if (TryReplayIdempotent(cacheKey, payload, out CreateClientResult cached, dryRunPayload))
                 {
                     return cached;
                 }
@@ -2443,7 +2461,7 @@ namespace LacertMCP.Server.Session
                 // caching it made the failure sticky under the key for 24h.
                 if (result.Status == StatusCodes.Success)
                 {
-                    StoreIdempotent(idempotencyKey, payload, result);
+                    StoreIdempotent(cacheKey, payload, result);
                 }
                 else
                 {
@@ -3125,7 +3143,16 @@ namespace LacertMCP.Server.Session
             }
         }
 
-        private bool TryReplayIdempotent<T>(string? key, string payload, out T cached)
+        /// <summary>
+        /// Round 10 — the key a write uses in the idempotency cache: none for a dry
+        /// run. A dry run has no side effect to protect, and caching it used up the
+        /// key: the real call with the same key and arguments differed only in
+        /// <c>dryRun</c>, so it was refused with 9102 (the v0.2.19 run, brief
+        /// Stage 5.7). The key still serializes concurrent same-key calls.
+        /// </summary>
+        internal static string? CacheKeyFor(string? idempotencyKey, bool dryRun) => dryRun ? null : idempotencyKey;
+
+        private bool TryReplayIdempotent<T>(string? key, string payload, out T cached, string? dryRunPayload = null)
         {
             cached = default!;
             if (string.IsNullOrEmpty(key)) return false;
@@ -3151,6 +3178,21 @@ namespace LacertMCP.Server.Session
                     }
                     catch { /* logging is best-effort */ }
                     EvictIdempotencyEntry(key!);
+                    return false;
+                }
+                if (!string.IsNullOrEmpty(dryRunPayload) && entry.PayloadFingerprint == dryRunPayload)
+                {
+                    // Round 10 — a dry run of exactly this call, cached by v0.2.19 or
+                    // earlier (the cache survives restarts). Nothing was written
+                    // under the key: drop it and run the real call.
+                    try
+                    {
+                        WireLog.RecordSync<bool>("Idempotency.dryRunEntryDropped", new { key }, () => true);
+                    }
+                    catch { /* logging is best-effort */ }
+                    EvictIdempotencyEntry(key!);
+                    try { LacertMCP.Server.Diagnostics.StatsRegistry.BumpIdempotencyMiss(); }
+                    catch { /* never poison */ }
                     return false;
                 }
                 if (entry.PayloadFingerprint == payload)
@@ -3880,6 +3922,12 @@ namespace LacertMCP.Server.Session
                     DateTimeOffset.UtcNow - IdempotencyTtl - TimeSpan.FromSeconds(1));
             }
         }
+        /// <summary>Round 10 — the fingerprint a write builds, for seeding an older version's cache entry.</summary>
+        internal string BuildPayloadForTest(string op, params object?[] args) => BuildPayload(op, args);
+
+        internal void SeedIdempotencyEntryForTest(string key, string fingerprint, object? result)
+            => _idempotencyCache[key] = new IdempotencyCacheEntry(fingerprint, result, DateTimeOffset.UtcNow);
+
         internal void SeedIdempotencyEntryForTest(string key, DateTimeOffset createdAt)
         {
             _idempotencyCache[key] = new IdempotencyCacheEntry(

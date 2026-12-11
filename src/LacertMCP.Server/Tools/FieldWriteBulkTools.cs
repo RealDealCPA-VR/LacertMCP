@@ -147,7 +147,7 @@ namespace LacertMCP.Server.Tools
             [Description("Optional - validates that the active session context's readOnly flag matches this value before iterating. Null skips the check.")] bool? readOnly = null,
             [Description("If true, run the full validation + access-map gate per entry then roll back without persisting. Each row returns its would-be TAPIStatus.")] bool dryRun = false,
             [Description("If true, a failed row records its error and the loop continues to the next entry. If false (default), the loop stops at the first failure and remaining entries are marked skipped (matches the canonical bulk-write prompt's stop-on-first-error posture).")] bool continueOnError = false,
-            [Description("STRONGLY RECOMMENDED for any write that could be retried. Pass a stable string keyed on op+target+intent; the server uses it as a per-row prefix ('{prefix}-{index}-{clientNumber}-{field}' — per-row keys are POSITIONAL, so a retry must resubmit the same entries[] in the same order) so a retry of the whole batch replays succeeded rows from cache and re-executes failed/skipped rows. Without a prefix, an MCP transport retry will re-execute every row including the ones that already succeeded. Same prefix + same per-row payload: cached replay (idempotent for 24h). Same prefix + different payload: 9102 IdempotencyConflict for that row only. NOTE: dry-run results are also cached (dryRun is part of the fingerprint) — use a DIFFERENT prefix for the preview pass ('bulk-<batchId>-preview') than the commit pass ('bulk-<batchId>') or the commit fails with 9102.")] string? idempotencyKey = null,
+            [Description("STRONGLY RECOMMENDED for any write that could be retried. Pass a stable string keyed on op+target+intent; the server uses it as a per-row prefix ('{prefix}-{index}-{clientNumber}-{field}' — per-row keys are POSITIONAL, so a retry must resubmit the same entries[] in the same order) so a retry of the whole batch replays succeeded rows from cache and re-executes failed/skipped rows. Without a prefix, an MCP transport retry will re-execute every row including the ones that already succeeded. Same prefix + same per-row payload: cached replay (idempotent for 24h). Same prefix + different payload: 9102 IdempotencyConflict for that row only. NOTE: dry runs are not stored under the key (since v0.2.20), so the preview and the commit may use the same prefix; only real writes replay.")] string? idempotencyKey = null,
             // P17-008 — optional cross-check that catches LLM-vs-operator
             // intent drift BEFORE any row runs. The operator's prompt may
             // say "write to exactly 47 NY clients" — passing expectedCount=47
@@ -467,11 +467,9 @@ namespace LacertMCP.Server.Tools
                         note = canResume
                             ? "Resubmit the same entries[] (same order — per-row keys are positional) with the same idempotencyKey: succeeded rows replay from cache, failed/skipped rows re-execute. Do NOT slice or reorder entries[] — that breaks the positional key alignment, loses the cache replay, and loses the audit envelope."
                             : (dryRun
-                                // R6-02 — post-P18, dry-run results ARE
-                                // cached (dryRun is in the fingerprint), so
-                                // the commit pass MUST use a different
-                                // prefix or every previewed row 9102s.
-                                ? "Dry-run results ARE stored in the idempotency cache (dryRun is part of the payload fingerprint), so the commit pass MUST use a DIFFERENT idempotencyKey prefix than this preview pass — reusing the preview prefix fails every previewed row with 9102 IdempotencyConflict. Convention: preview with 'bulk-<batchId>-preview', then commit with dryRun=false and prefix 'bulk-<batchId>'."
+                                // Round 10 — dry runs are no longer cached
+                                // (LacerteSessionManager.CacheKeyFor).
+                                ? "A dry run is not stored under the idempotency key (since v0.2.20), so the commit pass may use the same prefix as this preview pass (or a new one); only real writes replay."
                                 : "No idempotencyKey was supplied, so a resubmit would re-execute every row including the ones that already succeeded. Re-run the batch with an idempotencyKey prefix to enable safe retries on future failures."),
                         replayedRowsCount = successCount,
                         retryRowsCount = errorCount + skippedCount,

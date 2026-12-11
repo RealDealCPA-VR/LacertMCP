@@ -195,14 +195,27 @@ namespace LacertMCP.Server.Schema
     /// <summary>One module's parsed dictionary file.</summary>
     public sealed class FieldDictionaryFile
     {
-        public FieldDictionaryFile(char module, IReadOnlyList<FieldDictionaryEntry> entries)
+        public FieldDictionaryFile(char module, IReadOnlyList<FieldDictionaryEntry> entries, IReadOnlyList<string>? unpinnedOnLoad = null,
+            IReadOnlyList<FieldDictionaryEntry>? asWritten = null)
         {
             Module = module;
             Entries = entries;
+            UnpinnedOnLoad = unpinnedOnLoad ?? Array.Empty<string>();
+            AsWritten = asWritten ?? entries;
         }
 
         public char Module { get; }
         public IReadOnlyList<FieldDictionaryEntry> Entries { get; }
+
+        /// <summary>
+        /// Round 10 — map-diff detail entries the file lists with a Prefix, read as
+        /// applying to every instance ("1040.w2.wages (was Prefix 1)"); see
+        /// <see cref="FieldDictionaryLoader.Parse"/>.
+        /// </summary>
+        public IReadOnlyList<string> UnpinnedOnLoad { get; }
+
+        /// <summary>The entries exactly as the file lists them (Prefixes included).</summary>
+        public IReadOnlyList<FieldDictionaryEntry> AsWritten { get; }
     }
 
     /// <summary>Cached result of loading one module's dictionary from disk.</summary>
@@ -496,8 +509,43 @@ namespace LacertMCP.Server.Schema
                     entries.Add(entry);
                     index++;
                 }
-                return new FieldDictionaryFile(module, entries);
+                var unpinned = new List<string>();
+                return new FieldDictionaryFile(module, UnpinRecordedInstances(entries, unpinned), unpinned, entries);
             }
+        }
+
+        /// <summary>
+        /// Round 10 — a detail entry `map-diff record` wrote before v0.2.19 kept the
+        /// Prefix of the instance typed (W-2 #1), so the server refused a second W-2
+        /// (9012). `update` runs the CLI already installed, so v0.2.19's fix in the
+        /// update merge never ran on the first update to it. The Prefix is the
+        /// form's instance number: a <c>map-diff</c> detail entry's Prefix is read as
+        /// unset here, so every reader (server, record, update) sees the entry for
+        /// every instance, whichever version wrote the file. It stays when another
+        /// detail entry maps the same Series/Code/Suffix for overlapping years (the
+        /// two would collide). A hand-written (<c>manual</c>) entry keeps its Prefix.
+        /// </summary>
+        internal static IReadOnlyList<FieldDictionaryEntry> UnpinRecordedInstances(IReadOnlyList<FieldDictionaryEntry> entries, List<string> unpinned)
+        {
+            var result = new List<FieldDictionaryEntry>(entries.Count);
+            foreach (var e in entries)
+            {
+                if (e.IsField || !e.Prefix.HasValue || !string.Equals(e.Source, SourceMapDiff, StringComparison.Ordinal))
+                {
+                    result.Add(e);
+                    continue;
+                }
+                var shared = entries.Any(x => !ReferenceEquals(x, e) && !x.IsField
+                    && x.Series == e.Series && x.Code == e.Code && x.Suffix == e.Suffix && YearsOverlap(x, e));
+                if (shared)
+                {
+                    result.Add(e);
+                    continue;
+                }
+                unpinned.Add(e.Id + " (was Prefix " + e.Prefix.Value.ToString(CultureInfo.InvariantCulture) + ")");
+                result.Add(e.WithoutPrefix());
+            }
+            return result;
         }
 
         /// <summary>True when the two entries' tax-year scopes intersect (an empty list means every year).</summary>

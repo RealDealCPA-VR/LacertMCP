@@ -953,7 +953,7 @@ namespace LacertMCP.Server.Session
                     + " as '" + near.Id + "' (" + near.DescribeTarget()
                     + (near.TaxYears.Count > 0 ? ", TY" + string.Join(",", near.TaxYears) : "") + "), which this row doesn't match"
                     + (near.Prefix.HasValue ? ": that entry is limited to Prefix " + near.Prefix.Value.ToString(CultureInfo.InvariantCulture)
-                        + " (the Prefix is the form's instance number; `lacerte-mcp update` to v0.2.19 or later, or recording it again with `map-diff record`, makes it apply to every instance)" : "")
+                        + " (the Prefix is the form's instance number; since v0.2.20 an entry `map-diff record` wrote applies to every instance, but this one was written by hand or shares its row with another entry)" : "")
                     + ".";
             }
 

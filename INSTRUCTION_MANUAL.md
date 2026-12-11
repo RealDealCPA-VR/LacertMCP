@@ -568,7 +568,7 @@ Fans out N field writes through one MCP call. Iterates the same `WriteField` cho
 - Optional: `dryRun: bool = false`, `continueOnError: bool = false`, `idempotencyKey: string?` (used as a prefix; per-row key becomes `"{prefix}-{index}-{clientNumber}-{field}"` — **positional**, so a batch retry must resubmit the same `entries[]` in the same order; repeated client+field pairs in one batch never alias).
 - Limits: entries capped at 500 by default (override via `LACERTE_BULK_WRITE_MAX`); exceeding the cap throws `9020 BulkBatchTooLarge` before any row runs. Honors MCP cancellation between rows (partial envelope with `stoppedEarly: true` + `processedCount`).
 
-> **Preview/commit prefixes:** dry-run results ARE stored in the idempotency cache (`dryRun` is part of the fingerprint), so the commit pass MUST use a different prefix than the preview pass. Convention: preview with `bulk-<batchId>-preview`, commit with `bulk-<batchId>`. Reusing the preview prefix on the commit fails every previewed row with `9102 IdempotencyConflict`. The envelope's `recoveryHint` repeats this after a dry-run pass.
+> **Preview/commit prefixes:** since v0.2.20 a dry run is not stored in the idempotency cache, so the commit pass may use the same prefix as the preview pass, or a different one (the `bulk-<batchId>-preview` / `bulk-<batchId>` convention still works). Only real writes replay. (Up to v0.2.19 dry runs were cached and a shared prefix failed the commit with `9102 IdempotencyConflict` before anything was written.)
 
 #### `lacerte_detail_write_bulk`
 
@@ -1185,7 +1185,7 @@ Prefer the `lacerte_field_write_bulk` prompt. Manual version:
      } }
    ```
 5. **Inspect `perItem[]`.** If any row's `success` is false (or `statusCode` non-Success), STOP. Report the failed clientNumber + structured error.
-6. **Real write.** Same call shape with the full `entries` array, `dryRun: false`, and a **different** `idempotencyKey` prefix (`"addr-batch-2024-q4"`, dropping the `-preview` suffix). This is mandatory, not stylistic: `dryRun` is part of every row's payload fingerprint and dry-run results ARE cached, so reusing the preview prefix makes the commit's first previewed row throw `9102 IdempotencyConflict` — and with `continueOnError: false` the whole real write stops at row 0. Previewed rows are NOT skipped on the commit; every row in the commit array is written for real.
+6. **Real write.** Same call shape with the full `entries` array, `dryRun: false`, and the commit prefix (`"addr-batch-2024-q4"`, dropping the `-preview` suffix; since v0.2.20 the preview's prefix would work too, because a dry run is not cached). Previewed rows are NOT skipped on the commit; every row in the commit array is written for real.
 7. **Verify a sample.** Pick 3 random successful rows from `perItem[]` and call `lacerte_client_read` for each; confirm the new value. To RETRY a failed commit, reuse the **same** commit prefix — succeeded rows replay from cache; failed/skipped rows re-execute.
 
 ### Workflow C — Reviewing e-file status across your firm
@@ -1349,7 +1349,7 @@ Source: `src/LacertMCP.Server/Errors/SyntheticStatusCodes.cs`.
 | 9028 | ClientOpenInLacerte | preflight | Lacerte's lock file for the client (`{client}.{module}L{year digit}`, e.g. `ZZTEST3.IL5`) is next to the data: the client is open in Lacerte. Nothing was written (dry run included). | Ask the operator to close the client in Lacerte, then retry. If no one has it open, the operator opens and closes it once in Lacerte. Never delete Lacerte's files. |
 | 9025 | ClientCreateDisabled | preflight | A real live `lacerte_client_create` / `lacerte_client_create_bulk` while the server runs without `LACERTE_ALLOW_SDK_CREATE=1`. Nothing reached Lacerte. On TY2025 the clients the SDK created did not show in Lacerte and cannot be removed. | Ask the operator to create the client in Lacerte by hand, then `lacerte_client_find`. Do not retry. Set `LACERTE_ALLOW_SDK_CREATE=1` (and restart) only once Intuit says how to create a usable client. |
 | 9101 | ReAuthRequired | auth | 24h Intuit auth ticket expired (reactive detection — NotSignedIn slipped past the proactive probe). | Run `lacerte-mcp login`. |
-| 9102 | IdempotencyConflict | auth | Same idempotency key reused with a different payload fingerprint — different args, a flipped `dryRun`, or a `lacerte_set_context` switch of dataPath/taxYear/module (the context triple is part of the fingerprint). | Pick a fresh key (e.g. the `-preview`/commit prefix convention), or replay the original payload byte-for-byte in the original context. |
+| 9102 | IdempotencyConflict | auth | Same idempotency key reused with a different payload fingerprint — different args, or a `lacerte_set_context` switch of dataPath/taxYear/module (the context triple is part of the fingerprint). Refused before anything is written. Since v0.2.20 a dry run neither stores nor conflicts with a key (before, a dry run followed by the real call under one key gave 9102). | Pick a fresh key, or replay the original payload byte-for-byte in the original context. |
 | 9103 | InvalidAppId | auth | Supplied AppID failed bridge-boundary shape check. | Re-run `lacerte-mcp unregister` then `lacerte-mcp register`; or fix the `LACERTE_APPID` env var. |
 | 9201 | BridgeUnavailable | bridge | Live mode requested but the .NET/COM bridge process didn't start or crashed. | Confirm Windows + SDK installed. Enable `LACERTE_DEBUG_WIRE=1`, restart, reproduce; grep the log for `cid`. |
 | 9202 | SimulationOnly | bridge | Op available in simulation mode only; its live path is not wired yet (pre-TY21 row-number writes; detail-row writes, which the SDK performs only via its ODBC driver). | Run in simulation mode, or do the step in Lacerte; `context.reason` names the gap. |
@@ -1518,7 +1518,7 @@ Default 30-second cadence; disable with `LACERTE_HEARTBEAT_SECONDS=0`.
 - **Replay:** same key + same fingerprint → cached result (across restarts too); same key + different fingerprint → `9102 IdempotencyConflict`.
 - **Conflict envelope:** the SHA-256 prefix is hidden by default (P17-007) to prevent brute-force oracle attacks on small payloads; revealed only under `LACERTE_DEBUG_WIRE=1`.
 - **Bulk per-row keys:** positional — `{prefix}-{index}-{clientNumber}-{field}` (field bulk), `{prefix}-{index}-{clientNumber}-{series}-{code}` (detail bulk), `{prefix}-{index}-{clientId}` (create bulk). A batch retry must resubmit the same `entries[]` in the same order.
-- **Preview/commit convention:** dry-run pass uses `bulk-<batchId>-preview`, commit uses `bulk-<batchId>` — a shared key across `dryRun` values throws `9102`.
+- **Preview/commit convention:** dry-run pass `bulk-<batchId>-preview`, commit `bulk-<batchId>`. Since v0.2.20 a dry run isn't cached, so one shared key works too.
 
 ### AutoReconnect
 

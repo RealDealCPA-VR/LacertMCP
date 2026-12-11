@@ -129,11 +129,26 @@ namespace LacertMCP.Cli.Update
                     }
                     if (release.Any(r => r.TargetKey == e.TargetKey && FieldDictionaryLoader.YearsOverlap(r, e)))
                     {
+                        // Round 10 — a recorded entry the loader read for every instance
+                        // clashes with a release entry that already maps every instance:
+                        // keep this PC's entry as written, limited to its Prefix (the
+                        // loader keeps a Prefix when two entries share the row).
+                        var written = installed.AsWritten.FirstOrDefault(w => string.Equals(w.Id, e.Id, StringComparison.OrdinalIgnoreCase));
+                        if (written != null && written.Prefix.HasValue && !e.Prefix.HasValue
+                            && !release.Any(r => r.TargetKey == written.TargetKey && FieldDictionaryLoader.YearsOverlap(r, written)))
+                        {
+                            merged.Add(written);
+                            added++;
+                            continue;
+                        }
                         conflicts.Add($"{e.Id} ({name}: the release maps the same cell under another id)");
                         sideCopies.Add(e);
                         continue;
                     }
-                    merged.Add(Unpin(e, release, installed.Entries, unpinned));
+                    merged.Add(e);
+                    // Round 10 — the loader already read a recorded entry's Prefix as
+                    // unset; say so, since the file written now drops it.
+                    unpinned.AddRange(installed.UnpinnedOnLoad.Where(u => u.StartsWith(e.Id + " (", StringComparison.OrdinalIgnoreCase)));
                     added++;
                 }
                 if (sideCopies.Count > 0)
@@ -161,24 +176,7 @@ namespace LacertMCP.Cli.Update
             return new FieldDictionaryMergeResult(kept, superseded, conflicts, unreadable, sideFiles, unpinned);
         }
 
-        /// <summary>
-        /// Round 9 — a detail entry <c>map-diff record</c> wrote before v0.2.19 kept the
-        /// Prefix of the instance typed (W-2 #1), so the server refused a second W-2
-        /// (9012). The Prefix is the form's instance number: drop it, unless another
-        /// entry already maps the same row for every instance (the loader would reject
-        /// the file). Hand-written entries keep their Prefix.
-        /// </summary>
-        private static FieldDictionaryEntry Unpin(FieldDictionaryEntry e, IReadOnlyList<FieldDictionaryEntry> release,
-            IReadOnlyList<FieldDictionaryEntry> installed, List<string> unpinned)
-        {
-            if (e.IsField || !e.Prefix.HasValue || !string.Equals(e.Source, FieldDictionaryLoader.SourceMapDiff, StringComparison.Ordinal)) return e;
-            var open = e.WithoutPrefix();
-            var clash = release.Concat(installed.Where(x => !ReferenceEquals(x, e)))
-                .Any(x => x.TargetKey == open.TargetKey && FieldDictionaryLoader.YearsOverlap(x, open));
-            if (clash) return e;
-            unpinned.Add(e.Id + " (was Prefix " + e.Prefix.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
-            return open;
-        }
+
 
         private static string YearsText(FieldDictionaryEntry e)
             => e.TaxYears.Count == 0 ? "all years" : "TY" + string.Join("/", e.TaxYears.OrderBy(y => y));

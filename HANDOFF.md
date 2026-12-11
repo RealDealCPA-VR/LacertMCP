@@ -1,5 +1,33 @@
 # Handoff State
 
+## Last Session Summary (2026-12-11, round 10) — a dry run doesn't use up the idempotency key; the loader reads a recorded Prefix as unset; `record` retries a locked file (released as v0.2.20 on 2026-12-11)
+
+- v0.2.19 (round 9, 2d1ca19) was released and run on the office PC. Stage 5.7 stopped: the real call under the dry run's key got 9102, nothing was written. The operator pasted a 3-item fix list; item 1 was the blocker. Built on master and released as v0.2.20 on the operator's go-ahead.
+- **Dry runs stay out of the idempotency cache** (`Session/LacerteSessionManager.cs`):
+  - `CacheKeyFor(key, dryRun)` is null for a dry run, at WriteField, WriteDetail and CreateClient. A dry run neither replays, stores nor conflicts; the key still serializes same-key calls.
+  - The fingerprint is built with `dryRun: false`. `TryReplayIdempotent` takes the same call's dry-run fingerprint and drops an entry an older version cached for it (wire log "Idempotency.dryRunEntryDropped"), so the real call runs.
+  - Test hooks: `BuildPayloadForTest`, `SeedIdempotencyEntryForTest(key, fingerprint, result)`.
+  - The bulk tools' key notes and `recoveryHint`s, WorkflowPrompts, INSTRUCTION_MANUAL, SKILL.md (re-upload wherever installed) and README troubleshooting ("A write after a dry run returns 9102") say one key may serve both passes.
+- **Recorded Prefix read as unset** (`Schema/FieldDictionary/FieldDictionaryLoader.cs`):
+  - `Parse` → `UnpinRecordedInstances` drops the Prefix of `source: map-diff` detail entries unless another detail entry maps the same Series/Code/Suffix for overlapping years. `manual` entries keep theirs.
+  - `FieldDictionaryFile.UnpinnedOnLoad` ("id (was Prefix N)") and `AsWritten`.
+  - `Cli/Update/FieldDictionaryMerge.cs`: round 9's `Unpin` is gone. `Unpinned` comes from the loader. An entry whose unset form clashes with a release entry is kept as written (pinned) from `AsWritten`.
+  - `MapDiffCommand.RunRecord` prints "Written for every instance of the form: …" for entries the loader unpinned; the file is written without them.
+  - The detail 9012 near miss says the entry "was written by hand or shares its row with another entry".
+- **`record` and a locked file** (`Cli/Commands/MapDiffCommand.cs`): `WriteAtomically` (now internal) retries `File.Replace` 5 times (200–800 ms; `WriteAttempts`), then RunRecord prints "Could not write …: … Nothing was changed: run the same command again." and exits 1. Seams `ReplaceFileForTests` / `PauseForTests` are AsyncLocal.
+- **Docs:** brief 5.7 (one key for both calls; a 9102 allows one retry with a new key once the rows are unchanged); PC prompt rewritten for round 10; FieldDictionary README; README status v0.2.20 and the map-diff row; DECISIONS "Round 10"; REGRESSION_CHECKLIST "Round-10 live items"; Todo.
+- **Tests:** new `Cli/Round10Tests.cs` (dry run then real under one key: sim detail, sim create, live Prefix-2 W-2, bulk detail with one prefix; an older version's cached dry run dropped; loader unpinning, manual and shared rows kept; the PC's Prefix-1 dictionary accepts Prefix 2; merge reports the unpinning; lock retried and given up). Round-9 tests updated (record's new line; the 9012 refusal now uses a `manual` entry); `WorkflowPromptsTests` expects the new wording; `MapDiffRound9Tests` has the record-locked end-to-end check.
+- **Not verified (no Lacerte here):** the same-key dry run → real write on the PC; the second W-2 in Lacerte.
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 10) on the Lacerte PC.
+  2. Then work the report: REGRESSION_CHECKLIST "Round-10 live items (v0.2.20…)".
+
+### Verify Before Continuing (round 10)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2683 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 9) — a detail entry covers every instance of the form; one story in the detail-row 9012; startup settings kept (released as v0.2.19 on 2026-12-11)
 
 - v0.2.18 (round 8, d67a528) was released and run on the office PC. `map-diff record --code 11:3` added `1040.w2.wages` with `"prefix": 1`, and Stage 5.7's second W-2 (Prefix 2, dry run) was refused with 9012; nothing was written. The operator pasted a 6-item fix list; item 1 was the blocker. Built on master and released as v0.2.19 on the operator's go-ahead.

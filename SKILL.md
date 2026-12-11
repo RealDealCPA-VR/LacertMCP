@@ -292,7 +292,7 @@ The direct-write recipes below (`lacerte_field_write`, the bulk tools) are for c
 3. Inspect `perItem` + `firstFailure` + `recoveryHint`.
 4. `lacerte_field_write_bulk(table, entries, dryRun: false, idempotencyKey: "sweep-2026-q1-zip-COMMIT")` to commit.
 
-A **different** `idempotencyKey` prefix for the real run than the dry-run is MANDATORY, not stylistic: `dryRun` is part of every row's payload fingerprint and dry-run results ARE cached, so reusing the preview prefix on the commit throws `9102 IdempotencyConflict` on the first previewed row (and with `continueOnError: false` the whole real write stops at row 0). Convention: `<batch>-preview` for the dry-run pass, `<batch>` for the commit. To RETRY a failed commit, reuse the SAME commit prefix — succeeded rows replay from cache, failed/skipped rows re-execute.
+A dry run is not stored under the `idempotencyKey` (since v0.2.20), so the real run may reuse the dry run's prefix or use its own (`<batch>-preview` for the dry run, `<batch>` for the commit still works). To RETRY a failed commit, reuse the SAME commit prefix — succeeded rows replay from cache, failed/skipped rows re-execute.
 
 ### Review EF status
 
@@ -352,7 +352,7 @@ Every write tool accepts `idempotencyKey?: string`. STRONGLY pass one for any wr
 - **Only Success results are cached.** A failed write (e.g. live `DBFNotAccessable (2)` while the return is open in the Lacerte UI) is never stored — close the file and retry with the SAME key; the retry actually executes instead of replaying a sticky failure.
 - Persisted to `%APPDATA%/lacerte-mcp/idempotency-cache.json` by **default** (writes are per-PID-tmp + merge-on-write, so two MCP instances don't clobber each other's entries). Disable with `LACERTE_IDEMPOTENCY_PERSIST=0` (exact string `0` only); override path via `LACERTE_IDEMPOTENCY_PERSIST_PATH`.
 - Same key + same payload + same context + same `dryRun` → cached replay (idempotent for 24h, including across restarts).
-- Same key + ANY fingerprint difference — different args, flipped `dryRun`, or a `lacerte_set_context` switch of dataPath/year/module — → throws `9102 IdempotencyConflict`. A "stable" key reused after a context switch is now a loud 9102, never a silent cached replay into the wrong year/module. (The SHA-256 prefix is NOT leaked in the error context unless `LACERTE_DEBUG_WIRE=1`.)
+- Same key + ANY fingerprint difference between real writes — different args, or a `lacerte_set_context` switch of dataPath/year/module — → throws `9102 IdempotencyConflict`. A "stable" key reused after a context switch is now a loud 9102, never a silent cached replay into the wrong year/module. (The SHA-256 prefix is NOT leaked in the error context unless `LACERTE_DEBUG_WIRE=1`.)
 - Per-row keys on the bulk tools are POSITIONAL: `lacerte_field_write_bulk` → `{prefix}-{index}-{clientNumber}-{field}`; `lacerte_detail_write_bulk` → `{prefix}-{index}-{clientNumber}-{series}-{code}`; `lacerte_client_create_bulk` → `{prefix}-{index}-{clientId}`. A batch retry must resubmit the same `entries[]` in the same order.
 
 ### Key shape suggestions
@@ -360,11 +360,11 @@ Every write tool accepts `idempotencyKey?: string`. STRONGLY pass one for any wr
 - Single writes: `"{operation}-{clientNumber}-{fieldName}"` (e.g. `"addr-update-1001-C1_42"`).
 - Bulk: pass a prefix like `"sweep-2026-q1-zip"`; the per-row key auto-derives (positionally).
 - Detail writes: `"intake-{clientId}-detail-{seriesCode}"`.
-- Preview/commit convention: dry-run pass `"bulk-<batchId>-preview"`, commit pass `"bulk-<batchId>"` — never share one prefix across `dryRun` values.
+- Preview/commit convention: dry-run pass `"bulk-<batchId>-preview"`, commit pass `"bulk-<batchId>"`; since v0.2.20 one shared prefix also works (dry runs aren't cached).
 
 ### Anti-pattern
 
-Reusing the same key across `dryRun: true` preview AND `dryRun: false` commit. This is a hard failure, not a style nit: `dryRun` is part of the fingerprint and dry-run results ARE cached, so the shared key throws `9102 IdempotencyConflict` on the commit. Use the `-preview` / commit prefix convention above.
+Retrying a failed real write under a NEW key. A same-key retry replays what landed; a new key writes again (detail rows have no primary key, so a W-2 amount doubles). A `9102 IdempotencyConflict` is refused before anything is written, so a new key is fine after one.
 
 ---
 
@@ -375,9 +375,9 @@ Every write/create tool (single and bulk) accepts `dryRun: true`. Behavior:
 - Runs the full validation + access-map gate + simulation of the write.
 - Snapshot / apply / restore — no persisted change.
 - Returns the would-be TAPIStatus (bulk-create dry-run rows report `clientNumber=null` — a dry run cannot mint a real ClientNumber).
-- Dry-run results ARE stored in the idempotency cache under their own fingerprint (`dryRun` is a fingerprint component). A dry-run can never silently replay as a real commit — but a commit that reuses the dry-run's key throws `9102 IdempotencyConflict`. Always use a distinct key/prefix for the commit pass.
+- A dry run is not stored in the idempotency cache (since v0.2.20): it never replays as a real write, and the real call may use the same key.
 
-Use to validate args before committing. Especially valuable on the bulk tools — preview the first N entries under a `-preview` prefix, then resubmit with `dryRun: false` under the commit prefix.
+Use to validate args before committing. Especially valuable on the bulk tools — preview the entries, then resubmit with `dryRun: false` (same or new prefix).
 
 ---
 
