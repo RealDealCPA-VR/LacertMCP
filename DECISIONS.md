@@ -1198,3 +1198,33 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **Running the read check in the server's own `login`:** it would turn an SDK success into exit 4, and the server would not reconnect.
 
 **Unverified (no Lacerte here):** all of it live. In particular: whether `BringToFront` brings AccountServer's window in front of elevated windows (Windows may only flash it on the taskbar), whether finishing that window lets the read answer, and whether the server, with 60 s, signs in after an update without a window.
+
+## 2026-12-15 — Round 17: the server's reads watch for Intuit's Sign In window (9208); arguments of the wrong type are converted or named
+
+**Context:** Run 21 on the office PC (v0.2.26). Stage 6.5 passed. `login`'s read check, the server keeping its sign-in through `update`, `Entry`, 9029 / 9030 and `alreadyAtPlace` / `warning` all worked. Three follow-ups:
+- After the writes-on restart, the server's first `lacerte_detail_read` made Lacerte's driver open an Intuit "Sign In" window, hidden behind Lacerte. After 15 s the server answered `9207 DataHeldByLacerte`, which was the wrong cause. Once the operator finished the window, the same read worked.
+- `series` / `code` / `prefix` / `suffix` sent as JSON numbers gave only "An error occurred invoking 'lacerte_detail_write'" (`isError`, no status code).
+- A window running as Administrator is blacked out in the agent's screenshots, even behind Lacerte, and the agent can't minimize it.
+
+**Chosen:**
+- **The server watches while a read waits** (`LacerteSessionManager.WaitForRead`, used by `QueryWithTimeout` and the held check in `EnsureNotHeld`). It records the Intuit windows open at the start and looks again every 250 ms.
+  - A window that wasn't there at the start stops the wait at once.
+  - A window open when the wait runs out also counts: the read is most likely waiting on it, whether it opened before the read or not.
+  - The answer is the new **`9208 DataSignInRequired`**, with context `signInWindows`, `waitedSeconds`, `broughtToFront` and `reason`.
+  - A later call while that read still waits gets 9208 too, instead of "an earlier read … has been waiting" as 9207 or 9206.
+- **The window is left open and brought to the front** (`SignInWindows.BringToFront`, from round 16). The server isn't at the keyboard; the operator is. This differs from the CLI's guarded reads, which close the window they cause.
+- **The stuck read is kept, not cancelled** (as for 9207). When the operator finishes the window, it returns, and the next call works, as Run 21 saw.
+- **Argument types are checked for every tool** in the call-tool filter (`ToolArgumentCheck.CheckTypes`), against the published schema, before the SDK binds them.
+  - A whole number sent for a text argument is taken as its digits (`11` → `"11"`).
+  - Numeric text sent for an integer or number argument is taken as that number.
+  - Any other mismatch is refused with `9017 InvalidArgument`, with `context.wrongTypes` (argument, expected, got); nothing runs.
+- **Brief:** OPERATOR minimizes every Administrator window before screen control starts.
+
+**Rejected:**
+- **Changing the tools' parameters to accept numbers** (`JsonElement` or `object` parameters): it would change the published schemas, and every tool would need its own parsing. The filter covers every tool, including future ones.
+- **Converting `"true"` / `"false"` text for a boolean:** a switch is never guessed. `dryRun` sent as text is refused, as a misspelled `dryRun` is since round 11.
+- **Converting a fractional number to text** (`1.5` for `series`): no text argument takes one; it is named instead.
+- **Closing the driver's window in the server, as the CLI does:** the read would then fail for good, and the operator, who can finish it, would never see it.
+- **Refusing a read up front whenever a Sign In window is open:** another program's sign-in (e.g. the operator finishing `lacerte-mcp login`) would block reads that work. The window counts only when it appears during the read, or the read doesn't answer while it is open.
+
+**Unverified (no Lacerte here):** all of it live. In particular, whether the driver's window opens within the server's wait (Run 21 suggests about 1 s), and whether `BringToFront` from the hidden server process brings it in front of Lacerte or only flashes it on the taskbar.

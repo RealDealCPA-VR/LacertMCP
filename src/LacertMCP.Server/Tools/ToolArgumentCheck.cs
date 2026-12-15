@@ -65,6 +65,20 @@ namespace LacertMCP.Server.Tools
                     if (tool != null)
                     {
                         var refusal = await RefusalFor(name!, tool.ProtocolTool.InputSchema, ctx.Params!.Arguments?.Keys).ConfigureAwait(false);
+                        if (refusal == null && ctx.Params.Arguments is { Count: > 0 } args)
+                        {
+                            // Round 17 — argument types, for every tool (the SDK's own binding
+                            // error names nothing).
+                            var check = CheckTypes(tool.ProtocolTool.InputSchema, args);
+                            if (check.Wrong.Count > 0)
+                            {
+                                refusal = await TypeRefusal(name!, check.Wrong).ConfigureAwait(false);
+                            }
+                            else if (check.Coerced != null)
+                            {
+                                foreach (var kv in check.Coerced) args[kv.Key] = kv.Value;
+                            }
+                        }
                         if (refusal != null)
                         {
                             return new CallToolResult { Content = new List<ContentBlock> { new TextContentBlock { Text = refusal } } };
@@ -118,6 +132,136 @@ namespace LacertMCP.Server.Tools
             return await WrapToolHandler.Run(
                 () => Task.FromException<object>(new LacerteSDKError(SyntheticStatusCodes.InvalidArgument, context)),
                 name).ConfigureAwait(false);
+        }
+
+        // ---- round 17: argument types ---------------------------------------------------------
+        //
+        // Run 21: lacerte_detail_write with series / code / prefix / suffix as JSON numbers
+        // answered only "An error occurred invoking 'lacerte_detail_write'" (isError, no
+        // status code): the SDK could not bind a number to a string parameter. A whole number
+        // sent for a string argument is taken as its digits (11 -> "11"), and a numeric string
+        // for a number or integer argument as that number. Any other type that doesn't match
+        // the tool's schema is refused with 9017, naming the argument and both types.
+
+        /// <summary>An argument whose JSON type doesn't match the tool's schema.</summary>
+        public sealed class WrongType
+        {
+            public WrongType(string argument, string expected, string got)
+            {
+                Argument = argument;
+                Expected = expected;
+                Got = got;
+            }
+
+            public string Argument { get; }
+            public string Expected { get; }
+            public string Got { get; }
+        }
+
+        /// <summary>The schema's <c>type</c> for an argument ("string", ["integer","null"] …); empty when it has none.</summary>
+        internal static IReadOnlyList<string> SchemaTypes(JsonElement propertySchema)
+        {
+            if (propertySchema.ValueKind != JsonValueKind.Object || !propertySchema.TryGetProperty("type", out var t)) return Array.Empty<string>();
+            if (t.ValueKind == JsonValueKind.String) return new[] { t.GetString()! };
+            if (t.ValueKind == JsonValueKind.Array) return t.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
+            return Array.Empty<string>();
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex WholeNumber = new System.Text.RegularExpressions.Regex(@"^-?\d+$");
+        private static readonly System.Text.RegularExpressions.Regex DecimalNumber = new System.Text.RegularExpressions.Regex(@"^-?\d+(\.\d+)?$");
+
+        /// <summary>The JSON type of a value as a schema names it ("integer" for a whole number).</summary>
+        internal static string TypeOf(JsonElement value)
+        {
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.String: return "string";
+                case JsonValueKind.Number: return WholeNumber.IsMatch(value.GetRawText()) ? "integer" : "number";
+                case JsonValueKind.True:
+                case JsonValueKind.False: return "boolean";
+                case JsonValueKind.Null: return "null";
+                case JsonValueKind.Array: return "array";
+                case JsonValueKind.Object: return "object";
+                default: return "undefined";
+            }
+        }
+
+        private static bool Fits(string got, IReadOnlyList<string> types)
+            => types.Contains(got) || (got == "integer" && types.Contains("number"));
+
+        /// <summary>
+        /// Compares each argument with the tool's schema: the values to put in its place
+        /// (null when none), and the arguments refused.
+        /// </summary>
+        public static (IReadOnlyDictionary<string, JsonElement>? Coerced, IReadOnlyList<WrongType> Wrong) CheckTypes(
+            JsonElement inputSchema, IEnumerable<KeyValuePair<string, JsonElement>> arguments)
+        {
+            var wrong = new List<WrongType>();
+            Dictionary<string, JsonElement>? coerced = null;
+            if (arguments == null
+                || inputSchema.ValueKind != JsonValueKind.Object
+                || !inputSchema.TryGetProperty("properties", out var props)
+                || props.ValueKind != JsonValueKind.Object)
+            {
+                return (null, wrong);
+            }
+            foreach (var kv in arguments)
+            {
+                if (!props.TryGetProperty(kv.Key, out var prop)) continue; // unknown names: the name check's business
+                var types = SchemaTypes(prop);
+                if (types.Count == 0) continue;
+                var got = TypeOf(kv.Value);
+                if (Fits(got, types)) continue;
+                JsonElement? replacement = null;
+                if (got == "integer" && types.Contains("string"))
+                {
+                    replacement = JsonSerializer.SerializeToElement(kv.Value.GetRawText());
+                }
+                else if (got == "string" && types.Contains("integer") && WholeNumber.IsMatch(kv.Value.GetString()!))
+                {
+                    replacement = JsonDocument.Parse(kv.Value.GetString()!).RootElement.Clone();
+                }
+                else if (got == "string" && types.Contains("number") && DecimalNumber.IsMatch(kv.Value.GetString()!))
+                {
+                    replacement = JsonDocument.Parse(kv.Value.GetString()!).RootElement.Clone();
+                }
+                if (replacement != null)
+                {
+                    (coerced ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal))[kv.Key] = replacement.Value;
+                    continue;
+                }
+                wrong.Add(new WrongType(kv.Key, string.Join(" or ", types), got));
+            }
+            return (coerced, wrong);
+        }
+
+        /// <summary>The tool's error envelope (9017 InvalidArgument, nothing run or written) naming each argument of the wrong type.</summary>
+        public static Task<string> TypeRefusal(string name, IReadOnlyList<WrongType> wrong)
+        {
+            var parts = wrong.Select(w => "'" + w.Argument + "' must be " + Article(w.Expected) + " (got " + Article(w.Got) + ")").ToList();
+            var reason = name + ": " + string.Join("; ", parts) + ". Nothing was run or written. "
+                + "Send the call again with each argument as the type the tool's schema lists (a whole number is also accepted where text is expected, as its digits).";
+            var context = new Dictionary<string, object?>
+            {
+                ["tool"] = name,
+                ["wrongTypes"] = wrong.Select(w => new Dictionary<string, object?>
+                {
+                    ["argument"] = w.Argument,
+                    ["expected"] = w.Expected,
+                    ["got"] = w.Got,
+                }).ToList(),
+                ["reason"] = reason,
+            };
+            return WrapToolHandler.Run(
+                () => Task.FromException<object>(new LacerteSDKError(SyntheticStatusCodes.InvalidArgument, context)),
+                name);
+        }
+
+        private static string Article(string type)
+        {
+            var first = type.Split(' ')[0];
+            var a = first.Length > 0 && "aeiou".IndexOf(first[0]) >= 0 ? "an " : "a ";
+            return type == "null" ? "null" : a + type;
         }
 
         /// <summary>The allowed name closest to <paramref name="unknown"/> (same letters ignoring case, or within 3 edits), or null.</summary>

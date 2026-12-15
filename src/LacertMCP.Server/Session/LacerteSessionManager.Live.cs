@@ -214,7 +214,8 @@ namespace LacertMCP.Server.Session
                     {
                         raw = QueryWithTimeout(reader, sql, ctx, disposeAfter: false);
                     }
-                    catch (LacerteSDKError e) when (e.StatusCode == SyntheticStatusCodes.DataReadTimeout || e.StatusCode == SyntheticStatusCodes.DataHeldByLacerte)
+                    catch (LacerteSDKError e) when (e.StatusCode == SyntheticStatusCodes.DataReadTimeout || e.StatusCode == SyntheticStatusCodes.DataHeldByLacerte
+                                                    || e.StatusCode == SyntheticStatusCodes.DataSignInRequired)
                     {
                         // The stuck read still owns that connection: never reuse it.
                         // QueryWithTimeout disposes it once the read gives up.
@@ -255,16 +256,8 @@ namespace LacertMCP.Server.Session
             var timeout = LiveReadTimeout;
             var startedUtc = DateTime.UtcNow;
             var task = Task.Run(() => reader.Query(sql));
-            bool finished;
-            try
-            {
-                finished = task.Wait(timeout);
-            }
-            catch (AggregateException)
-            {
-                finished = true; // faulted: GetResult below rethrows the original exception
-            }
-            if (finished)
+            var outcome = WaitForRead(task, timeout, out var signInWindows, out var waited);
+            if (outcome == ReadWait.Answered)
             {
                 try
                 {
@@ -276,6 +269,10 @@ namespace LacertMCP.Server.Session
                 }
             }
             MarkStuck(LiveConnectionString(ctx), startedUtc, task, reader);
+            if (outcome == ReadWait.SignInWindow)
+            {
+                throw SignInError(ctx, signInWindows, waited, "The read waited " + waited + " s.");
+            }
             var seconds = (int)Math.Round(timeout.TotalSeconds);
             var lacerte = LacerteRunning();
             if (lacerte.Count > 0)
@@ -381,6 +378,12 @@ namespace LacertMCP.Server.Session
             if (TryStuckSince(cs, StuckGrace, out var since))
             {
                 var waited = Math.Max(0, (int)Math.Round((DateTime.UtcNow - since).TotalSeconds));
+                // Round 17 — the earlier read is most likely waiting on an Intuit sign-in window.
+                var open = SignInWindowsOpen();
+                if (open.Count > 0)
+                {
+                    throw SignInError(ctx, open, waited, "An earlier read of this folder has been waiting " + waited + " s and has not come back.");
+                }
                 var running = LacerteRunning();
                 if (running.Count > 0)
                 {
@@ -401,16 +404,8 @@ namespace LacertMCP.Server.Session
             var reader = LiveReaderFactory(cs);
             var startedUtc = DateTime.UtcNow;
             var task = Task.Run(() => reader.Query(SqlTemplates.Data1Top(1)));
-            bool done;
-            try
-            {
-                done = task.Wait(HeldCheckTimeout);
-            }
-            catch (AggregateException)
-            {
-                done = true;
-            }
-            if (done)
+            var outcome = WaitForRead(task, HeldCheckTimeout, out var signInWindows, out var checkWaited);
+            if (outcome == ReadWait.Answered)
             {
                 try { reader.Dispose(); } catch (Exception) { /* best effort */ }
                 // A check that failed outright is not "held": the real read reports its own error.
@@ -418,8 +413,107 @@ namespace LacertMCP.Server.Session
                 return;
             }
             MarkStuck(cs, startedUtc, task, reader);
+            if (outcome == ReadWait.SignInWindow)
+            {
+                throw SignInError(ctx, signInWindows, checkWaited, "A one-row check read waited " + checkWaited + " s.");
+            }
             var seconds = (int)Math.Round(HeldCheckTimeout.TotalSeconds);
             throw HeldError(ctx, lacerte, seconds, "A one-row check read got no answer in " + seconds + " s.");
+        }
+
+        // ---- round 17: Lacerte's driver asks for an Intuit sign-in ------------------------
+        //
+        // Run 21 (v0.2.26): after a restart the server's first lacerte_detail_read made
+        // Lacerte's ODBC driver open an Intuit "Sign In" window (AccountServer), hidden
+        // behind Lacerte. After 15 s the server answered 9207 "Lacerte is holding the data
+        // file", which was the wrong cause; once the operator finished the window, the same
+        // read worked. v0.2.26's CLI already watched for that window; the server now does too.
+        // Unlike the CLI's reads, the server leaves the window open (the operator finishes
+        // it) and brings it to the front.
+
+        /// <summary>Test seam: Intuit's sign-in windows open now (AccountServer's).</summary>
+        internal Func<IReadOnlyList<SignInWindows.WindowInfo>> SignInWindowsNow { get; set; } = SignInWindows.IntuitSignInWindows;
+
+        /// <summary>Test seam: brings a sign-in window to the front; true when Windows says it is.</summary>
+        internal Func<SignInWindows.WindowInfo, bool> BringSignInToFront { get; set; } = SignInWindows.BringToFront;
+
+        /// <summary>How often a waiting read looks for a new sign-in window.</summary>
+        internal TimeSpan SignInPoll { get; set; } = TimeSpan.FromMilliseconds(250);
+
+        private enum ReadWait { Answered, SignInWindow, TimedOut }
+
+        private IReadOnlyList<SignInWindows.WindowInfo> SignInWindowsOpen()
+        {
+            try { return SignInWindowsNow() ?? Array.Empty<SignInWindows.WindowInfo>(); }
+            catch (Exception) { return Array.Empty<SignInWindows.WindowInfo>(); }
+        }
+
+        /// <summary>
+        /// Waits for <paramref name="task"/> up to <paramref name="timeout"/>, looking for a sign-in
+        /// window that wasn't open when it started. Answered (done, or faulted: the caller rethrows);
+        /// SignInWindow when one opened, or when one is open as the wait runs out (the read is most
+        /// likely waiting on it); else TimedOut.
+        /// </summary>
+        private ReadWait WaitForRead(Task task, TimeSpan timeout, out IReadOnlyList<SignInWindows.WindowInfo> windows, out int waitedSeconds)
+        {
+            windows = Array.Empty<SignInWindows.WindowInfo>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var before = new HashSet<IntPtr>(SignInWindowsOpen().Select(w => w.Handle));
+            var poll = SignInPoll > TimeSpan.Zero ? SignInPoll : TimeSpan.FromMilliseconds(250);
+            while (true)
+            {
+                var left = timeout - clock.Elapsed;
+                if (left <= TimeSpan.Zero) break;
+                try
+                {
+                    if (task.Wait(left < poll ? left : poll)) return Done(out waitedSeconds);
+                }
+                catch (AggregateException)
+                {
+                    return Done(out waitedSeconds);
+                }
+                var fresh = SignInWindowsOpen().Where(w => !before.Contains(w.Handle)).ToList();
+                if (fresh.Count > 0)
+                {
+                    windows = fresh;
+                    waitedSeconds = Seconds();
+                    return ReadWait.SignInWindow;
+                }
+            }
+            windows = SignInWindowsOpen();
+            waitedSeconds = Seconds();
+            return windows.Count > 0 ? ReadWait.SignInWindow : ReadWait.TimedOut;
+
+            ReadWait Done(out int s)
+            {
+                s = Seconds();
+                return ReadWait.Answered;
+            }
+            int Seconds() => Math.Max(0, (int)Math.Round(clock.Elapsed.TotalSeconds));
+        }
+
+        /// <summary>9208: the read waits on Intuit's sign-in window, which is left open and brought to the front.</summary>
+        private LacerteSDKError SignInError(SessionContext ctx, IReadOnlyList<SignInWindows.WindowInfo> windows, int waitedSeconds, string what)
+        {
+            var inFront = false;
+            foreach (var w in windows)
+            {
+                try { inFront |= BringSignInToFront(w); }
+                catch (Exception) { /* best effort */ }
+            }
+            var desc = SignInWindows.Describe(windows);
+            return new LacerteSDKError(SyntheticStatusCodes.DataSignInRequired, new Dictionary<string, object?>
+            {
+                ["dataPath"] = ctx.DataPath,
+                ["signInWindows"] = desc,
+                ["waitedSeconds"] = waitedSeconds,
+                ["broughtToFront"] = inFront,
+                ["reason"] = "Lacerte's data driver is waiting on an Intuit sign-in. " + what + " An Intuit sign-in window is open on the Lacerte PC (" + desc + ")"
+                    + (inFront
+                        ? " and was brought to the front."
+                        : "; Windows did not let it come to the front, so it may be behind other windows (look on the taskbar for \"Sign In\").")
+                    + " It was left open for the operator to finish. Nothing was read; this is not Lacerte holding the file.",
+            });
         }
 
         private static LacerteSDKError HeldError(SessionContext ctx, IReadOnlyList<string> lacerte, int waitedSeconds, string what)

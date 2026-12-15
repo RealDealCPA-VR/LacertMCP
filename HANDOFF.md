@@ -1,5 +1,40 @@
 # Handoff State
 
+## Last Session Summary (2026-12-15, round 17) — the server's reads watch for Intuit's Sign In window (9208); wrong argument types converted or named (not released yet; next is v0.2.27)
+
+- **v0.2.26 was released** (tag `v0.2.26` on b41ad18, Release workflow green).
+- **Run 21 on the office PC (v0.2.26): Stage 6.5 PASS.** Confirmed: `login`'s read check and wait ("answered in 16.4 s, after the sign-in window was finished"); the server kept its sign-in through `update` and both installer restarts; `Entry`; 9029 / 9030 with full context; `alreadyAtPlace` / `warning`; the compare's `isDeleted` note. Three follow-ups:
+  1. A server read after a restart made the driver open a Sign In window behind Lacerte and answered `9207` after 15 s (the wrong cause).
+  2. `series` / `code` / `prefix` / `suffix` as JSON numbers gave only "An error occurred invoking 'lacerte_detail_write'".
+  3. Brief: Administrator windows are blacked out in screenshots and can't be minimized by the agent.
+- **Item 1** (`Session/LacerteSessionManager.Live.cs`):
+  - `WaitForRead` replaces the plain waits in `QueryWithTimeout` and the held check. It records the Intuit windows at the start and polls every `SignInPoll` (250 ms). A new window, or one open when the wait runs out, gives `ReadWait.SignInWindow`.
+  - `SignInError` builds the new **`9208 DataSignInRequired`** (`Errors/SyntheticStatusCodes.cs`, with catalog entry): `signInWindows`, `waitedSeconds`, `broughtToFront`, `reason`. It brings each window to the front (`BringSignInToFront`, default `SignInWindows.BringToFront`) and leaves it open.
+  - `EnsureNotHeld`'s "earlier read still waiting" path answers 9208 when a window is open. The pooled-reader catch also drops the reader on 9208.
+  - Seams: `SignInWindowsNow`, `BringSignInToFront`, `SignInPoll`. `LiveDetailWriteHarness.NewLive` sets no windows.
+- **Item 2** (`Tools/ToolArgumentCheck.cs`): the call-tool filter now also runs `CheckTypes` for every tool, against the published schema:
+  - a whole number for a text argument is replaced with its digits, and numeric text for an integer or number argument with that number (`ctx.Params.Arguments` is rewritten before the SDK binds);
+  - other mismatches → `TypeRefusal`, a 9017 with `context.wrongTypes` (argument, expected, got); nothing runs. Booleans are never converted.
+- **Item 3:** brief "Hands-off runs": OPERATOR minimizes every Administrator window before screen control starts.
+- **Docs:** README (status v0.2.27, 9208 paragraph, the 9207 troubleshooting note, a new 9017 wrong-type troubleshooting section), SKILL (9208 row, argument-type rule), manual (9208 row), DECISIONS round 17, REGRESSION_CHECKLIST round-17 items (round-15 items and two round-16 items ticked from Run 21), Todo, PC prompt round 17 (update, the read that opened the window, the argument checks, then stop).
+- **Tests:** new `Session/Round17Tests.cs`:
+  - a window during the held check → 9208 at once, named and raised, then the next call 9208 without a new read, then the read works once released;
+  - a window during the read with Lacerte closed (not raised → taskbar text); a window already open when the check runs out; a window open but the read answers; no window → still 9207; the 9208 catalog;
+  - `CheckTypes` conversions, matches and named mismatches; the 9017 type refusal;
+  - over the wire: numbers for series / code / prefix / suffix dry-run fine, and `dryRun: "true"` → 9017.
+  - `ToolArgumentCheckTests.StartAsync` is now `internal` (shared).
+- **Not verified (no Lacerte here):** all of it live. In particular, whether `BringToFront` from the hidden server process beats Windows' foreground rules (it may only flash on the taskbar).
+- **Next:**
+  1. Release v0.2.27 (the two root report/brief files stay untracked).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 17) on the Lacerte PC.
+  3. Work the report (REGRESSION_CHECKLIST "Round-17 live items"), then choose the next Phase A stage with the operator.
+
+### Verify Before Continuing (round 17)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2829 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-15, round 16) — a CLI sign-in is shown by a read; `login` finishes the driver's sign-in; the server's 0-second sign-in timeout (not released yet; next is v0.2.26)
 
 - **v0.2.25 was released** (tag `v0.2.25` on d285588, Release workflow green).

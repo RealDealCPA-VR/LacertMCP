@@ -211,6 +211,8 @@ namespace LacertMCP.Tests.Session
             var mgr = (LacerteSessionManager)ctor!.Invoke(new object?[] { bridge ?? new DetailTestBridge(), env });
             mgr.SetRegisteredForTest(true);
             mgr.SetContext(DataPath, 2024, 'I');
+            // Round 17 — no Intuit sign-in windows unless a test says so.
+            mgr.SignInWindowsNow = () => System.Array.Empty<LacertMCP.Server.Odbc.SignInWindows.WindowInfo>();
             return mgr;
         }
 

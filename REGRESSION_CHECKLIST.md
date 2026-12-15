@@ -220,13 +220,24 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-17 live items (v0.2.27; run on the Lacerte PC)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 17).
+
+- [ ] A server read that makes the driver open a Sign In window answers `9208 DataSignInRequired` within seconds (not `9207` after 15 s), names the window, and `broughtToFront` matches what is on screen.
+- [ ] After the operator finishes the window, the same read answers.
+- [ ] With no Sign In window, a hold is still `9207`.
+- [ ] `lacerte_detail_write` with `series` / `code` / `prefix` / `suffix` as JSON numbers binds (with writes off: `9202`, not "An error occurred invoking …").
+- [ ] `dryRun: "true"` (text) → `9017`, `context.wrongTypes` names `dryRun` (boolean, got string); nothing run.
+- [ ] `lacerte_detail_read` with `series: "11"` (text) answers.
+
 ### Round-16 live items (v0.2.26; run on the Lacerte PC)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 16), which then runs brief Stage 6.5 (the round-15 items below).
 
-- [ ] After `update`, no "within 0 seconds" anywhere; the server signs in (or its "Lacerte sign-in" row's fix names an open AccountServer window).
+- [x] (Run 21: the server kept its sign-in through `update` and both installer restarts) After `update`, no "within 0 seconds" anywhere; the server signs in (or its "Lacerte sign-in" row's fix names an open AccountServer window).
 - [ ] The "CLI sign-in (lacerte-mcp)" row never says "Signed in by `lacerte-mcp login`"; an old record shows "Not confirmed"; after the server's own login (auto or Reconnect) the row doesn't change.
-- [ ] `lacerte-mcp login` with the driver wanting a sign-in: the "Sign In" window comes to the front (record whether it did, or only flashed on the taskbar), stays open, and once finished the read answers: "lacerte-mcp commands can read Lacerte", exit 0.
+- [x] (Run 21: "the read answered in 16.4 s, after the sign-in window was finished") `lacerte-mcp login` with the driver wanting a sign-in: the "Sign In" window comes to the front (record whether it did, or only flashed on the taskbar), stays open, and once finished the read answers: "lacerte-mcp commands can read Lacerte", exit 0.
 - [ ] `login` with a Sign In window already open: it is named, brought to the front and waited on before the read.
 - [ ] `login` with the window left unfinished: exit 4 after `--wait`, the window it caused is closed.
 - [ ] After `login` exits 0: `doctor`'s CLI row green, and `map-diff snapshot` runs without exit 4.
@@ -236,13 +247,13 @@ Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 15), which runs brief Stage 6.5.
 
-- [ ] `lacerte_detail_read(series: 11)` shows `Entry` per row: W-2 #1 codes 3 / 5 / 7 `typed`, codes 6 / 8 `calculated`.
-- [ ] With live detail writes off, a dry run to a calculated place returns `9202 SimulationOnly` (the writes-off refusal comes first).
-- [ ] A new hand-entered W-2 with only box 1: codes 5 and 7 `isCalculated`; dry run to code 5 → `9029` (its reason says typing over it can't be undone from Lacerte's screen).
-- [ ] Deleting a *calculated* amount on screen (code 7 on that W-2): what ImportSrc it gets (expected `isDeleted,,,`, amount 0); dry run to it → `9030 FieldDeletedInLacerte`.
-- [ ] Dry run to a typed place (code 3 on the new W-2, code 5 on W-2 #1) → success with `alreadyAtPlace` and `warning`.
-- [ ] Dry runs to codes 3 / 5 / 7 on a Prefix that doesn't exist → success, `alreadyAtPlace` null, "no row is at that place" in `verificationNote`.
-- [ ] Deleting the throwaway W-2 with the screen's Delete button leaves no rows (start/end compare: no changes).
+- [x] (Run 21, Stage 6.5 pass) `lacerte_detail_read(series: 11)` shows `Entry` per row: W-2 #1 codes 3 / 5 / 7 `typed`, codes 6 / 8 `calculated`.
+- [x] (Run 21, Stage 6.5 pass) With live detail writes off, a dry run to a calculated place returns `9202 SimulationOnly` (the writes-off refusal comes first).
+- [x] (Run 21, Stage 6.5 pass) A new hand-entered W-2 with only box 1: codes 5 and 7 `isCalculated`; dry run to code 5 → `9029` (its reason says typing over it can't be undone from Lacerte's screen).
+- [x] (Run 21, Stage 6.5 pass) Deleting a *calculated* amount on screen (code 7 on that W-2): what ImportSrc it gets (expected `isDeleted,,,`, amount 0); dry run to it → `9030 FieldDeletedInLacerte`.
+- [x] (Run 21, Stage 6.5 pass) Dry run to a typed place (code 3 on the new W-2, code 5 on W-2 #1) → success with `alreadyAtPlace` and `warning`.
+- [x] (Run 21, Stage 6.5 pass) Dry runs to codes 3 / 5 / 7 on a Prefix that doesn't exist → success, `alreadyAtPlace` null, "no row is at that place" in `verificationNote`.
+- [x] (Run 21, Stage 6.5 pass) Deleting the throwaway W-2 with the screen's Delete button leaves no rows (start/end compare: no changes).
 
 ### Round-14 live items (v0.2.24)
 

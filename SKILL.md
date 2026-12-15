@@ -377,6 +377,7 @@ Every write/create tool (single and bulk) accepts `dryRun: true`. Behavior:
 - Returns the would-be TAPIStatus (bulk-create dry-run rows report `clientNumber=null` — a dry run cannot mint a real ClientNumber).
 - A dry run is not stored in the idempotency cache (since v0.2.20): it never replays as a real write, and the real call may use the same key.
 - Spell `dryRun` exactly. Since v0.2.21 a write tool refuses any argument it doesn't take (`9017`, `context.unknownArguments`, nothing run); before that a misspelled switch such as `"trueRun": true` was dropped and the call ran as a real write.
+- Send each argument as the type the tool lists: `series`, `code`, `prefix` and `suffix` are text (`"11"`); `dryRun` is a JSON `true`/`false`. Since v0.2.27 a whole number where text is expected is taken as its digits; any other wrong type is refused with `9017` and `context.wrongTypes` (argument, expected, got), nothing run. Before that the call failed with only "An error occurred invoking …".
 
 Use to validate args before committing. Especially valuable on the bulk tools — preview the entries, then resubmit with `dryRun: false` (same or new prefix).
 
@@ -453,6 +454,7 @@ Use when the operator says "just looking" or "audit mode" or you're driving a re
 | 9201 | BridgeUnavailable            | COM bridge didn't start                                          | Operator: confirm Windows + SDK; set `LACERTE_DEBUG_WIRE=1`; check log.   |
 | 9202 | SimulationOnly                | Not available live: pre-TY21 writes, or detail-row writes while `LACERTE_LIVE_DETAIL_WRITES` is off | Do the step in Lacerte (or a proposal manual item); see `context.reason`. |
 | 9203 | InternalServerError          | Unexpected exception in the server                               | Capture `cid` + `context.exceptionType`; set `LACERTE_DEBUG_WIRE=1`; reproduce. |
+| 9208 | DataSignInRequired           | Lacerte's data driver is waiting on an Intuit "Sign In" window on the Lacerte PC (`context.signInWindows`) | Nothing was read; not a hold. The server brought the window to the front (`context.broughtToFront`). Ask the operator to finish it (or run `lacerte-mcp login` there), then retry once. Don't retry in a loop. |
 | 9207 | DataHeldByLacerte            | Lacerte is open on the Lacerte PC and its data file did not answer a read (15 s check, or an earlier read still waiting) | Nothing was read; the data is fine. Ask the operator whether Lacerte can be closed there, then retry. Don't retry in a loop. Never suggest deleting or editing Lacerte's files. |
 
 For SDK codes, also check `lacerte_return_codes` for the full enum.

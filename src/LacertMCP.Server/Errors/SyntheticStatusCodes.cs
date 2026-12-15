@@ -274,6 +274,12 @@ namespace LacertMCP.Server.Errors
         // after LACERTE_HELD_CHECK_SECONDS (default 15) instead of a 120 s timeout.
         // Context carries {dataPath, lacerteRunning, waitedSeconds, reason}.
         public const int DataHeldByLacerte = 9207;
+        // Round 17 — Lacerte's ODBC driver asked Intuit for a sign-in: an AccountServer
+        // "Sign In" window opened during the read (or was open when it ran out of time).
+        // Run 21: the server reported this as 9207 after 15 s; finishing the window made
+        // the same read work. The window is left open and brought to the front.
+        // Context carries {dataPath, signInWindows, waitedSeconds, broughtToFront, reason}.
+        public const int DataSignInRequired = 9208;
 
         /// <summary>
         /// Synthetic code → <see cref="StatusInfo"/> table. Mirrors agent 05 §6 columns
@@ -501,6 +507,12 @@ namespace LacertMCP.Server.Errors
                 Severity.Error,
                 "Lacerte is holding the data file: while Lacerte is open on this PC (context.lacerteRunning), a read of its data folder got no answer (context.waitedSeconds). Reads of that folder wait until Lacerte lets go of the file, often only when Lacerte closes.",
                 "Nothing was read; nothing is wrong with the data. Ask the operator whether Lacerte can be closed on the Lacerte PC (or left at a state where reads work), then try again. To find what holds the file, the operator runs `lacerte-mcp lock-check` there. Never delete, copy or edit Lacerte's files."),
+
+            [DataSignInRequired] = new StatusInfo(
+                "DataSignInRequired",
+                Severity.Error,
+                "Lacerte's data driver needs an Intuit sign-in: an Intuit \"Sign In\" window is open on the Lacerte PC (context.signInWindows) and the read waits on it. Nothing was read. This is not Lacerte holding the file, and nothing is wrong with the data.",
+                "Ask the operator to finish the Intuit Sign In window on the Lacerte PC (the server brought it to the front when context.broughtToFront is true; otherwise it may be behind other windows, so look on the taskbar for \"Sign In\"). In a normal PowerShell window there, `lacerte-mcp login` also brings it forward and waits while they finish it. Then call again. Don't retry in a loop: each retry waits on the same window."),
 
             [InternalServerError] = new StatusInfo(
                 "InternalServerError",

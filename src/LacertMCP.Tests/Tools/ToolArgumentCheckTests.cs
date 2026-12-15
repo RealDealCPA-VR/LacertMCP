@@ -77,7 +77,7 @@ namespace LacertMCP.Tests.Tools
 
         // ---- over the wire ---------------------------------------------------------------------
 
-        private static async Task<(McpClient client, IHost host, LacerteSessionManager session)> StartAsync(CancellationToken ct)
+        internal static async Task<(McpClient client, IHost host, LacerteSessionManager session)> StartAsync(CancellationToken ct)
         {
             var clientToServer = new System.IO.Pipes.AnonymousPipeServerStream(System.IO.Pipes.PipeDirection.Out, System.IO.HandleInheritability.None);
             var serverIn = new System.IO.Pipes.AnonymousPipeClientStream(System.IO.Pipes.PipeDirection.In, clientToServer.GetClientHandleAsString());
