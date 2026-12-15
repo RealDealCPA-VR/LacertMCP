@@ -2065,6 +2065,8 @@ namespace LacertMCP.Server.Session
 
             // FP-2 — set by whichever branch runs (replay / live / sim).
             DetailWriteOutcome? outcome = null;
+            // Round 15 — sim: typed rows already at the row's place (live carries them in outcome).
+            IReadOnlyList<DetailRow>? simAtPlace = null;
             int status = await ExecuteWithIdempotencyLock<int>(idempotencyKey, async () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2217,7 +2219,7 @@ namespace LacertMCP.Server.Session
                             {
                                 try
                                 {
-                                    inner = ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out undo);
+                                    inner = ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out undo, out simAtPlace);
                                 }
                                 finally
                                 {
@@ -2237,7 +2239,7 @@ namespace LacertMCP.Server.Session
                         // with the real write's mutation. See WriteField.
                         lock (GetClientWriteLock(clientNumber))
                         {
-                            inner = ApplySimDetailWrite(ctx, clientNumber, row, replaceIndex);
+                            inner = ApplySimDetailWrite(ctx, clientNumber, row, replaceIndex, out simAtPlace);
                         }
                     }
                     return inner;
@@ -2266,8 +2268,11 @@ namespace LacertMCP.Server.Session
             }
             return new DetailWriteOutcome(status, null, null,
                 dryRun
-                    ? "Dry run: validated and rolled back; nothing was written."
-                    : "Simulation mode: the row was written to the in-memory store; there is no Lacerte read-back or backup.");
+                    ? (replaceIndex.HasValue
+                        ? "Dry run: validated and rolled back; nothing was written."
+                        : "Dry run: validated and rolled back; " + DryRunPlaceNote(simAtPlace) + " Nothing was written.")
+                    : "Simulation mode: the row was written to the in-memory store; there is no Lacerte read-back or backup.",
+                simAtPlace);
         }
 
         /// <summary>
@@ -2724,24 +2729,27 @@ namespace LacertMCP.Server.Session
             return StatusCodes.Success;
         }
 
-        private int ApplySimDetailWrite(SessionContext ctx, string clientNumber, DetailRow row, int? replaceIndex)
+        private int ApplySimDetailWrite(SessionContext ctx, string clientNumber, DetailRow row, int? replaceIndex,
+            out IReadOnlyList<DetailRow>? atPlace)
         {
             Action? _;
-            return ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out _, registerUndo: false);
+            return ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out _, registerUndo: false, out atPlace);
         }
 
         // P14-043 — overload that captures an O(1) per-op undo for dry-run.
         private int ApplySimDetailWriteWithUndo(
-            SessionContext ctx, string clientNumber, DetailRow row, int? replaceIndex, out Action? undo)
+            SessionContext ctx, string clientNumber, DetailRow row, int? replaceIndex, out Action? undo,
+            out IReadOnlyList<DetailRow>? atPlace)
         {
-            return ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out undo, registerUndo: true);
+            return ApplySimDetailWriteWithUndo(ctx, clientNumber, row, replaceIndex, out undo, registerUndo: true, out atPlace);
         }
 
         private int ApplySimDetailWriteWithUndo(
             SessionContext ctx, string clientNumber, DetailRow row, int? replaceIndex,
-            out Action? undo, bool registerUndo)
+            out Action? undo, bool registerUndo, out IReadOnlyList<DetailRow>? atPlace)
         {
             undo = null;
+            atPlace = null;
             var module = RequireSimModule(ctx);
 
             // P18-022 / R6-23 — DBF-lock latch for the per-client detail
@@ -2782,9 +2790,9 @@ namespace LacertMCP.Server.Session
             }
             lock (list)
             {
-                // Round 13 — like live: an appended row never goes next to an
-                // amount Lacerte calculates (9029).
-                if (!replaceIndex.HasValue) Odbc.DetailRowWriter.RefuseOverCalculated(clientNumber, row, list);
+                // Round 13 / 15 — like live: an appended row never goes next to
+                // a row already at that place (9029 calculated, 9030 typed or deleted).
+                if (!replaceIndex.HasValue) atPlace = Odbc.DetailRowWriter.RefuseMarkedPlace(clientNumber, row, list);
                 if (replaceIndex.HasValue)
                 {
                     var i = replaceIndex.Value;

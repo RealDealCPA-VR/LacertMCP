@@ -220,11 +220,23 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-14 live items (v0.2.24; none verified on the Lacerte PC yet)
+### Round-15 live items (v0.2.25; run on the Lacerte PC)
 
-- [ ] `lacerte_detail_write` dry run of code 5 on the hand-entered W-2 (#1, Lacerte calculates it) → `9029 FieldCalculatedByLacerte` with `calculatedAmount`; on a new W-2 (Prefix 2) → passes.
-- [ ] `map-diff compare` of a typed-over calculated amount prints `changed: ImportSrc "isCalculated,,," -> (blank)`.
-- [ ] The shipped `1040.w2.ss_wages` / `1040.w2.medicare_wages` entries load on the PC after `update` (no conflict file).
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 15), which runs brief Stage 6.5.
+
+- [ ] `lacerte_detail_read(series: 11)` shows `Entry` per row: W-2 #1 codes 3 / 5 / 7 `typed`, codes 6 / 8 `calculated`.
+- [ ] With live detail writes off, a dry run to a calculated place returns `9202 SimulationOnly` (the writes-off refusal comes first).
+- [ ] A new hand-entered W-2 with only box 1: codes 5 and 7 `isCalculated`; dry run to code 5 → `9029` (its reason says typing over it can't be undone from Lacerte's screen).
+- [ ] Deleting a *calculated* amount on screen (code 7 on that W-2): what ImportSrc it gets (expected `isDeleted,,,`, amount 0); dry run to it → `9030 FieldDeletedInLacerte`.
+- [ ] Dry run to a typed place (code 3 on the new W-2, code 5 on W-2 #1) → success with `alreadyAtPlace` and `warning`.
+- [ ] Dry runs to codes 3 / 5 / 7 on a Prefix that doesn't exist → success, `alreadyAtPlace` null, "no row is at that place" in `verificationNote`.
+- [ ] Deleting the throwaway W-2 with the screen's Delete button leaves no rows (start/end compare: no changes).
+
+### Round-14 live items (v0.2.24)
+
+- [ ] ~~`lacerte_detail_write` dry run of code 5 on the hand-entered W-2 (#1)~~: W-2 #1's codes 5 and 7 are typed now (Runs 18b / 19), so this moved to the round-15 items on a new hand-entered W-2.
+- [x] `map-diff compare` names the changed column: Run 19 printed `changed: ImportSrc (blank) -> "isDeleted,,,"; Amount 123457 -> 0`.
+- [x] The shipped `1040.w2.ss_wages` / `1040.w2.medicare_wages` entries load on the PC after `update`: v0.2.24's update reported "4 of this PC's dictionary entries are now shipped by the release" (Run 19).
 
 ### Round-13 live items (v0.2.23; run on the Lacerte PC)
 

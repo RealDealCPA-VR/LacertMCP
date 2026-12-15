@@ -323,6 +323,9 @@ namespace LacertMCP.Server.Tools
                                 verified = outcome.Verified,
                                 verificationNote = outcome.VerificationNote,
                                 snapshot = outcome.Snapshot,
+                                // Round 15 — same meaning as lacerte_detail_write.
+                                alreadyAtPlace = DetailsTools.PlaceRows(outcome.AlreadyAtPlace),
+                                warning = Odbc.DetailRowWriter.AlreadyAtPlaceWarning(row, outcome.AlreadyAtPlace),
                             });
                         }
                         else

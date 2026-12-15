@@ -30,7 +30,9 @@ When you drive Lacerte's screens yourself (screen control) instead of asking the
   - ending the TeamViewer session locked the PC once ("Lock remote computer" on session end).
 
   What worked: OPERATOR sets TeamViewer's lock on session end to Never, disconnects TeamViewer, and drives the session over Claude Remote Control. Ask for that before a hands-off run.
-- **Ctrl+A in Lacerte adds a form instance** (on the W-2 screen, a new W-2). It is not "select all". Don't press it to select a field's text: select with the mouse or Shift+arrow keys. If an extra instance appears, tell the operator. Don't try to remove it yourself.
+- **Ctrl+A in Lacerte adds a form instance** (on the W-2 screen, a new W-2). It is not "select all". Don't press it to select a field's text: select with the mouse or Shift+arrow keys. If an extra instance appears, tell the operator. Don't try to remove it yourself. When a step asks for a new W-2, use the screen's **Add** button, not Ctrl+A.
+- **Removing a form instance:** the screen's **Delete** button, then confirm. In Run 18b that left no rows behind (a later snapshot compare showed none).
+- **F1 is an OPERATOR step.** Lacerte's Help opens on the main monitor, behind any window running as Administrator, where screen control can't read it (Run 19). OPERATOR presses F1 and reads the screen and code from the Help window. Read it yourself only after OPERATOR has brought the Help window to the front, on the monitor you can see.
 - **The Intuit sign-in lasts 24 hours** and must be renewed by a person: the operator runs `lacerte-mcp setup` (or `lacerte-mcp login`) and finishes the Intuit window. Check `/healthz` ("Lacerte sign-in") before a long run, and stop and ask when it says the sign-in has run out. Never type the operator's Intuit password.
 - **The server's sign-in is not the CLI's.** "Lacerte sign-in" on the control page is the server's. `lacerte-mcp` commands that read Lacerte (`map-diff snapshot`, `detail-restore plan / apply`, `lock-check`) need a sign-in of their own: in Run 17b the control page said "Signed in (23 h left)" while they needed `lacerte-mcp login`. Since v0.2.23 the control page and `doctor` show it on a row of its own, "CLI sign-in (lacerte-mcp)" (`doctor` tries a one-row read). Check that row before the CLI steps.
 
@@ -55,6 +57,7 @@ If the SDK is missing: OPERATOR installs the 64-bit Lacerte SDK MSI from Intuit'
   ```
 
 - Earlier install present: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update`. If it rolls back ("did not answer ... /healthz"), record the output and `%APPDATA%\lacerte-mcp\startup-error.txt`, then install over the top with the zip route above.
+- After `update`, a "Note, data root" line may offer `lacerte-mcp data-root --from-lacerte`. **Don't run it during Phase A.** It rewrites the server's settings and restarts the server in the middle of the run, and every Phase A step uses Individual returns, which the saved data root already covers. Record the note. `doctor`'s warning about non-Individual data under `C:\LACERTE` is expected for the same reason.
 - Either way, turn nightly auto-update off for the length of this test so the version cannot change under you: `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off` (the tailnet hub one-liner turns it on by default).
 
 Then run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" doctor` and record the full output and exit code. Expected at this point: everything green except "AppID GUID" and a warning on "FieldAccessMap shards". That includes "Lacerte COM ProgID" (it should name `LacerteSDK.Access.LacerteAccess`) and "Always-on server" (answering on port 8767, configured for Live). If "Always-on server" is red, it shows the Windows error the server recorded: record the row and `%APPDATA%\lacerte-mcp\startup-error.txt` in full. If "Always-on server" is a warning, do what its remediation line says once, record exactly what happened (including any Windows message about VBScript or Windows Script Host), and run doctor again.
@@ -181,7 +184,7 @@ One exception: a `9102 IdempotencyConflict` is refused before anything is sent t
    - Snapshot `before.json`.
    - OPERATOR opens `ZZTEST3`'s hand-entered W-2 (#1) and types Social Security wages `120001` and Medicare wages `121001`, then closes the client.
    - Snapshot `after.json` and compare.
-   - Use F1 on each field to get its screen, label and code. Then:
+   - OPERATOR uses F1 on each field to get its screen, label and code (F1 is an OPERATOR step: see "Hands-off runs"). Then:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.w2.ss_wages --concept "W-2 box 3 Social Security wages" --form W-2 --line 3 --expect 120001 --code 11:5 --screen "<screen title>" --label "<field label>"
@@ -190,13 +193,38 @@ One exception: a `9102 IdempotencyConflict` is refused before anything is sent t
 
    Use the codes F1 shows if they differ. Record both outputs. The compare shows each change with the column that changed (since v0.2.24). For codes 5 and 7 that is `ImportSrc "isCalculated,,," -> (blank)`: Lacerte had calculated them from the wages, and a typed amount clears that flag.
 
-   Then OPERATOR deletes what they typed in both fields and closes the client. Then:
-   - Does Lacerte fill in 123457 again by itself? A snapshot shows whether ImportSrc says `isCalculated` again.
-   - If not, OPERATOR types `123457` in both. Record which it was.
+   Done on the office PC (Runs 17 to 19), and v0.2.24 ships both entries: skip this item there. On another PC it types over Lacerte's calculated amounts on W-2 #1 for good (see below), which is fine only on a test client. What those runs found:
+   - **ImportSrc has three states.** `isCalculated,,,`: Lacerte works the amount out (codes 5 and 7 from box 1; codes 6 and 8 always). Blank: the amount was typed. `isDeleted,,,`: someone deleted a typed amount on Lacerte's screen; the row stays with amount 0, and Lacerte does not calculate it again. Since v0.2.25 `lacerte_detail_read` shows each row's state as `Entry` (`typed`, `calculated`, `deleted`, or `other`).
+   - **Typing over a calculated amount is permanent.** Deleting the typed value gives `isDeleted` and 0; closing and reopening the client, or retyping box 1, doesn't bring `isCalculated` back. If box 1 changes later, the typed boxes don't follow it. The MCP can't set ImportSrc either.
 
    Delete the snapshots.
 
-   Writing codes 5 and 7: since v0.2.24 a detail write is refused (`9029 FieldCalculatedByLacerte`, dry run included) where Lacerte calculates the amount on that form, as on a hand-entered W-2. A detail write only adds rows and can't set the flag back. A W-2 the MCP adds (a new Prefix) has no calculated rows, so its codes 3, 5 and 7 can all be written.
+   Writing codes 5 and 7 (since v0.2.25): a detail write only adds rows, so it checks the place it would go (the same Series, Prefix, Code and Suffix). A calculated row there is refused with `9029 FieldCalculatedByLacerte`, a deleted one with `9030 FieldDeletedInLacerte`, dry run included, and nothing is written. A typed row there is not refused: the response lists it in `alreadyAtPlace` and says so in `warning`, because the new row would go next to it. A W-2 the MCP adds (a new Prefix) has no rows yet, so its codes 3, 5 and 7 can all be written.
+
+## Stage 6.5: the place check on a real install (dry runs only, on ZZTEST3)
+
+The refusals above have only run against test data. ZZTEST3's W-2 #1 no longer has a calculated code 5 or 7 (Runs 18b and 19 left them typed, 123457), so this stage adds a throwaway W-2 that has them. It needs v0.2.25 or later. **Every MCP call in this stage is `dryRun: true`.** Nothing is written to Lacerte except what OPERATOR types and then deletes. Work in an empty scratch folder, with the client closed in Lacerte for every snapshot and MCP call.
+
+For each `lacerte_detail_write` below, use `clientNumber` `ZZTEST3`, Series `11`, Suffix `1000`, State `US`, amount `1`, description `MCP 6.5`, the Prefix and Code given, and `dryRun: true`. Record every response in full.
+
+1. Snapshot `start.json` (the same command as Stage 5 item 1).
+2. OPERATOR opens `ZZTEST3`, goes to the W-2 screen and adds a W-2 with the screen's **Add** button (not Ctrl+A). Employer `CALCTEST`, box 1 wages `54321`, nothing else. OPERATOR closes the client.
+3. Snapshot `calc.json`, then `map-diff compare --before start.json --after calc.json`. Record the output. Expected: a new Prefix (call it P; most likely 2) with code 3 typed (blank ImportSrc) and codes 5 and 7 at 54321 with `ImportSrc "isCalculated,,,"`. If codes 5 and 7 aren't `isCalculated`, record that and skip items 7 and 9.
+4. OPERATOR opens the new W-2 (Prefix P), deletes the amount in box (5) Medicare wages only (code 7), and closes the client. Snapshot `del.json` and compare `calc.json` with `del.json`. Record it. Run 19 deleted a *typed* amount; this deletes a *calculated* one. Does code 7 become `isDeleted,,,` with amount 0 too?
+5. `lacerte_detail_read` for `ZZTEST3`, `series: 11`. Record each row's Prefix, Code, Amount, ImportSrc and `Entry` (test data, so the values are fine).
+6. **Live detail writes still off.** Dry run to code 5 on Prefix P. Expected: `9202 SimulationOnly`: the writes-off refusal comes before the place is checked, so 9029 can't show while writes are off. Record which status came back.
+7. OPERATOR turns live detail writes on (Stage 5 item 5: the installed version's installer by its full path, `-LiveDetailWrites`). Record the `liveDetailWrites=on` line.
+8. The dry runs. Expected results are in brackets:
+   - code 5, Prefix P [`9029 FieldCalculatedByLacerte`; context `importSrc "isCalculated,,,"`, `entry "calculated"`, `calculatedAmount` 54321];
+   - code 7, Prefix P [`9030 FieldDeletedInLacerte` if item 4 gave `isDeleted`; otherwise record what came back];
+   - code 3, Prefix P [success; `alreadyAtPlace` lists the typed 54321, plus a `warning`];
+   - code 5, Prefix 1 [success; `alreadyAtPlace` lists the typed 123457, plus a `warning`];
+   - codes 3, 5 and 7 on Prefix P+1, a W-2 that doesn't exist [each succeeds; `alreadyAtPlace` is null and `verificationNote` says no row is at that place yet].
+9. OPERATOR turns live detail writes off (Stage 5 item 11). Record the `liveDetailWrites=off` line.
+10. OPERATOR opens `ZZTEST3`, selects the `CALCTEST` W-2, removes it with the screen's **Delete** button and confirms, and closes the client.
+11. Snapshot `end.json` and compare `start.json` with `end.json`. Expected: no changes. Record the output. Then delete every snapshot from this stage.
+
+If any dry run in item 8 returns something other than the brackets say, record it and go on with the rest; it is a finding, not a failure. If a call comes back with `dryRun: false` or a `snapshot` path, stop and tell the operator at once.
 
 ## Report format
 
@@ -221,6 +249,7 @@ MCP version installed: <...> | Agent: <which agent ran this> | Date: <...>
 ### lacerte_client_check (ZZTEST3, and ZZTEST1 / ZZTEST2 if present)
 ### each write response (dry run and real), field and detail
 ### detail-restore list / plan / apply
+### Stage 6.5: compares, detail read, each dry run
 ### every error, with the command that caused it
 
 ## Observations

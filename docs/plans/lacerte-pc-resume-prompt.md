@@ -1,28 +1,23 @@
-# Resume prompt for the agent on the Lacerte PC (round 13: v0.2.23, the CLI's sign-in, older items, W-2 codes 5 and 7)
+# Resume prompt for the agent on the Lacerte PC (round 15: v0.2.25, the place check, brief Stage 6.5)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Stage 5 passed on v0.2.22 (your Run 17b), thank you. Your items from that run are built into v0.2.23. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: v0.2.22, live detail writes off, `ZZTEST3` at its 92 rows with only the hand-entered W-2. If any of that is not so, tell me before step 1. Live detail writes stay off for this whole run.
+Thank you for Runs 18b and 19. Your findings are built into v0.2.25. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: v0.2.24, live detail writes off, and `ZZTEST3` with only the hand-entered W-2 (#1), its codes 5 and 7 typed as 123457. If any of that is not so, tell me before step 1.
 
-**What changed in v0.2.23.** None of it has run against a real Lacerte; this run is the first check.
+**What changed in v0.2.25.** None of it has run against a real Lacerte yet. This run is the first check.
 
-- **No more waiting on Intuit's "Sign In" window.** In Run 17b the window belonged to Intuit's `AccountServer` process, not to the CLI, so the CLI didn't see it and stopped only at 120 s. Each run also left one more window open. Now `map-diff snapshot`, `detail-restore plan / apply`, `lock-check` and `doctor`:
-  - refuse to start a read while an `AccountServer` window is already open ("STOPPED: not signed in … already open", exit 4, nothing read);
-  - stop at once (exit 4) when one opens during a read, and close that window;
-  - leave windows that were open before alone, naming them.
-  - The DELETE / INSERT worker does the same.
-- **The CLI's sign-in is shown on its own.** The server signs in in its own process, and that sign-in does not carry over to `lacerte-mcp` commands. A new row, "CLI sign-in (lacerte-mcp)", shows the CLI's sign-in:
-  - on the control page and `/healthz` it is the last recorded outcome of a CLI read or `lacerte-mcp login`, plus any Intuit sign-in window open now;
-  - in `doctor` it is a one-row read that decides.
-  - `lock-check` now tells a missing sign-in apart from Lacerte holding the file.
-- **The installer keeps the saved data root** without asking: `-DataRoot` is no longer needed on a re-run. When Lacerte's settings name another folder it prints a note instead of asking.
-- **Brief:** TeamViewer notes in "Hands-off runs"; "already gone" in step 10; the new row; Stage 6 item 4 maps W-2 codes 5 and 7.
-- Already fixed, to retest:
-  - `update --schedule off` with no task (v0.2.19);
-  - `field-access list` showing `C1_2` writable (v0.2.18);
-  - `map-diff record` leaving `C1_42` out (v0.2.18; no step here unless a record lists it).
+- **A detail write checks the place it would go** (the same Series, Prefix, Code and Suffix), dry run included. A detail write only adds rows, so:
+  - a row Lacerte calculates there (`isCalculated`) is refused with `9029 FieldCalculatedByLacerte`, as in v0.2.24. Its message now says that typing over it can't be undone from Lacerte's screen;
+  - a row deleted on Lacerte's screen (`isDeleted`) is refused with the new `9030 FieldDeletedInLacerte`. So is an ImportSrc this version doesn't know;
+  - a typed row there is not refused. The response lists it in `alreadyAtPlace` and says so in `warning`;
+  - a passing dry run to an empty place says "no row is at that place on the form yet".
+- **`lacerte_detail_read`** gives each row an `Entry`: `typed`, `calculated`, `deleted` or `other`, read from ImportSrc.
+- **`map-diff compare`** names the deleted state ("deleted on Lacerte's screen: the row stays, with amount 0, and Lacerte does not calculate it again").
+- **`detail-restore plan`** marks a row NOT REMOVABLE when Lacerte has since marked it (ImportSrc it can't put back), and warns "CAN'T PUT BACK" when the backup had a mark at that place that is gone now.
+- **With live detail writes off, the writes-off refusal (`9202`) comes first.** So 9029 and 9030 show only with writes on: Stage 6.5 turns them on for dry runs only, then off again.
+- **Brief:** new Stage 6.5. F1 is an OPERATOR step. Add and Delete for a W-2. Don't run `data-root --from-lacerte` during Phase A. Stage 6 item 4 is done on this PC.
 
 **Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Its "Hands-off runs" section applies if you drive Lacerte's screens yourself. In short:
 
@@ -48,55 +43,22 @@ Stage 5 passed on v0.2.22 (your Run 17b), thank you. Your items from that run ar
 
 **Steps.**
 
-1. Before the update, read-only. Record:
-   - the control page's "Lacerte sign-in" row;
-   - the Intuit windows open now: `Get-Process AccountServer -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle, StartTime`.
-   
-   If "Sign In" windows are left from Run 17b, OPERATOR closes them (the X on each). Record how many there were.
-
-2. Update:
+1. Update:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
    ```
 
-   Record the whole output and the exit code. Expected: "Updated v0.2.22 -> v0.2.23", and this PC's `1040.w2.wages` kept. Then record the control page's "Lacerte sign-in" row and the new "CLI sign-in (lacerte-mcp)" row.
+   Record the whole output and the exit code. Expected: "Updated v0.2.24 -> v0.2.25". If a "Note, data root" line offers `data-root --from-lacerte`, record it and don't run it (brief Stage 1). Then record the control page's "Lacerte sign-in" and "CLI sign-in (lacerte-mcp)" rows. If the CLI isn't signed in, OPERATOR runs `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" login` and finishes the Intuit window.
 
-3. The CLI's sign-in, with Lacerte open at the client list:
+2. `lacerte_detail_read` for `ZZTEST3`, `series: 11`, with the client closed. Record each row's Prefix, Code, Amount, ImportSrc and `Entry`. Expected on W-2 #1: codes 3, 5 and 7 `typed`; codes 6 and 8 `calculated`.
 
-   ```powershell
-   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" doctor
-   ```
-
-   Record the "CLI sign-in (lacerte-mcp)" and "Lacerte open on this PC" rows, how long `doctor` took, and the `AccountServer` windows afterwards (the command from step 1).
-   - **"signed in":** go to step 4.
-   - **"not signed in":** that is the case Run 17b hit; check it before signing in:
-     1. Run `detail-restore plan --journal <the journal from Run 17b>`. Record its output, exit code and duration, and the `AccountServer` windows before and after. Expected: "STOPPED: not signed in" within seconds, exit 4. The window it caused is closed ("closed the sign-in window it caused"), and the number of `AccountServer` windows is no higher than before.
-     2. Run it once more with a "Sign In" window left open on purpose, if one is. Expected: "already open … This command read nothing", exit 4 at once.
-     3. Then OPERATOR closes any "Sign In" windows and runs `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" login` in a normal PowerShell window and finishes the Intuit window. Run `doctor` again and record the row (expected: "signed in"), and the control page row (expected: "Signed in by `lacerte-mcp login` …").
-
-4. Older items, read-only:
-   1. `field-access list --module I --table 1`: record the `C1_2` line. Expected: `effective=ReadWrite` and "writable: screen …".
-   2. Run `schtasks /Query /TN "LacertMCP auto-update"`. Only if it says the task does not exist, run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update --schedule off`. Expected: "There is no "LacertMCP auto-update" scheduled task to remove: nightly updates were already off.", exit 0. If the task exists, don't run it (it would remove my nightly updates). Just record that the task exists.
-
-5. "Reads hang while Lacerte runs" (Run 10), a targeted check. Run `& "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" lock-check --wait 30` in each of these states, in this order:
-   1. Lacerte open at the client list;
-   2. `ZZTEST3` open in Lacerte;
-   3. just after OPERATOR saves in `ZZTEST3` without changing anything (Ctrl+S, or the menu's save);
-   4. `ZZTEST3` closed, Lacerte at the client list again.
-
-   For each, record the "One-row read" lines and the "Result:" line. A "not signed in" result means the read waited on a sign-in, not on Lacerte: OPERATOR signs in (step 3) and you repeat that state. Don't exit Lacerte for this check (closing it ended the sign-in in round 12).
-
-6. Brief Stage 6 item 4: map W-2 Social Security wages (code 5) and Medicare wages (code 7), with writes off. Follow the brief exactly: snapshots with `map-diff snapshot`, OPERATOR's entries on W-2 #1, compare, F1 for each field, the two `map-diff record` commands, then OPERATOR types both fields back to 123457. Record the compare and both record outputs whole. Expected for each record: exit 0, "added '1040.w2.ss_wages' -> detail Series 11 Code 5 Suffix 1000" (and `medicare_wages` / Code 7), and `C1_G84` and the Series 95 rows in "Left out". Then:
-   - `lacerte_reload_schema` and `lacerte_field_dictionary(module: "I")`: record the three W-2 entries.
-   - Delete the snapshots.
-
-   If a `record` refuses, record its output and go on to the report. Don't force it with `--ignore` or `--replace`.
+3. Brief **Stage 6.5**, all of it, in order. Every MCP write call there is `dryRun: true`. Never send `dryRun: false` in this run. OPERATOR adds and later deletes the throwaway W-2, turns live detail writes on at item 7, and turns them off at item 9.
 
 **Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`. Number it after your last one and use the same shape as the earlier runs; keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular:
-- whether any read waited on a sign-in window, and every window left open (title, process, which command);
-- the two "CLI sign-in (lacerte-mcp)" rows (control page and `doctor`) and whether they matched what the CLI then did;
-- the four `lock-check` results;
-- the three W-2 dictionary entries.
+- which status the writes-off dry run (Stage 6.5 item 6) returned;
+- what deleting a *calculated* amount did to code 7 (Stage 6.5 item 4): `isDeleted` like a typed one, or something else;
+- every Stage 6.5 item 8 dry run: status, and `alreadyAtPlace` / `warning` / `verificationNote` where they are given;
+- whether the final compare (item 11) showed no changes.
 
-Leave live detail writes off.
+Leave live detail writes off at the end.

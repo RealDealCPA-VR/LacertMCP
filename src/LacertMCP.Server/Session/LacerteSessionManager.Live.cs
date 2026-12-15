@@ -21,7 +21,14 @@ namespace LacertMCP.Server.Session
     /// <see cref="VerificationNote"/>). A mismatch is never returned: it throws
     /// 9022 WriteNotVerified.
     /// </summary>
-    public sealed record DetailWriteOutcome(int Status, string? Snapshot, bool? Verified, string? VerificationNote);
+    /// <remarks>
+    /// Round 15 — <see cref="AlreadyAtPlace"/>: typed rows (blank ImportSrc) that were
+    /// already at the row's place (same Series, Prefix, Code and Suffix) before this
+    /// append; the new row went (or would go) next to them. Empty or null when the place
+    /// was empty. A row Lacerte marked there (calculated, deleted) is refused instead.
+    /// </remarks>
+    public sealed record DetailWriteOutcome(int Status, string? Snapshot, bool? Verified, string? VerificationNote,
+        IReadOnlyList<DetailRow>? AlreadyAtPlace = null);
 
     /// <summary>
     /// Live-mode read path: every read the simulation store answers is answered
@@ -982,14 +989,29 @@ namespace LacertMCP.Server.Session
         /// Live dry run: validates the row and builds the INSERT exactly as the
         /// commit would — no read, no backup, no worker.
         /// </summary>
+        /// <summary>
+        /// Round 15 — a passing dry run (an append) says the place was empty: a row already
+        /// there is refused (9029 calculated, 9030 typed or deleted, with its ImportSrc and
+        /// <c>entry</c> in the context), in simulation and live alike.
+        /// </summary>
+        internal const string DryRunEmptyPlaceNote =
+            "no row is at that place on the form yet (same Series, Prefix, Code and Suffix), so the row would be added there.";
+
+        /// <summary>Round 15 — the dry-run note's place sentence: empty, or typed rows already there (see <see cref="DetailWriteOutcome.AlreadyAtPlace"/>).</summary>
+        internal static string DryRunPlaceNote(IReadOnlyList<DetailRow>? atPlace)
+            => atPlace == null || atPlace.Count == 0
+                ? DryRunEmptyPlaceNote
+                : "a typed row is already at that place on the form (see alreadyAtPlace and warning); the row would be added next to it.";
+
         private DetailWriteOutcome LivePreviewDetailRow(SessionContext ctx, string clientNumber, DetailRow row)
         {
             var key = LiveClientKey(clientNumber);
             DetailRowWriter.RequireLiveSuffix(row);
             RequireDictionaryDetail(ctx, row);
             DetailRowWriter.BuildInsertSql(key, row);
-            // Round 13 — a dry run refuses what the real write would (9029): read
-            // this series' rows for an amount Lacerte calculates at that place.
+            // Round 13 / 15 — a dry run refuses what the real write would: read this
+            // series' rows for a row Lacerte marked at that place (9029 calculated,
+            // 9030 deleted on Lacerte's screen), and report typed rows there.
             IReadOnlyList<DetailRow> existing;
             try
             {
@@ -1000,9 +1022,10 @@ namespace LacertMCP.Server.Session
             {
                 existing = Array.Empty<DetailRow>();
             }
-            DetailRowWriter.RefuseOverCalculated(key, row, existing);
+            var atPlace = DetailRowWriter.RefuseMarkedPlace(key, row, existing);
             return new DetailWriteOutcome(StatusCodes.Success, KnownDetailSnapshot(ctx, key), null,
-                "Dry run: the row passed validation and the INSERT was built; nothing was written and no backup was taken.");
+                "Dry run: the row passed validation and the INSERT was built; " + DryRunPlaceNote(atPlace)
+                + " Nothing was written and no backup was taken.", atPlace);
         }
 
         /// <summary>
@@ -1045,9 +1068,10 @@ namespace LacertMCP.Server.Session
                     throw new LacerteSDKError(ex.StatusCode, c, ex);
                 }
 
-                // Round 13 — never next to an amount Lacerte calculates (9029):
-                // refused before the backup, so nothing at all happens.
-                DetailRowWriter.RefuseOverCalculated(key, row, before);
+                // Round 13 / 15 — never next to a row Lacerte marked at that place
+                // (9029 calculated, 9030 deleted on its screen): refused before the
+                // backup, so nothing at all happens. Typed rows there are reported.
+                var atPlace = DetailRowWriter.RefuseMarkedPlace(key, row, before);
 
                 // 2. Backup before the first write to this client in this process.
                 var snapshot = EnsureDetailSnapshot(ctx, key, before);
@@ -1088,7 +1112,7 @@ namespace LacertMCP.Server.Session
                     var jn = AppendDetailJournal(ctx, key, row, sql, snapshot, idempotencyKey,
                         DetailWriteJournal.OutcomeUnverified, "read-back failed (" + why + ")");
                     return new DetailWriteOutcome(StatusCodes.Success, snapshot, null,
-                        jn == null ? readBackNote : readBackNote + " " + jn);
+                        jn == null ? readBackNote : readBackNote + " " + jn, atPlace);
                 }
 
                 int matchingAfter = DetailRowWriter.CountMatching(after, row);
@@ -1097,7 +1121,7 @@ namespace LacertMCP.Server.Session
                     // 5. Journal (restore). A failure here never fails the write.
                     var jn = AppendDetailJournal(ctx, key, row, sql, snapshot, idempotencyKey,
                         DetailWriteJournal.OutcomeVerified, null);
-                    return new DetailWriteOutcome(StatusCodes.Success, snapshot, true, jn);
+                    return new DetailWriteOutcome(StatusCodes.Success, snapshot, true, jn, atPlace);
                 }
 
                 // The worker reported the INSERT ran: journal it as unverified

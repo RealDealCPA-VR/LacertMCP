@@ -1,5 +1,44 @@
 # Handoff State
 
+## Last Session Summary (2026-12-15, round 15) — the place check: ImportSrc's third state (isDeleted); typing over a calculated amount is permanent (not released yet; next is v0.2.25)
+
+- **Runs 18b and 19 (v0.2.23 / v0.2.24) on the office PC.** Confirmed: `update` to v0.2.24 (four entries now shipped), compare names columns, `doctor`'s CLI sign-in row. The operator pasted three findings and two small items:
+  1. ImportSrc has a third state, `isDeleted,,,` (a typed amount deleted on screen: Amount 0, never calculated again). Decide how 9029 and the write treat it; show ImportSrc in the read and the dry run; document the three states.
+  2. Typing over a calculated amount is permanent (delete, reopen, retyping box 1: none bring `isCalculated` back). Keep 9029 strict and say so; `detail-restore plan` should flag an ImportSrc it can't put back.
+  3. 9029 never fired on a real install (W-2 #1's 5 / 7 are typed now): add brief Stage 6.5. Also: does 9029 or the writes-off refusal come first?
+  4. Should Phase A run `data-root --from-lacerte`? F1 Help opens behind elevated windows.
+- **Code** (`Odbc/DetailRowWriter.cs`):
+  - `DeletedFlag` / `IsDeleted`, `EntryOf` (`typed` / `calculated` / `deleted` / `other`), `DescribeEntry`, `RowsAt` (every row at a place), `CalculatedIsPermanentNote`.
+  - `RefuseMarkedPlace` replaces `RefuseOverCalculated`. It throws 9029 for a calculated row and the new **`9030 FieldDeletedInLacerte`** for an `isDeleted` or unknown ImportSrc; it returns the typed rows at the place. `AlreadyAtPlaceWarning` builds the warning text.
+  - Callers: live dry run, live commit (before the backup), sim append.
+- **Typed rows at the place are reported, not refused.** `DetailWriteOutcome.AlreadyAtPlace` (new optional member). `lacerte_detail_write` and the bulk tool's rows return `alreadyAtPlace` and `warning`. A passing dry run's note says whether the place was empty (`DryRunEmptyPlaceNote` / `DryRunPlaceNote`, sim and live). A first attempt refused typed rows too; it broke about 70 tests built on identical copies on purpose (see DECISIONS round 15).
+- **Read:** `lacerte_detail_read` rows carry `Entry` (`DetailsTools.WithEntry`); descriptions updated.
+- **9029** message and remediation: typing over can't be undone from Lacerte's screen.
+- **Writes off:** the 9202 refusal comes first (unchanged; pinned by a test). Stage 6.5 turns writes on for its dry runs.
+- **CLI:** `detail-restore plan` marks a row NOT REMOVABLE when its copies carry an ImportSrc (`UnsafeReason`), and warns "CAN'T PUT BACK" when the backup's mark at that place is gone (`LostMarkWarning`). `map-diff compare` names the deleted state and "typed again".
+- **Docs:**
+  - brief: Stage 6.5; hands-off notes (Add button, Delete leaves no rows, F1 is an OPERATOR step); Stage 1 says don't run `data-root --from-lacerte` in Phase A; Stage 6 item 4 marked done with the findings; report heading;
+  - PC prompt rewritten for round 15 (update, detail read, Stage 6.5);
+  - README (status v0.2.25, tool rows, new "ImportSrc: three states"), SKILL and manual (9030 row, 9029 remediation), return-entry prompt;
+  - DECISIONS round 15, REGRESSION_CHECKLIST round-15 items (round-14 items updated), Todo.
+- **Tests:** new `Session/Round15Tests.cs`:
+  - the three states; `RowsAt`;
+  - live: 9030 dry and real with nothing run or backed up, an unknown ImportSrc, 9029 winning over 9030, a typed row reported (dry and real), an empty place, writes off → 9202;
+  - sim parity; the tools (`Entry`, `alreadyAtPlace`, `warning`, a 9030 envelope);
+  - the catalog; the restore's unsafe reason and lost-mark warning; the compare text as Run 19 printed it.
+  - `Round14Tests` catalog assertion updated to the new 9029 remediation.
+- **Not verified (no Lacerte here):** all of it live. In particular, whether deleting a *calculated* amount on screen also gives `isDeleted` (Stage 6.5 item 4).
+- **Next:**
+  1. Release v0.2.25 (the two root report/brief files stay untracked).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 15) on the Lacerte PC.
+  3. Then work the report: REGRESSION_CHECKLIST "Round-15 live items".
+
+### Verify Before Continuing (round 15)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2794 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-11, round 14) — amounts Lacerte calculates; compare names the changed column; the W-2 entries ship (released as v0.2.24 on 2026-12-11)
 
 - **The v0.2.23 run mapped W-2 codes 5 and 7.** The operator pasted four items:

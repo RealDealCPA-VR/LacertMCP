@@ -456,50 +456,170 @@ namespace LacertMCP.Server.Odbc
         public const string CalculatedFlag = "isCalculated";
 
         /// <summary>Round 13 — ImportSrc carries <see cref="CalculatedFlag"/> (one of its comma-separated parts).</summary>
-        public static bool IsCalculated(string? importSrc)
-            => !string.IsNullOrEmpty(importSrc)
-               && importSrc!.Split(',').Any(t => string.Equals(t.Trim(), CalculatedFlag, StringComparison.OrdinalIgnoreCase));
+        public static bool IsCalculated(string? importSrc) => HasFlag(importSrc, CalculatedFlag);
 
         /// <summary>
-        /// Round 13 — a row Lacerte calculates at the place <paramref name="row"/> would go:
-        /// the same Series, Prefix (form instance), Code and Suffix, and the same State /
-        /// City where both name one. Null when there is none.
+        /// Round 15 — the ImportSrc flag Lacerte sets when someone deletes a typed amount on
+        /// its screen ("isDeleted,,,"): the row stays with Amount 0, and Lacerte does not
+        /// calculate it again (office PC, Run 19).
         /// </summary>
-        public static DetailRow? CalculatedRowAt(IEnumerable<DetailRow> rows, DetailRow row)
+        public const string DeletedFlag = "isDeleted";
+
+        /// <summary>Round 15 — ImportSrc carries <see cref="DeletedFlag"/>.</summary>
+        public static bool IsDeleted(string? importSrc) => HasFlag(importSrc, DeletedFlag);
+
+        private static bool HasFlag(string? importSrc, string flag)
+            => !string.IsNullOrEmpty(importSrc)
+               && importSrc!.Split(',').Any(t => string.Equals(t.Trim(), flag, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Round 15 — the row's <c>Entry</c> as <c>lacerte_detail_read</c> shows it: blank ImportSrc.</summary>
+        public const string EntryTyped = "typed";
+        /// <summary>Round 15 — ImportSrc "isCalculated,,,": Lacerte works the amount out from another entry.</summary>
+        public const string EntryCalculated = "calculated";
+        /// <summary>Round 15 — ImportSrc "isDeleted,,,": a typed amount deleted on Lacerte's screen.</summary>
+        public const string EntryDeleted = "deleted";
+        /// <summary>Round 15 — any other ImportSrc (not seen on the office PC yet).</summary>
+        public const string EntryOther = "other";
+
+        /// <summary>
+        /// Round 15 — which of the states seen on the office PC a row's ImportSrc says:
+        /// <see cref="EntryTyped"/> (blank, or only commas), <see cref="EntryCalculated"/>,
+        /// <see cref="EntryDeleted"/>, or <see cref="EntryOther"/>.
+        /// </summary>
+        public static string EntryOf(string? importSrc)
         {
-            // The key columns compare as RowMatches does (a blank Prefix / Suffix is 0).
+            if (string.IsNullOrEmpty(importSrc) || importSrc!.Split(',').All(t => t.Trim().Length == 0)) return EntryTyped;
+            if (IsCalculated(importSrc)) return EntryCalculated;
+            if (IsDeleted(importSrc)) return EntryDeleted;
+            return EntryOther;
+        }
+
+        /// <summary>Round 15 — a row's entry state in words, for refusals and the restore plan.</summary>
+        public static string DescribeEntry(DetailRow r)
+        {
+            var amount = r.Amount.HasValue ? r.Amount.Value.ToString("0.##", CultureInfo.InvariantCulture) : "no amount";
+            switch (EntryOf(r.ImportSrc))
+            {
+                case EntryCalculated:
+                    return "calculated by Lacerte (ImportSrc \"" + r.ImportSrc!.Trim() + "\"), amount " + amount;
+                case EntryDeleted:
+                    return "deleted on Lacerte's screen (ImportSrc \"" + r.ImportSrc!.Trim() + "\"), amount " + amount
+                        + "; Lacerte keeps the row and does not calculate it again";
+                case EntryTyped:
+                    return "typed (ImportSrc blank), amount " + amount;
+                default:
+                    return "ImportSrc \"" + (r.ImportSrc ?? string.Empty).Trim() + "\", amount " + amount;
+            }
+        }
+
+        /// <summary>
+        /// Round 15 — every row at the place <paramref name="row"/> would go: the same
+        /// Series, Prefix (form instance), Code and Suffix, and the same State / City where
+        /// both name one. The key columns compare as RowMatches does (a blank Prefix / Suffix is 0).
+        /// </summary>
+        public static List<DetailRow> RowsAt(IEnumerable<DetailRow> rows, DetailRow row)
+        {
             static bool SameOrBlank(string? a, string? b)
                 => string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)
                    || string.Equals(a!.Trim(), b!.Trim(), StringComparison.OrdinalIgnoreCase);
-            return (rows ?? Enumerable.Empty<DetailRow>()).FirstOrDefault(r =>
-                IsCalculated(r.ImportSrc)
-                && IntEquals(row.Series, r.Series, blankMatchesZero: false)
+            return (rows ?? Enumerable.Empty<DetailRow>()).Where(r =>
+                IntEquals(row.Series, r.Series, blankMatchesZero: false)
                 && IntEquals(row.Prefix, r.Prefix, blankMatchesZero: true)
                 && IntEquals(row.Code, r.Code, blankMatchesZero: false)
                 && IntEquals(row.Suffix, r.Suffix, blankMatchesZero: true)
-                && SameOrBlank(r.StateAbbr, row.StateAbbr) && SameOrBlank(r.CityAbbr, row.CityAbbr));
+                && SameOrBlank(r.StateAbbr, row.StateAbbr) && SameOrBlank(r.CityAbbr, row.CityAbbr)).ToList();
         }
 
-        /// <summary>Round 13 — throws <c>9029 FieldCalculatedByLacerte</c> when Lacerte calculates the amount there.</summary>
-        public static void RefuseOverCalculated(string clientNumber, DetailRow row, IEnumerable<DetailRow> existing)
+        /// <summary>
+        /// Round 13 — a row Lacerte calculates at the place <paramref name="row"/> would go
+        /// (see <see cref="RowsAt"/>). Null when there is none.
+        /// </summary>
+        public static DetailRow? CalculatedRowAt(IEnumerable<DetailRow> rows, DetailRow row)
+            => RowsAt(rows, row).FirstOrDefault(r => IsCalculated(r.ImportSrc));
+
+        /// <summary>
+        /// Round 15 — said wherever a calculated amount is concerned: once it is typed over,
+        /// Lacerte's screen gives no way back (office PC, Runs 18b and 19).
+        /// </summary>
+        public const string CalculatedIsPermanentNote =
+            "Typing over an amount Lacerte calculates can't be undone from Lacerte's screen: deleting the typed value leaves 0 marked isDeleted, "
+            + "and Lacerte doesn't calculate it again, even after the client is closed and reopened or the source amount is retyped.";
+
+        private static string Place(DetailRow row)
+            => "Series " + (row.Series ?? "").Trim() + " Code " + (row.Code ?? "").Trim() + " on form instance (Prefix) "
+               + (string.IsNullOrWhiteSpace(row.Prefix) ? "(blank)" : row.Prefix!.Trim())
+               + (string.IsNullOrWhiteSpace(row.Suffix) ? "" : " Suffix " + row.Suffix!.Trim());
+
+        /// <summary>
+        /// Round 15 — checks the place a detail write would go (see <see cref="RowsAt"/>)
+        /// and returns the rows already there that don't stop it: typed ones (blank
+        /// ImportSrc). Live detail writes only INSERT, so the new row goes next to them;
+        /// the caller reports them (<c>alreadyAtPlace</c>, a warning). A row Lacerte marked
+        /// stops the write: <c>9029 FieldCalculatedByLacerte</c> when Lacerte calculates the
+        /// amount there (round 13); <c>9030 FieldDeletedInLacerte</c> when someone deleted
+        /// it on Lacerte's screen (ImportSrc isDeleted), or for an ImportSrc not seen yet.
+        /// </summary>
+        public static List<DetailRow> RefuseMarkedPlace(string clientNumber, DetailRow row, IEnumerable<DetailRow> existing)
         {
-            var calculated = CalculatedRowAt(existing, row);
-            if (calculated == null) return;
-            throw new LacerteSDKError(SyntheticStatusCodes.FieldCalculatedByLacerte, new Dictionary<string, object?>
+            var at = RowsAt(existing, row);
+            var calculated = at.FirstOrDefault(r => IsCalculated(r.ImportSrc));
+            if (calculated != null)
             {
-                ["op"] = "WriteDetail",
-                ["clientNumber"] = clientNumber,
-                ["series"] = row.Series,
-                ["prefix"] = row.Prefix,
-                ["code"] = row.Code,
-                ["suffix"] = row.Suffix,
-                ["calculatedAmount"] = calculated.Amount,
-                ["importSrc"] = calculated.ImportSrc,
-                ["reason"] = "Lacerte calculates Series " + row.Series + " Code " + row.Code + " on form instance (Prefix) "
-                    + (string.IsNullOrEmpty(row.Prefix) ? "(blank)" : row.Prefix) + " (it shows "
-                    + (calculated.Amount.HasValue ? calculated.Amount.Value.ToString("0.##", CultureInfo.InvariantCulture) : "no amount")
-                    + "). Writing would add a second row for that amount next to Lacerte's, and the MCP can't turn Lacerte's calculation back on. Nothing was written.",
-            });
+                throw new LacerteSDKError(SyntheticStatusCodes.FieldCalculatedByLacerte, new Dictionary<string, object?>
+                {
+                    ["op"] = "WriteDetail",
+                    ["clientNumber"] = clientNumber,
+                    ["series"] = row.Series,
+                    ["prefix"] = row.Prefix,
+                    ["code"] = row.Code,
+                    ["suffix"] = row.Suffix,
+                    ["calculatedAmount"] = calculated.Amount,
+                    ["importSrc"] = calculated.ImportSrc,
+                    ["entry"] = EntryCalculated,
+                    ["reason"] = "Lacerte calculates " + Place(row) + " (it shows "
+                        + (calculated.Amount.HasValue ? calculated.Amount.Value.ToString("0.##", CultureInfo.InvariantCulture) : "no amount")
+                        + "). Writing would add a second row for that amount next to Lacerte's, and the MCP can't turn Lacerte's calculation back on. "
+                        + CalculatedIsPermanentNote + " Nothing was written.",
+                });
+            }
+
+            // A deleted row first: it is the case seen on the office PC.
+            var marked = at.FirstOrDefault(r => IsDeleted(r.ImportSrc)) ?? at.FirstOrDefault(r => EntryOf(r.ImportSrc) == EntryOther);
+            if (marked != null)
+            {
+                var entry = EntryOf(marked.ImportSrc);
+                throw new LacerteSDKError(SyntheticStatusCodes.FieldDeletedInLacerte, new Dictionary<string, object?>
+                {
+                    ["op"] = "WriteDetail",
+                    ["clientNumber"] = clientNumber,
+                    ["series"] = row.Series,
+                    ["prefix"] = row.Prefix,
+                    ["code"] = row.Code,
+                    ["suffix"] = row.Suffix,
+                    ["existingAmount"] = marked.Amount,
+                    ["importSrc"] = marked.ImportSrc,
+                    ["entry"] = entry,
+                    ["reason"] = Place(row) + " already has a row " + DescribeEntry(marked) + ". "
+                        + (entry == EntryDeleted
+                            ? "Someone deleted this amount on Lacerte's screen. "
+                            : "This version doesn't know that ImportSrc, so it is treated like a deleted row. ")
+                        + "A detail write only adds rows, so it would put a second row for the same field next to it, and which one Lacerte uses is not known. Nothing was written.",
+                });
+            }
+            return at;
+        }
+
+        /// <summary>
+        /// Round 15 — the warning a write carries when typed rows are already at its place
+        /// (<see cref="RefuseMarkedPlace"/> returned them). Null when there are none.
+        /// </summary>
+        public static string? AlreadyAtPlaceWarning(DetailRow row, IReadOnlyList<DetailRow>? atPlace)
+        {
+            if (atPlace == null || atPlace.Count == 0) return null;
+            return Place(row) + " already has " + (atPlace.Count == 1 ? "a typed row" : atPlace.Count.ToString(CultureInfo.InvariantCulture) + " typed rows")
+                + " (" + string.Join("; ", atPlace.Select(DescribeEntry)) + "). A detail write only adds rows, so this one goes next to "
+                + (atPlace.Count == 1 ? "it" : "them") + "; which one Lacerte uses is not known. If the amount is the same, there is nothing to write; "
+                + "if it differs, have the operator change it on Lacerte's screen instead.";
         }
 
         public static int CountMatching(IEnumerable<DetailRow> rows, DetailRow written)

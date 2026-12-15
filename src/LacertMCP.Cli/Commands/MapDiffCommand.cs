@@ -950,7 +950,14 @@ namespace LacertMCP.Cli.Commands
             var text = string.Join("; ", parts);
             var wasCalculated = DetailRowWriter.IsCalculated(before.ImportSrc);
             var isCalculated = DetailRowWriter.IsCalculated(after.ImportSrc);
-            if (wasCalculated && !isCalculated)
+            var wasDeleted = DetailRowWriter.IsDeleted(before.ImportSrc);
+            var isDeleted = DetailRowWriter.IsDeleted(after.ImportSrc);
+            // Round 15 — the third state (office PC, Run 19): a typed amount deleted on screen.
+            if (isDeleted && !wasDeleted)
+                text += " (deleted on Lacerte's screen: the row stays, with amount 0, and Lacerte does not calculate it again)";
+            else if (wasDeleted && !isDeleted && !isCalculated)
+                text += " (no longer marked deleted: typed again)";
+            else if (wasCalculated && !isCalculated)
                 text += " (Lacerte's calculated flag was cleared: the amount is now a typed one and no longer follows what it was calculated from)";
             else if (!wasCalculated && isCalculated)
                 text += " (Lacerte now calculates this amount)";

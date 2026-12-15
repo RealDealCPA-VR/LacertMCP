@@ -210,6 +210,16 @@ namespace LacertMCP.Server.Errors
         // prefix, code, suffix, calculatedAmount, importSrc, reason}.
         public const int FieldCalculatedByLacerte = 9029;
 
+        // 9030 — round 15: someone deleted the amount at that place on Lacerte's
+        // screen: the row stays with Amount 0 and ImportSrc "isDeleted", and Lacerte
+        // does not calculate it again (office PC, Run 19). An ImportSrc this version
+        // doesn't know is treated the same. Detail writes only add rows, so a write
+        // would put a second row for the same field next to it. Checked with 9029,
+        // before anything is sent to Lacerte, dry run included. Context carries
+        // {clientNumber, series, prefix, code, suffix, existingAmount, importSrc,
+        // entry, reason}.
+        public const int FieldDeletedInLacerte = 9030;
+
         // ---- 9100–9199: auth lifecycle ----
         // 9101 reserved for the architecture-doc cross-reference (re-auth surfacing path).
         // 9102 idempotency-conflict per session manager design in Todo.md task #31.
@@ -425,8 +435,14 @@ namespace LacertMCP.Server.Errors
             [FieldCalculatedByLacerte] = new StatusInfo(
                 "FieldCalculatedByLacerte",
                 Severity.Error,
-                "Lacerte calculates this amount on this form (its row's ImportSrc says isCalculated): it follows another entry, as a W-2's Social Security and Medicare wages follow its wages. A detail write only adds rows, so it would put a second row next to Lacerte's, and the calculation could not be turned back on. Nothing was written.",
-                "If the source document's amount equals what Lacerte shows (context.calculatedAmount), leave it: there is nothing to write. If it differs, ask the operator to type the amount on that form in Lacerte (typing it is how Lacerte stops calculating it). A new form instance (a Prefix with no rows yet) is not affected."),
+                "Lacerte calculates this amount on this form (its row's ImportSrc says isCalculated): it follows another entry, as a W-2's Social Security and Medicare wages follow its wages. A detail write only adds rows, so it would put a second row next to Lacerte's, and the MCP can't turn the calculation back on. Typing over it can't be undone from Lacerte's screen either: deleting the typed value leaves 0 marked isDeleted, and Lacerte doesn't calculate it again. Nothing was written.",
+                "If the source document's amount equals what Lacerte shows (context.calculatedAmount), leave it: there is nothing to write. If it differs, it is the preparer's call: typing the amount on that form in Lacerte stops Lacerte calculating it for good, so it no longer follows the amount it came from (e.g. a W-2's wages) if that changes later. A new form instance (a Prefix with no rows yet) is not affected."),
+
+            [FieldDeletedInLacerte] = new StatusInfo(
+                "FieldDeletedInLacerte",
+                Severity.Error,
+                "Someone deleted this amount on Lacerte's screen: its row is still there with amount 0 and ImportSrc isDeleted, and Lacerte does not calculate it again (an ImportSrc this version doesn't know is treated the same). A detail write only adds rows, so it would put a second row for the same field next to it, and which one Lacerte uses is not known. Nothing was written.",
+                "Leave it unless the preparer says otherwise: the deletion was made on purpose on Lacerte's screen. If the amount should be entered, ask the operator to type it on that form in Lacerte. A new form instance (a Prefix with no rows yet) is not affected."),
 
             [ReAuthRequired] = new StatusInfo(
                 "ReAuthRequired",

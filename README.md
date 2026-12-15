@@ -2,7 +2,7 @@
 
 A local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. Wraps the Lacerte SDK (`LacerteSDK.Access` COM/.NET + `LacerteDSII` ODBC) over JSON-RPC/stdio.
 
-**Status:** v0.2.24 (round 14) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
+**Status:** v0.2.25 (round 15) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
 
 ## What this is
 
@@ -310,7 +310,7 @@ The server registers **54 MCP tools**, grouped below by the same categories `lac
 | `lacerte_state_subclient_read` | `clientNumber`, `stateAbbrev?`, `limit?`, `offset?` | DATA4 state-subclient rows for one client. Optional state filter. |
 | `lacerte_status_read` | `clientNumber`, `limit?`, `offset?` | DATA5 F4-status rows for one client (read-only). |
 | `lacerte_forms_read` | `clientNumber`, `limit?`, `offset?` | DATA7 form rows for one client (read-only). |
-| `lacerte_detail_read` | `clientNumber`, `limit?`, `offset?`, `series?` | Per-client detail file rows (Series/Code/Amount/Description) with optional series push-down. |
+| `lacerte_detail_read` | `clientNumber`, `limit?`, `offset?`, `series?` | Per-client detail file rows (Series/Code/Amount/Description) with optional series push-down. Each row's `Entry` gives its ImportSrc state (see [ImportSrc: three states](#importsrc-three-states)). |
 
 ### Writes (5)
 
@@ -319,8 +319,22 @@ The server registers **54 MCP tools**, grouped below by the same categories `lac
 | `lacerte_field_write` | `table`, `clientNumber`, `field`, `value`, `subClientId?`, `stateAbbrev?`, `dryRun?`, `idempotencyKey?` | Write one DBF field (the session manager year-routes pre-TY21 vs TY21+). Honors readOnly/dryRun/idempotencyKey. Only fields with a recorded Lacerte screen and label (else 9026 FieldNotIdentified); the value is checked against the field's width and type first (9027 ValueTooLong, dry run too); refused while the client is open in Lacerte (9028 ClientOpenInLacerte). The result's `lacerteField` says where to look in Lacerte (`screen`, `label`, `maxLength`). |
 | `lacerte_update_return` | same as `lacerte_field_write` | TY21+ `UpdateTaxReturn`-named alias; behavior identical. Prefer `lacerte_field_write`. |
 | `lacerte_field_write_bulk` | `table`, `entries[]`, `taxYear?`, `readOnly?`, `dryRun?`, `continueOnError?`, `idempotencyKey?`, `expectedCount?` | N field writes through one MCP call. Capped at 500 (`LACERTE_BULK_WRITE_MAX`). Per-row idempotency key is positional `{prefix}-{index}-{clientNumber}-{field}`. |
-| `lacerte_detail_write` | `clientNumber`, `series`, `code`, `amount`, `description`, 7 optional row-key segments, `replaceIndex?`, `dryRun?`, `idempotencyKey?` | Append (or sim-only replace) a detail-file row with mandatory client-side validation. Refused (`9029 FieldCalculatedByLacerte`, dry run included) where Lacerte calculates the amount on that form (ImportSrc `isCalculated`, e.g. a hand-entered W-2's Social Security and Medicare wages). |
+| `lacerte_detail_write` | `clientNumber`, `series`, `code`, `amount`, `description`, 7 optional row-key segments, `replaceIndex?`, `dryRun?`, `idempotencyKey?` | Append (or sim-only replace) a detail-file row with mandatory client-side validation. Checks the place the row would go (same Series, Prefix, Code, Suffix), dry run included: refused where Lacerte calculates the amount (`9029 FieldCalculatedByLacerte`, e.g. a hand-entered W-2's Social Security and Medicare wages) or where someone deleted it on Lacerte's screen (`9030 FieldDeletedInLacerte`). A typed row already there is listed in `alreadyAtPlace`, with a `warning`. |
 | `lacerte_detail_write_bulk` | `entries[]`, `dryRun?`, `continueOnError?`, `idempotencyKey?`, `previewToken?` | Bulk-append detail rows across one or many clients (intake W-2/1099/dependent seeding). **A real call needs the `previewToken` from a passing `dryRun: true` call over the same entries and context** (30-minute window, reusable for a resubmission; in HTTP mode only on the issuing connection), else 9017 and nothing is written. Shares the 500 cap with `lacerte_field_write_bulk` (`LACERTE_BULK_WRITE_MAX`); per-row idempotency key is positional `{prefix}-{index}-{clientNumber}-{series}-{code}`. |
+
+#### ImportSrc: three states
+
+A detail row's ImportSrc says where its amount came from. Three states were seen on the office PC (TY2025, W-2 rows; Runs 17 to 19). `lacerte_detail_read` shows each as the row's `Entry`:
+
+| ImportSrc | `Entry` | Meaning |
+|---|---|---|
+| `isCalculated,,,` | `calculated` | Lacerte works the amount out from another entry: a W-2's Social Security and Medicare wages (codes 5 and 7) from its wages (box 1), and the taxes on them (codes 6 and 8) always. |
+| blank | `typed` | The amount was typed, or written by the MCP. |
+| `isDeleted,,,` | `deleted` | Someone deleted a typed amount on Lacerte's screen. The row stays, with amount 0, and Lacerte does not calculate it again; reopening the client still shows 0. |
+
+Any other value shows as `other`. **Typing over a calculated amount is permanent:** deleting the typed value gives `isDeleted` and 0, and neither reopening the client nor retyping the source amount brings `isCalculated` back. If box 1 changes later, the typed boxes don't follow it. The MCP never writes ImportSrc (a non-empty value is refused with `9008`), so `detail-restore` can't put it back either; `detail-restore plan` says so where it applies.
+
+Because a detail write only adds rows, `lacerte_detail_write` (and the bulk tool) checks the place first, dry run included: `calculated` → `9029`, `deleted` (or `other`) → `9030`, nothing written. A `typed` row there is reported in `alreadyAtPlace` and `warning`, not refused: the new row would go next to it.
 
 ### E-file (1)
 

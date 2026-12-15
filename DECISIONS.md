@@ -1134,3 +1134,35 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Shipped entries:** `individual.json` now also ships `1040.w2.wages` (11:3), `1040.w2.ss_wages` (11:5) and `1040.w2.medicare_wages` (11:7). They are copied from the PC's file as the operator pasted it, except `verifiedOn`: "TY2025 on the Lacerte PC, 2026-12-11", because the PC's machine name stays out of the public repo. `update` then reports the PC's copies as now shipped by the release.
 
 **Unverified (no Lacerte on the dev PC):** everything live in this entry. In particular: the option-file layout and key `1`; `NetDir.w5`'s contents; whether the Lacerte ODBC driver and SDK accept a UNC `DataDir` / path; read speed and locking over SMB while Lacerte is open; whether the reparse-point check treats a share (or DFS) folder as a reparse point; that the server process sees the share at logon.
+
+## 2026-12-15 — Round 15: the place check (ImportSrc's third state, isDeleted); typing over a calculated amount is permanent
+
+**Context:** Runs 18b and 19 on the office PC (v0.2.23 / v0.2.24, ZZTEST3, W-2 #1).
+- ImportSrc has a third state, `isDeleted,,,`: someone deleted a typed amount on Lacerte's screen. The row stays, Amount is 0, and Lacerte doesn't calculate it again (reopening the client still shows 0).
+- Once a calculated amount is typed over, nothing on the screen brings `isCalculated` back: deleting the typed value gives `isDeleted`; reopening the client or retyping box 1 doesn't help.
+- 9029 hadn't fired on a real install: W-2 #1's codes 5 and 7 are typed now.
+- The operator asked: how should a write treat an `isDeleted` row (update, refuse, warn)? Is a row already at the place a conflict, since a detail write only adds rows? And which refusal comes first with live detail writes off?
+
+**Chosen:**
+- **An `isDeleted` row at the place is refused:** the new `9030 FieldDeletedInLacerte`, checked with 9029 (before the backup, dry run included, live and simulation).
+  - An "update" is not possible: live detail writes only INSERT, and ImportSrc is read-only to the MCP.
+  - The deletion was made on purpose on Lacerte's screen, and a second row next to the 0 would leave Lacerte with two rows for one field.
+  - An ImportSrc this version doesn't know (`other`) is refused the same way: it is a mark Lacerte set that nothing here understands.
+  - When both marks are at one place, 9029 wins.
+- **A typed row at the place is reported, not refused.** `DetailWriteOutcome.AlreadyAtPlace` lists it; the write and bulk responses carry `alreadyAtPlace` and `warning`; a passing dry run's `verificationNote` says whether the place was empty.
+  - Trying the refusal broke about 70 tests. They show the earlier design keeps identical typed copies on purpose: `detail-restore` removes one of N identical copies, a bulk may write one row twice, and the read-back verifies by count increase.
+  - Whether Lacerte can use two typed rows at one place is still unknown. Refusing would also stop legitimate writes in simulation, where the seed data repeats Series / Code with blank Prefix.
+  - The return-entry prompt tells the agent to treat a `warning` as a manual item when the amount differs.
+- **9029 stays strict.** Its message and remediation now say that typing over it can't be undone from Lacerte's screen and that a typed amount no longer follows its source (`DetailRowWriter.CalculatedIsPermanentNote`).
+- **`lacerte_detail_read`** rows carry `Entry` (`typed`, `calculated`, `deleted`, `other`; `DetailRowWriter.EntryOf`). ImportSrc was already in the row.
+- **`detail-restore plan`:** a removable row whose copies carry an ImportSrc is NOT REMOVABLE (the re-insert can't write ImportSrc, and the row is now Lacerte's). A "CAN'T PUT BACK" warning appears when the backup had a mark at the row's place that no row carries now.
+- **`map-diff compare`** names the deleted state, and "typed again" when it is cleared.
+- **With live detail writes off,** the writes-off refusal (`9202`) stays first. The order is unchanged: a dry run answers what the real call would, and the real call is refused for writes off before anything is read. Stage 6.5 turns writes on for dry runs only.
+- **Brief:** Stage 6.5 (a throwaway W-2 with only box 1, the dry runs, deleted with the screen's Delete); F1 is an OPERATOR step (Help opens behind elevated windows); add a W-2 with the Add button; don't run `data-root --from-lacerte` during Phase A (it restarts the server mid-run; Phase A uses Individual only).
+
+**Rejected:**
+- **Refusing every write to an occupied place:** see above. Left for a PC run to show what Lacerte does with two typed rows.
+- **Checking 9029 / 9030 before the writes-off refusal:** it would read Lacerte for a call that can't write. Writes off is a deployment state, and a caller has to turn writes on anyway.
+- **Writing ImportSrc to restore the flag:** the SDK marks it read-only.
+
+**Unverified (no Lacerte here):** everything live in this entry; in particular, whether deleting a *calculated* amount on screen also gives `isDeleted` (Stage 6.5 item 4), and what Lacerte does with two rows at one place.

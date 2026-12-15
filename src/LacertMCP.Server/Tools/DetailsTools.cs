@@ -65,7 +65,7 @@ namespace LacertMCP.Server.Tools
         }
 
         [McpServerTool]
-        [Description("Read detail rows for a client from the per-client {CLIENT}.{Mod}{YY} file in original row order. Supports limit/offset pagination: detail files are unbounded by design (every W-2/1099/dependent/partner row), so paging is the canonical defense against MCP message-size limits. Optional `series` push-down narrows to one Lacerte Series ID (11=W-2, 12=Interest, 13=Dividends, 14=Dependents, 20=Income, 30=State, 40=Partners) — live mode dispatches SqlTemplates.DetailBySeries, sim mode filters the in-memory list. Returns the paginated envelope {rows, total, limit, offset, hasMore, nextOffset} plus legacy {count} for v0.1 back-compat.")]
+        [Description("Read detail rows for a client from the per-client {CLIENT}.{Mod}{YY} file in original row order. Supports limit/offset pagination: detail files are unbounded by design (every W-2/1099/dependent/partner row), so paging is the canonical defense against MCP message-size limits. Optional `series` push-down narrows to one Lacerte Series ID (11=W-2, 12=Interest, 13=Dividends, 14=Dependents, 20=Income, 30=State, 40=Partners) — live mode dispatches SqlTemplates.DetailBySeries, sim mode filters the in-memory list. Returns the paginated envelope {rows, total, limit, offset, hasMore, nextOffset} plus legacy {count} for v0.1 back-compat. Each row carries Entry, read from its ImportSrc: 'typed' (blank: the amount was typed, or written by the MCP), 'calculated' (isCalculated: Lacerte works it out from another entry, e.g. a W-2's Social Security and Medicare wages from its wages), 'deleted' (isDeleted: someone deleted a typed amount on Lacerte's screen; the row stays with amount 0 and Lacerte does not calculate it again), or 'other'. A detail write is refused where a calculated (9029) or deleted (9030) row is at its place.")]
         public Task<string> LacerteDetailRead(
             [Description("Lacerte ClientNumber (the C{t}_0 identifier).")] string clientNumber,
             [Description("Maximum rows to return. Default 100, clamped to Pagination.MaxLimit (1000).")] int limit = 100,
@@ -77,6 +77,9 @@ namespace LacertMCP.Server.Tools
             {
                 var allRows = await _session.ReadDetail(clientNumber, series, cancellationToken);
                 var page = Pagination.Pagination.Page(allRows, limit, offset);
+                // Round 15 — each row also says which ImportSrc state it is in (Entry).
+                var rows = new List<object>(page.Rows.Count);
+                foreach (var r in page.Rows) rows.Add(WithEntry(r));
 
                 // NOTE: `count` and the legacy `rows`-as-full-set semantic are
                 // preserved additively for v0.1 — `rows` now holds the paged
@@ -88,7 +91,7 @@ namespace LacertMCP.Server.Tools
                 return (object)new
                 {
                     clientNumber,
-                    rows = page.Rows,
+                    rows,
                     total = page.Total,
                     limit = page.Limit,
                     offset = page.Offset,
@@ -103,7 +106,7 @@ namespace LacertMCP.Server.Tools
         }
 
         [McpServerTool]
-        [Description("Append a detail row to a client's detail file, or replace the row at replaceIndex if supplied (simulation only; live rejects replaceIndex with 9019). Live mode: the row is written through the Lacerte ODBC driver in a separate worker process, but only when the server runs with LACERTE_LIVE_DETAIL_WRITES=1 — otherwise it returns 9202 SimulationOnly (off until verified on the Lacerte PC). Before the first live write to a client the server saves a backup of that client's detail rows (path in `snapshot`); after every live write it reads the rows back and returns verified=true only when exactly one new matching row is there (a mismatch is 9022 WriteNotVerified; verified=null + verificationNote when no read-back ran). Runs MANDATORY client-side validation before the session call (the SDK does not validate detail-row shape; live rows also reject tab/line-break characters). Returns {statusCode, statusName, clientNumber, replaceIndex, dryRun, verified, verificationNote, snapshot}. Only clientNumber, series, code, amount, description are required — the row-key segments (prefix, suffix, stateAbbrev, cityAbbr, source, tsj, importSrc) default to empty string and can be omitted for the common W-2 / 1099 happy path.")]
+        [Description("Append a detail row to a client's detail file, or replace the row at replaceIndex if supplied (simulation only; live rejects replaceIndex with 9019). Live mode: the row is written through the Lacerte ODBC driver in a separate worker process, but only when the server runs with LACERTE_LIVE_DETAIL_WRITES=1 — otherwise it returns 9202 SimulationOnly (off until verified on the Lacerte PC). Before the first live write to a client the server saves a backup of that client's detail rows (path in `snapshot`); after every live write it reads the rows back and returns verified=true only when exactly one new matching row is there (a mismatch is 9022 WriteNotVerified; verified=null + verificationNote when no read-back ran). Runs MANDATORY client-side validation before the session call (the SDK does not validate detail-row shape; live rows also reject tab/line-break characters). Refused, dry run included, where Lacerte marked a row at the same place (Series, Prefix, Code, Suffix): 9029 FieldCalculatedByLacerte (ImportSrc isCalculated) or 9030 FieldDeletedInLacerte (ImportSrc isDeleted); the error's context gives that row's importSrc and entry. Returns {statusCode, statusName, clientNumber, replaceIndex, dryRun, verified, verificationNote, snapshot, alreadyAtPlace, warning}: alreadyAtPlace lists typed rows already at that place (null when it was empty), and warning says the new row goes next to them. Only clientNumber, series, code, amount, description are required — the row-key segments (prefix, suffix, stateAbbrev, cityAbbr, source, tsj, importSrc) default to empty string and can be omitted for the common W-2 / 1099 happy path.")]
         public Task<string> LacerteDetailWrite(
             [Description("Lacerte ClientNumber.")] string clientNumber,
             [Description("Numeric Series identifier per Lacerte spec §2 — must match ^\\d+$ (e.g. '11'=W-2, '12'=Interest, '13'=Dividends, '14'=Dependents, '20'=Income, '30'=State, '40'=Partners). Required.")] string series,
@@ -126,7 +129,7 @@ namespace LacertMCP.Server.Tools
             [Description("Taxpayer/Spouse/Joint indicator: Taxpayer, Spouse, Joint (or the aliases T, S, J), or empty (= Joint per the SDK). Stored as the SDK value Taxpayer/Spouse/Joint. Defaults to empty.")] string tsj = "",
             [Description("Read Only per the SDK detail-file schema — leave blank (any non-empty value is rejected with 9008).")] string importSrc = "",
             [Description("Optional zero-based index to overwrite an existing row instead of appending.")] int? replaceIndex = null,
-            [Description("If true, validate + simulate the write but roll back without persisting. Live: validates the row and builds the INSERT; nothing is read, backed up or written.")] bool dryRun = false,
+            [Description("If true, validate + simulate the write but roll back without persisting. Live: validates the row, builds the INSERT and reads that series' rows to check the place; nothing is backed up or written.")] bool dryRun = false,
             [Description("STRONGLY RECOMMENDED for any write that could be retried. Pass a stable string keyed on op+target+intent (e.g. 'detail_write-{clientNumber}-{series}-{code}') so the server replays the prior result for matching key+payload and rejects with 9102 IdempotencyConflict on conflict. Without this key, an MCP transport timeout + LLM auto-retry will APPEND a duplicate detail row (detail writes default to append when replaceIndex is null — silently doubling a W-2/1099/dependent row). Same key + same payload: cached replay (idempotent for 24h). Same key + different payload: 9102 IdempotencyConflict.")] string? idempotencyKey = null,
             CancellationToken cancellationToken = default)
         {
@@ -182,8 +185,31 @@ namespace LacertMCP.Server.Tools
                     // FP-2 — live: backup of the client's detail rows taken
                     // before the first write to it by this server process.
                     snapshot = outcome.Snapshot,
+                    // Round 15 — typed rows already at this row's place (same Series,
+                    // Prefix, Code, Suffix); the append went (or would go) next to them.
+                    alreadyAtPlace = PlaceRows(outcome.AlreadyAtPlace),
+                    warning = Odbc.DetailRowWriter.AlreadyAtPlaceWarning(row, outcome.AlreadyAtPlace),
                 };
             });
+        }
+
+        /// <summary>Round 15 — a detail row as the read returns it, plus <c>Entry</c> (its ImportSrc state).</summary>
+        internal static object WithEntry(DetailRow r) => new
+        {
+            r.Series, r.Prefix, r.Code, r.Suffix, r.StateAbbr, r.CityAbbr, r.Source, r.TSJ, r.ImportSrc, r.Amount, r.Description,
+            Entry = Odbc.DetailRowWriter.EntryOf(r.ImportSrc),
+        };
+
+        /// <summary>Round 15 — the rows already at a write's place, for the response; null when there are none.</summary>
+        internal static List<object>? PlaceRows(IReadOnlyList<DetailRow>? atPlace)
+        {
+            if (atPlace == null || atPlace.Count == 0) return null;
+            var list = new List<object>(atPlace.Count);
+            foreach (var r in atPlace)
+            {
+                list.Add(new { amount = r.Amount, importSrc = r.ImportSrc, entry = Odbc.DetailRowWriter.EntryOf(r.ImportSrc), description = r.Description });
+            }
+            return list;
         }
 
         // Internal: the proposal path (Proposals/ProposalService) runs the same

@@ -555,10 +555,12 @@ namespace LacertMCP.Cli.Commands
                 int m = DetailRowWriter.CountMatching(current, row);
                 int b = jc.Baseline == null ? 0 : DetailRowWriter.CountMatching(jc.Baseline, row);
                 int present = Math.Max(0, Math.Min(g.Count, m - b));
+                var lostMark = LostMarkWarning(jc.Baseline, current, row);
                 for (int i = 0; i < g.Count; i++)
                 {
                     var p = g[i];
                     p.BaselineCopies = b;
+                    if (lostMark != null) p.Warnings.Add(lostMark);
                     if (i < present)
                     {
                         p.Status = StatusRemove;
@@ -595,6 +597,33 @@ namespace LacertMCP.Cli.Commands
             return plans;
         }
 
+        /// <summary>
+        /// Round 15 — when the backup had a row Lacerte marked at the journaled row's place
+        /// (ImportSrc isCalculated / isDeleted) and no row there carries that mark now: the
+        /// restore can't bring it back. ImportSrc is read-only to the MCP, and Lacerte's
+        /// screen has no way to turn a calculation back on (office PC, Runs 18b and 19).
+        /// </summary>
+        internal static string? LostMarkWarning(IReadOnlyList<DetailRow>? baseline, IReadOnlyList<DetailRow> current, DetailRow row)
+        {
+            if (baseline == null) return null;
+            var now = DetailRowWriter.RowsAt(current, row);
+            foreach (var was in DetailRowWriter.RowsAt(baseline, row))
+            {
+                var entry = DetailRowWriter.EntryOf(was.ImportSrc);
+                if (entry == DetailRowWriter.EntryTyped) continue;
+                var mark = (was.ImportSrc ?? string.Empty).Trim();
+                if (now.Any(r => string.Equals((r.ImportSrc ?? string.Empty).Trim(), mark, StringComparison.OrdinalIgnoreCase))) continue;
+                return "CAN'T PUT BACK: in the backup this place had a row with ImportSrc \"" + mark + "\" (" + entry
+                    + (was.Amount.HasValue ? ", amount " + was.Amount.Value.ToString("0.##", CultureInfo.InvariantCulture) : "")
+                    + "); no row there carries it now. Removing the MCP's row doesn't bring it back: ImportSrc is read-only to the MCP"
+                    + (entry == DetailRowWriter.EntryCalculated
+                        ? ", and t" + DetailRowWriter.CalculatedIsPermanentNote.Substring(1)
+                        : ".")
+                    + " Tell the operator; only re-entering that form in Lacerte by hand is left to try.";
+            }
+            return null;
+        }
+
         /// <summary>Null when the DELETE can only take identical copies of the journaled row that we can put back.</summary>
         internal static string? UnsafeReason(DetailRow row, List<DetailRow> candidates)
         {
@@ -607,6 +636,16 @@ namespace LacertMCP.Cli.Commands
             if (candidates.Select(DetailRowWriter.StrictKey).Distinct(StringComparer.Ordinal).Count() > 1)
             {
                 return "the copies of this row differ in columns the MCP does not write (e.g. Prefix / ImportSrc / letter case), so the re-inserted copies would not be identical. Remove it by hand in Lacerte.";
+            }
+            // Round 15 — Lacerte marked the row (ImportSrc isCalculated / isDeleted): the MCP
+            // never writes ImportSrc (read-only, 9008), so a copy put back would lose the mark,
+            // and the DELETE would take a row Lacerte now treats as its own.
+            var marked = candidates.FirstOrDefault(r => DetailRowWriter.EntryOf(r.ImportSrc) != DetailRowWriter.EntryTyped);
+            if (marked != null)
+            {
+                return "the row" + (candidates.Count == 1 ? "" : "'s copies") + " now carr" + (candidates.Count == 1 ? "ies" : "y")
+                    + " ImportSrc \"" + (marked.ImportSrc ?? string.Empty).Trim() + "\" (" + DetailRowWriter.EntryOf(marked.ImportSrc)
+                    + "), which Lacerte set after the MCP wrote it. This command can't put ImportSrc back (it is read-only to the MCP), so the DELETE could not be undone exactly. Remove it by hand in Lacerte.";
             }
             if (candidates.Count > MaxIdenticalCopies)
             {

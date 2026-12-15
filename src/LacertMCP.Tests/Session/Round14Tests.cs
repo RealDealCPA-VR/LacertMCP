@@ -126,7 +126,8 @@ namespace LacertMCP.Tests.Session
             var info = SyntheticStatusCodes.StatusTable[SyntheticStatusCodes.FieldCalculatedByLacerte];
             Assert.Equal("FieldCalculatedByLacerte", info.Name);
             Assert.Contains("Nothing was written.", info.UserMessage);
-            Assert.Contains("ask the operator to type the amount", info.Remediation);
+            // Round 15 — the remediation now says typing over it is for good (Runs 18b / 19).
+            Assert.Contains("typing the amount on that form in Lacerte stops Lacerte calculating it for good", info.Remediation);
         }
 
         // ---- the W-2 entries ship -------------------------------------------------------------------
