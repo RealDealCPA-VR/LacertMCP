@@ -220,6 +220,18 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-16 live items (v0.2.26; run on the Lacerte PC)
+
+Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 16), which then runs brief Stage 6.5 (the round-15 items below).
+
+- [ ] After `update`, no "within 0 seconds" anywhere; the server signs in (or its "Lacerte sign-in" row's fix names an open AccountServer window).
+- [ ] The "CLI sign-in (lacerte-mcp)" row never says "Signed in by `lacerte-mcp login`"; an old record shows "Not confirmed"; after the server's own login (auto or Reconnect) the row doesn't change.
+- [ ] `lacerte-mcp login` with the driver wanting a sign-in: the "Sign In" window comes to the front (record whether it did, or only flashed on the taskbar), stays open, and once finished the read answers: "lacerte-mcp commands can read Lacerte", exit 0.
+- [ ] `login` with a Sign In window already open: it is named, brought to the front and waited on before the read.
+- [ ] `login` with the window left unfinished: exit 4 after `--wait`, the window it caused is closed.
+- [ ] After `login` exits 0: `doctor`'s CLI row green, and `map-diff snapshot` runs without exit 4.
+- [ ] `setup` with reads not working: no "Ready", exit 4; with reads working: "Ready: … and lacerte-mcp commands can read Lacerte."
+
 ### Round-15 live items (v0.2.25; run on the Lacerte PC)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 15), which runs brief Stage 6.5.

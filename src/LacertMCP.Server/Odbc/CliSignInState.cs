@@ -15,9 +15,16 @@ namespace LacertMCP.Server.Odbc
     /// left)" the whole time while the CLI's reads needed their own
     /// <c>lacerte-mcp login</c>: the server signs in in its own process, and a CLI
     /// command is another process whose Lacerte driver asks for a sign-in of its own.
-    /// Each guarded CLI read and each <c>lacerte-mcp login</c> records its outcome in
+    /// Each guarded CLI read records its outcome in
     /// <c>%APPDATA%\lacerte-mcp\cli-signin.json</c>; the control page, <c>/healthz</c>
     /// and <c>doctor</c> show it. Nothing here opens a window or reads Lacerte.
+    /// <para>
+    /// Round 16 — only reads are recorded. Until v0.2.25 <c>lacerte-mcp login</c> recorded
+    /// "signed in" from the SDK's refresh alone, and on the office PC (Run 20) the row said
+    /// "Signed in by `lacerte-mcp login`" (a login the server had started by itself) while
+    /// every CLI read stopped with "not signed in". Since v0.2.26 <c>login</c> checks with a
+    /// one-row read and records that read; an old "login-ok" entry is shown as unconfirmed.
+    /// </para>
     /// </summary>
     public static class CliSignInState
     {
@@ -26,7 +33,9 @@ namespace LacertMCP.Server.Odbc
         public const string ReadOk = "read-ok";
         public const string NotSignedIn = "not-signed-in";
         public const string TimedOut = "timed-out";
+        /// <summary>Written by v0.2.25 and older only (see the class remarks); shown as unconfirmed.</summary>
         public const string LoginOk = "login-ok";
+        /// <summary>Written by v0.2.25 and older only.</summary>
         public const string LoginFailed = "login-failed";
 
         /// <summary>The row's name on the control page, in <c>/healthz</c> and in <c>doctor</c>.</summary>
@@ -106,7 +115,7 @@ namespace LacertMCP.Server.Odbc
         public static (string Status, string Summary, string? Fix) Describe(Entry? last, DateTime nowUtc,
             IReadOnlyList<SignInWindows.WindowInfo>? openNow)
         {
-            const string Login = "In a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window.";
+            const string Login = "In a normal PowerShell window on this PC run `lacerte-mcp login`: it checks with a read, brings Intuit's Sign In window to the front when Lacerte asks for one, and waits while you finish it.";
             if (openNow != null && openNow.Count > 0)
             {
                 return ("warn",
@@ -130,8 +139,10 @@ namespace LacertMCP.Server.Odbc
                     return ("ok", "A lacerte-mcp read worked " + when + by + "." +
                         (old ? " That was over 24 hours ago: the Intuit sign-in may have ended since." : string.Empty), null);
                 case LoginOk:
-                    return ("ok", "Signed in by `lacerte-mcp login` " + when + "." +
-                        (old ? " That was over 24 hours ago: it may have ended since." : string.Empty), null);
+                    // Round 16 — an SDK refresh alone; it did not show that reads work (Run 20).
+                    return ("warn", "Not confirmed: the last record is a `lacerte-mcp login` " + when +
+                        " from v0.2.25 or older, which refreshed the SDK's session without reading Lacerte. On the office PC reads still asked for a sign-in after one.",
+                        Login);
                 case NotSignedIn:
                     return ("warn", "Not signed in: a lacerte-mcp read stopped " + when + by + " because the Lacerte driver asked for a sign-in." +
                         (string.IsNullOrEmpty(last.Detail) ? string.Empty : " " + last.Detail), Login);

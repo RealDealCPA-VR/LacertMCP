@@ -256,9 +256,10 @@ namespace LacertMCP.Tests.Cli
             Assert.Contains("(30 min ago)", summary);
             Assert.Contains("lacerte-mcp login", fix);
 
+            // Round 16 — an SDK refresh alone no longer counts as signed in (office PC, Run 20).
             (status, summary, _) = CliSignInState.Describe(Entry(CliSignInState.LoginOk, 2), Now, None);
-            Assert.Equal("ok", status);
-            Assert.StartsWith("Signed in by `lacerte-mcp login` at ", summary);
+            Assert.Equal("warn", status);
+            Assert.StartsWith("Not confirmed: the last record is a `lacerte-mcp login` at ", summary);
 
             // A sign-in window open now wins over the record.
             (status, summary, fix) = CliSignInState.Describe(Entry(CliSignInState.LoginOk, 2), Now, new[] { Win(1), Win(2) });

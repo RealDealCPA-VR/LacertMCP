@@ -33,6 +33,12 @@ namespace LacertMCP.Cli.Commands
             public Func<bool> HasAppId { get; set; } = () => AppIdStore.Get().HasValue;
             public Func<string, TaxYearChoice, int> Register { get; set; } = (app, year) => RegisterCommand.Run(app, year, reset: false, Registration.Register);
             public Func<string, TaxYearChoice, int> Login { get; set; } = (app, year) => LoginCommand.Run(app, year, Registration.Register);
+            /// <summary>
+            /// Round 16 — <c>login</c>'s read check (year, stdout, stderr) → exit code: whether
+            /// lacerte-mcp commands can read Lacerte. Off Windows it is skipped (0).
+            /// </summary>
+            public Func<int, TextWriter, TextWriter, int> ReadCheck { get; set; } = (year, o, e) =>
+                Environment.OSVersion.Platform == PlatformID.Win32NT ? LoginReadCheck.Run(year, new LoginReadCheck.Deps(), o, e) : 0;
             public Func<string, ServiceInfo?> FindService { get; set; } = serverDir => new LauncherService().Find(serverDir);
             public Action<ServiceInfo> StartService { get; set; } = service => new LauncherService().Start(service);
             public Func<int, HealthzAnswer> Health { get; set; } = port => ServerHealth.Get(port);
@@ -96,12 +102,21 @@ namespace LacertMCP.Cli.Commands
                 stderr.WriteLine("Not ready: the Lacerte sign-in did not complete (see above). Fix that, then run `lacerte-mcp setup` again.");
                 return code;
             }
+            // Round 16 — the SDK's answer isn't enough (office PC, Run 20): check with a read.
+            // A failure is reported at the end; the server's steps still run.
+            var readCode = deps.ReadCheck(year.Year, stdout, stderr);
+            const string CliNotReady = "lacerte-mcp commands can't read Lacerte yet (see the read check above): run `lacerte-mcp login` and finish Intuit's Sign In window while it waits, then run `lacerte-mcp setup` again.";
 
             if (service == null)
             {
                 stdout.WriteLine();
                 stdout.WriteLine("Signed in. No always-on server is installed for this Windows user (no Startup launcher), so there is nothing to start.");
                 stdout.WriteLine("To install it, run install-http.ps1 from the unzipped release in PowerShell as Administrator.");
+                if (readCode != 0)
+                {
+                    stderr.WriteLine("Not ready: " + CliNotReady);
+                    return readCode;
+                }
                 return 0;
             }
 
@@ -143,10 +158,16 @@ namespace LacertMCP.Cli.Commands
             {
                 stdout.WriteLine("  Note: " + row.Name + ": " + row.Summary + (string.IsNullOrWhiteSpace(row.Fix) ? string.Empty : " " + row.Fix));
             }
+            if (health.Ready && readCode != 0)
+            {
+                stderr.WriteLine();
+                stderr.WriteLine("Not ready: the server is signed in and answering (control page: http://localhost:" + port + "/), but " + CliNotReady);
+                return readCode;
+            }
             if (health.Ready)
             {
                 stdout.WriteLine();
-                stdout.WriteLine("Ready: the Lacerte MCP is signed in and answering. Control page: http://localhost:" + port + "/");
+                stdout.WriteLine("Ready: the Lacerte MCP is signed in and answering, and lacerte-mcp commands can read Lacerte. Control page: http://localhost:" + port + "/");
                 return 0;
             }
 

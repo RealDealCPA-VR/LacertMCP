@@ -117,6 +117,13 @@ namespace LacertMCP.Cli.Commands
             /// root while Lacerte kept every return type but Individual on C:.
             /// </summary>
             public Func<string?> DataPathNote { get; set; } = () => null;
+
+            /// <summary>
+            /// Round 16 — after the restart: a line when the server isn't signed in to Lacerte
+            /// (port → note, or null). After the v0.2.25 update the server's sign-in opened
+            /// Intuit "Sign In" windows behind the others and nobody saw them (office PC, Run 20).
+            /// </summary>
+            public Func<int, string?> SignInNote { get; set; } = _ => null;
         }
 
         private sealed class NoService : IServiceControl
@@ -186,6 +193,7 @@ namespace LacertMCP.Cli.Commands
                     Service = new LauncherService { StopReason = "lacerte-mcp update (installing a new version)" },
                     RunningServers = dir => Update.RunningServers.PidsUnder(dir, Console.Error),
                     DataPathNote = LacerteDataPathNote,
+                    SignInNote = port => SignInNoteFrom(Update.ServerHealth.Get(port)),
                 };
                 context.ExitCode = await RunAsync(o, env, Console.Out, Console.Error, context.GetCancellationToken())
                     .ConfigureAwait(false);
@@ -420,6 +428,9 @@ namespace LacertMCP.Cli.Commands
                     string? note = null;
                     try { note = env.DataPathNote(); } catch (Exception) { /* a note only */ }
                     if (!string.IsNullOrWhiteSpace(note)) stdout.WriteLine(note);
+                    string? signIn = null;
+                    try { signIn = env.SignInNote(service.Port); } catch (Exception) { /* a note only */ }
+                    if (!string.IsNullOrWhiteSpace(signIn)) stdout.WriteLine(signIn);
                 }
                 else
                 {
@@ -584,6 +595,17 @@ namespace LacertMCP.Cli.Commands
         }
 
         /// <summary>Round 8 — doctor's "Lacerte data path" verdict as one line when it is not green, else null. Never throws.</summary>
+        /// <summary>Round 16 — the note when the server's "Lacerte sign-in" row isn't green; else null.</summary>
+        internal static string? SignInNoteFrom(Update.HealthzAnswer health)
+        {
+            if (health == null || !health.Answered) return null;
+            var row = health.Checks.FirstOrDefault(c => c.Name == "Lacerte sign-in");
+            if (row == null || row.Status == "ok") return null;
+            return "Note, Lacerte sign-in: " + row.Summary + " A restarted server can need an Intuit sign-in, and its \"Sign In\" window can open behind other windows. "
+                + "If the control page doesn't say \"Signed in\" within a minute, run `lacerte-mcp login` in a normal PowerShell window: "
+                + "it brings that window to the front, waits while you finish it, and checks that lacerte-mcp commands can read.";
+        }
+
         internal static string? LacerteDataPathNote()
         {
             try

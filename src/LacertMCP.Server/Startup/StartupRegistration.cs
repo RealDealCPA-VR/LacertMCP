@@ -85,6 +85,10 @@ namespace LacertMCP.Server.Startup
         private static CancellationTokenSource? s_giveUp;
         private static int s_stuck;
 
+        public const string TimeoutEnvVar = "LACERTE_SIGNIN_TIMEOUT_SECONDS";
+        public const int DefaultRegisterTimeoutSeconds = 60;
+        public static readonly TimeSpan DefaultRegisterTimeout = TimeSpan.FromSeconds(DefaultRegisterTimeoutSeconds);
+
         /// <summary>
         /// How long one sign-in attempt is waited for. First real-data run
         /// (2026-12): with no live Intuit ticket the SDK's Register never
@@ -92,9 +96,14 @@ namespace LacertMCP.Server.Startup
         /// window on), so "signing in" lasted for ever and Reconnect joined the
         /// same hung call. LACERTE_SIGNIN_TIMEOUT_SECONDS overrides (10..600).
         /// </summary>
+        /// <remarks>
+        /// Round 16 — declared after <see cref="DefaultRegisterTimeout"/> and read from a
+        /// constant: static initializers run in textual order, and from v0.2.13 to v0.2.25
+        /// this one ran first, read the default while it was still zero, and so gave every
+        /// sign-in 0 s ("did not answer the sign-in within 0 seconds", office PC Run 20).
+        /// The server then signed in only when a call it had given up on answered late.
+        /// </remarks>
         public static TimeSpan RegisterTimeout { get; set; } = ReadTimeout(Environment.GetEnvironmentVariable(TimeoutEnvVar));
-        public const string TimeoutEnvVar = "LACERTE_SIGNIN_TIMEOUT_SECONDS";
-        public static readonly TimeSpan DefaultRegisterTimeout = TimeSpan.FromSeconds(60);
 
         /// <summary>Sign-in calls that were given up on and have still not returned.</summary>
         public static int StuckCalls => Volatile.Read(ref s_stuck);
@@ -125,7 +134,7 @@ namespace LacertMCP.Server.Startup
         public static event Action<Report>? Reported;
 
         internal static TimeSpan ReadTimeout(string? raw)
-            => int.TryParse(raw, out var n) && n >= 10 && n <= 600 ? TimeSpan.FromSeconds(n) : DefaultRegisterTimeout;
+            => TimeSpan.FromSeconds(int.TryParse(raw, out var n) && n >= 10 && n <= 600 ? n : DefaultRegisterTimeoutSeconds);
 
         /// <summary>Test seam: forget attempts from an earlier test.</summary>
         internal static void ResetForTest()

@@ -31,8 +31,10 @@ namespace LacertMCP.Cli.Commands
         public static Command Build()
         {
             var cmd = new Command("login",
-                "Refresh the 24-hour Intuit sign-in for the existing AppID. " +
-                "Exit 0 on AccessGranted, 1 on a failed refresh (or no AppID), 2 when the Lacerte SDK is unavailable.");
+                "Refresh the 24-hour Intuit sign-in for the existing AppID, then check with a one-row read that lacerte-mcp commands can read Lacerte; " +
+                "when Lacerte asks for a sign-in, its window is brought to the front and the read waits for you to finish it. " +
+                "Exit 0 when signed in and the read answered, 1 on a failed refresh (or no AppID), 2 when the Lacerte SDK is unavailable, " +
+                "4 when Lacerte still asks for a sign-in, 5 when the read got no answer.");
 
             var appNameOpt = new Option<string>("--app-name", () => RegisterCommand.DefaultAppName(),
                 "Friendly name to pass to Register (must match the one used at first register). " +
@@ -43,34 +45,50 @@ namespace LacertMCP.Cli.Commands
 
             var noReconnectOpt = new Option<bool>("--no-server-reconnect", () => false,
                 "Don't tell the always-on server on this PC to reconnect after a successful sign-in.");
+            var waitOpt = new Option<int>("--wait", () => LoginReadCheck.DefaultWaitSeconds,
+                "How many seconds the read check waits for you to finish Intuit's Sign In window (10-1800).");
+            var noReadOpt = new Option<bool>("--no-read-check", () => false,
+                "Only refresh the SDK's session; don't check with a read that lacerte-mcp commands can read Lacerte.");
 
             cmd.AddOption(appNameOpt);
             cmd.AddOption(taxYearOpt);
             cmd.AddOption(noReconnectOpt);
+            cmd.AddOption(waitOpt);
+            cmd.AddOption(noReadOpt);
 
             cmd.SetHandler((context) =>
             {
                 var appName = context.ParseResult.GetValueForOption(appNameOpt)!;
                 var taxYear = context.ParseResult.GetValueForOption(taxYearOpt);
-                var code = Run(appName, CliTaxYear.Resolve(taxYear), Registration.Register);
-                // Round 13 — the control page and doctor show the CLI's sign-in apart
-                // from the server's; a login is what makes lacerte-mcp reads work.
-                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                var year = CliTaxYear.Resolve(taxYear);
+                var code = Run(appName, year, Registration.Register);
+                var windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+                // Round 16 — the SDK's refresh doesn't show that lacerte-mcp's reads work
+                // (office PC, Run 20): check with a read, and let the operator finish the
+                // driver's sign-in window. Only the read is recorded for the control page.
+                var readCode = 0;
+                if (code == 0 && windows && !context.ParseResult.GetValueForOption(noReadOpt))
                 {
-                    LacertMCP.Server.Odbc.CliSignInState.Record(
-                        code == 0 ? LacertMCP.Server.Odbc.CliSignInState.LoginOk : LacertMCP.Server.Odbc.CliSignInState.LoginFailed,
-                        code == 0 ? null : "It ended with exit code " + code + ".");
+                    readCode = LoginReadCheck.Run(year.Year,
+                        new LoginReadCheck.Deps { Wait = WaitFrom(context.ParseResult.GetValueForOption(waitOpt)) },
+                        Console.Out, Console.Error);
                 }
-                if (code == 0 && !context.ParseResult.GetValueForOption(noReconnectOpt)
-                    && Environment.OSVersion.Platform == PlatformID.Win32NT)
+                if (code == 0 && !context.ParseResult.GetValueForOption(noReconnectOpt) && windows)
                 {
                     TellServer(Update.ServerHealth.Port(CliTaxYear.InstallJsonPath()), Update.ServerHealth.Get, port => Update.ServerHealth.Reconnect(port), Console.Out);
                 }
-                context.ExitCode = code;
+                context.ExitCode = code != 0 ? code : readCode;
+                Console.Out.Flush();
+                Console.Error.Flush();
+                // A read given up on is still inside the driver: end the process rather than wait on it.
+                if (readCode != 0 && windows) LacertMCP.Server.Odbc.SignInWindows.TerminateThisProcess(readCode);
             });
 
             return cmd;
         }
+
+        /// <summary>Round 16 — <c>--wait</c>, kept to 10-1800 s.</summary>
+        internal static TimeSpan WaitFrom(int seconds) => TimeSpan.FromSeconds(Math.Min(1800, Math.Max(10, seconds)));
 
         /// <summary>
         /// After a successful sign-in: if the always-on server is running on this PC

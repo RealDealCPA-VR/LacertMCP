@@ -898,16 +898,20 @@ Exit codes (aligned with doctor's 0 green / 1 red / 2 partial convention; exit *
 - **1** — the ceremony ran but did not grant access (`ConsentDenied`, `NotSignedIn`, `RegVersionBlocked`, `LacerteTaxSetupRequired`, unknown status), or it threw a real error. Status name + remediation print on stderr.
 - **2** — **PARTIAL:** on Windows but the Lacerte SDK COM surface is unavailable (`BridgeUnavailable` — the `LacerteSDK.Access.LacerteAccess` COM class is missing / COM activation failed). The AppID is persisted and intact; install the 64-bit SDK MSI, confirm `lacerte-mcp doctor` shows the "Lacerte COM ProgID" probe green, then re-run.
 
-### `lacerte-mcp login [--app-name X] [--tax-year Y]`
+### `lacerte-mcp login [--app-name X] [--tax-year Y] [--wait S] [--no-read-check]`
 
-Re-calls `Register()` to refresh the 24-hour Intuit auth ticket (register and login end in the same `ITPRegistration.Register` wire call). Use this when `lacerte_session_status` reports `ticketExpired: true` or when a tool starts returning `LoginExpired (9007)`. Reuses the persisted AppID; no fresh consent dialog unless the ticket is fully gone.
+Re-calls `Register()` to refresh the 24-hour Intuit auth ticket (register and login end in the same `ITPRegistration.Register` wire call), then checks with a one-row read that `lacerte-mcp` commands can read Lacerte. Use this when `lacerte_session_status` reports `ticketExpired: true`, when a tool starts returning `LoginExpired (9007)`, or when a CLI command stops with "STOPPED: not signed in" (exit 4). Reuses the persisted AppID; no fresh consent dialog unless the ticket is fully gone.
+
+Since v0.2.26: the SDK's refresh can answer `AccessGranted` while Lacerte's data driver still wants an Intuit sign-in (office PC, Run 20). The read check leaves the driver's "Sign In" window open, brings it to the front and waits while you finish it; a Sign In window already open is brought to the front and waited on first. Only the read's outcome is recorded for the "CLI sign-in (lacerte-mcp)" row.
 
 | Flag | Type | Default | Purpose |
 | --- | --- | --- | --- |
 | `--app-name` | string | `"Operator Lacerte MCP"` | Must match the name used at first register. |
 | `--tax-year` | int | as for `register` | Tax year to sign in for. |
+| `--wait` | int | `180` | Seconds (10..1800) the read check waits for you to finish the Sign In window. |
+| `--no-read-check` | flag | off | Only refresh the SDK's session. The always-on server's own `login` runs this way. |
 
-Exit codes: same contract as `register` — **0** `AccessGranted` (or off-Windows no-op), **1** failed refresh, **2** PARTIAL (SDK COM surface unavailable). A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
+Exit codes: **0** `AccessGranted` and the read answered (or off-Windows no-op, or no data folder to read), **1** failed refresh or failed read, **2** PARTIAL (SDK COM surface unavailable), **4** Lacerte still asks for a sign-in, **5** the read got no answer and no sign-in window opened. A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
 
 If no AppID is found, prints `"No AppID found. Run lacerte-mcp register first."` to stderr and exits **1**.
 

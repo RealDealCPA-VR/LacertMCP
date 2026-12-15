@@ -241,8 +241,10 @@ namespace LacertMCP.Cli.Commands
                         ? $"Signed in for tax year {signIn.Year}. Lacerte reported that {string.Join(", ", System.Linq.Enumerable.Take(signIn.Tried, signIn.Tried.Count - 1))} is not set up on this PC."
                         : $"Signed in for tax year {signIn.Year}.");
                 }
-                Console.WriteLine("The 24-hour sign-in ticket is live. Run `lacerte-mcp login` to refresh it");
-                Console.WriteLine("after it lapses; MCP tools can now reach the live SDK.");
+                // Round 16 — the SDK's answer only: on the office PC (Run 20) this said "live"
+                // while Lacerte's data driver still wanted an Intuit sign-in.
+                Console.WriteLine("The Lacerte SDK accepted the sign-in. That is the SDK's session; Lacerte's data driver can");
+                Console.WriteLine("still ask for an Intuit sign-in of its own (`lacerte-mcp login` checks that with a read).");
                 return 0;
             }
 

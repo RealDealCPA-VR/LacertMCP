@@ -2,7 +2,7 @@
 
 A local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. Wraps the Lacerte SDK (`LacerteSDK.Access` COM/.NET + `LacerteDSII` ODBC) over JSON-RPC/stdio.
 
-**Status:** v0.2.25 (round 15) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
+**Status:** v0.2.26 (round 16) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
 
 ## What this is
 
@@ -469,7 +469,7 @@ TL;DR:
 | Command | Purpose |
 | --- | --- |
 | `lacerte-mcp register` | One-time AppID mint + Intuit consent + sign-in dialogs. |
-| `lacerte-mcp login` | Re-call `Register()` to refresh the 24h auth ticket. |
+| `lacerte-mcp login` | Re-call `Register()` to refresh the 24h auth ticket, then check with a one-row read that CLI reads work; a "Sign In" window the driver asks for is brought to the front and waited on (`--wait`, `--no-read-check`). |
 | `lacerte-mcp setup` | One command from "installed" to "ready": sign in for the right tax year, start the always-on server, tell it to connect, wait for `/healthz` 200, print `Ready`. |
 | `lacerte-mcp status` | Human-readable summary (pass `--json` for machine-parseable) — no wire I/O. |
 | `lacerte-mcp unregister` | Wipe the persisted AppID (typed `--confirm` required). |
@@ -497,18 +497,25 @@ One-time AppID mint + Intuit consent + sign-in ceremony. Mints a per-install App
 Must be run from an **interactive PowerShell** (not a service / scheduled task) so the consent dialog can surface.
 
 **Exit codes** (aligned with doctor's 0 green / 1 red / 2 partial convention; exit 3 is **retired** for register/login — wrapping scripts written against the old `[partial]` exit-3 contract must be updated):
-- `0` — `AccessGranted (201)`: the ceremony completed and the 24h sign-in ticket is live. Also exit 0 off-Windows, where the ceremony is impossible by definition — the command prints `[skipped]`, persists the AppID, and stays green for cross-platform dev smoke loops.
+- `0` — `AccessGranted (201)`: the SDK accepted the sign-in (its 24h session). Lacerte's data driver can still want an Intuit sign-in of its own: `lacerte-mcp login` checks that with a read. Also exit 0 off-Windows, where the ceremony is impossible by definition — the command prints `[skipped]`, persists the AppID, and stays green for cross-platform dev smoke loops.
 - `1` — the ceremony ran but did not grant access (`ConsentDenied`, `NotSignedIn`, `RegVersionBlocked`, `LacerteTaxSetupRequired`, or an unknown status), or it threw a real error. The catalog name + remediation print on stderr.
 - `2` — **PARTIAL:** on Windows but the Lacerte SDK COM surface is unavailable (`BridgeUnavailable` — ProgID missing / COM activation failed). The AppID is persisted and intact; install the 64-bit SDK MSI, confirm `lacerte-mcp doctor` shows the "Lacerte COM ProgID" probe green, then re-run.
 
-### `lacerte-mcp login [--app-name X] [--tax-year Y]`
+### `lacerte-mcp login [--app-name X] [--tax-year Y] [--wait S] [--no-read-check]`
 
-Re-call `Register()` to refresh the 24h Intuit auth ticket. Use this when `lacerte_session_status` reports `ticketExpired: true` or when a tool starts returning `LoginExpired (9007)` errors. Reuses the persisted AppID; no fresh consent dialog unless the ticket is fully gone.
+Re-call `Register()` to refresh the 24h Intuit auth ticket, then check with a read that `lacerte-mcp` commands can read Lacerte. Use this when `lacerte_session_status` reports `ticketExpired: true`, when a tool starts returning `LoginExpired (9007)` errors, or when a CLI command stops with "STOPPED: not signed in" (exit 4). Reuses the persisted AppID; no fresh consent dialog unless the ticket is fully gone.
+
+**The read check (since v0.2.26).** On the office PC the SDK's refresh answered `AccessGranted` with no window while Lacerte's data driver still wanted an Intuit sign-in of its own, so every CLI read stopped with exit 4. After the refresh, `login` makes a one-row read of the Individual data folder Lacerte uses:
+- when the driver asks for a sign-in, its "Sign In" window (Intuit's `AccountServer`) is **not** closed: `login` brings it to the front and waits up to 180 s (`--wait`) while you finish it;
+- a "Sign In" window already open (often the always-on server's, behind other windows) is brought to the front first, and the read waits for it to be finished;
+- the outcome is what the "CLI sign-in (lacerte-mcp)" row shows. Only a read records "signed in"; the SDK's refresh never does.
 
 - `--app-name` (default `Operator Lacerte MCP`)
 - `--tax-year` (default: as for `register`)
+- `--wait` (default 180, 10..1800): seconds the read check waits for you to finish the Sign In window
+- `--no-read-check`: only refresh the SDK's session (the always-on server's own `login` runs this way: it reconnects only on exit 0)
 
-**Exit codes:** same contract as `register` — `0` AccessGranted (or off-Windows no-op), `1` failed refresh (including "no AppID minted yet — run `lacerte-mcp register` first"), `2` PARTIAL (SDK COM surface unavailable). A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
+**Exit codes:** `0` AccessGranted and the read answered (or off-Windows no-op, or no data folder to read), `1` failed refresh (including "no AppID minted yet — run `lacerte-mcp register` first") or a failed read, `2` PARTIAL (SDK COM surface unavailable), `4` Lacerte still asks for a sign-in (run `login` again and finish the window while it waits), `5` the read got no answer and no sign-in window opened. A failed refresh exits loudly so a cron wrapper can alarm instead of silently letting the ticket lapse.
 
 After a successful sign-in `login` tells the always-on server on this PC to connect (the same as the control page's Reconnect), unless `--no-server-reconnect` is given. The always-on server also starts `login` itself when it has no live sign-in or under 4 hours are left (`LACERTE_AUTO_SIGNIN`).
 
@@ -723,7 +730,7 @@ The setup involves an interactive Intuit consent dialog, a 24-hour ticket expiry
   - a command doesn't start reading while an `AccountServer` window is already open ("… already open … This command read nothing");
   - a sign-in window that opens during a read stops it at once, and that window is closed;
   - windows that were open before are named and left alone.
-- **Fix:** in a normal PowerShell window run `lacerte-mcp login` and finish the Intuit window, then run the command again. The control page's **Sign in to Lacerte** runs the same `lacerte-mcp login` on the PC's desktop; **Reconnect** signs in only the server. A read that gets no answer for 120 s also stops (exit 5, `LACERTE_CLI_READ_SECONDS`). `detail-restore list` reads only its own files and never needs a sign-in.
+- **Fix:** in a normal PowerShell window run `lacerte-mcp login` and finish the Intuit window, then run the command again. Since v0.2.26 `login` ends with a one-row read: when the driver asks for a sign-in, `login` brings its "Sign In" window to the front and waits while you finish it, and exits 0 only once the read answered. When `login` printed "AccessGranted" with no window but reads still stopped with exit 4 (office PC, Run 20, v0.2.25), this is the fix: run `login` until it ends with "lacerte-mcp commands can read Lacerte". The control page's **Sign in to Lacerte** runs the same `lacerte-mcp login` on the PC's desktop; **Reconnect** signs in only the server. A read that gets no answer for 120 s also stops (exit 5, `LACERTE_CLI_READ_SECONDS`). `detail-restore list` reads only its own files and never needs a sign-in.
 - **The server's sign-in:** the server marks itself signed out only when a sign-in attempt fails, or 24 hours after its last sign-in. An attempt runs at a server start, on Reconnect or Sign in, and after the `lacerte-mcp login` it opens on the desktop by itself while it has no live sign-in. Since v0.2.22 the activity log also records Lacerte opening and closing on this PC, so a lost sign-in can be lined up with it.
 
 ### A write tool returns `InvalidArgument (9017)` naming an argument it doesn't take

@@ -1086,6 +1086,9 @@ namespace LacertMCP.Server.Web
             }
         }
 
+        /// <summary>Round 16 — what the server's own <c>lacerte-mcp login</c> runs with.</summary>
+        internal const string LoginArguments = "login --no-server-reconnect --no-read-check";
+
         /// <summary>Launches <c>lacerte-mcp login</c> on this PC's desktop (the Intuit dialogs appear there).</summary>
         private bool StartCliLogin(out string message)
         {
@@ -1109,7 +1112,9 @@ namespace LacertMCP.Server.Web
                     return true;
                 }
                 // --no-server-reconnect: this server re-attaches itself when the login exits.
-                var p = Process.Start(new ProcessStartInfo(exe, "login --no-server-reconnect") { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! });
+                // --no-read-check (round 16): this login is for the server's sign-in, and the
+                // server reconnects only on exit 0; the CLI's read check is the operator's to run.
+                var p = Process.Start(new ProcessStartInfo(exe, LoginArguments) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! });
                 message = "The Intuit sign-in window is opening on the Lacerte PC. Finish it there; this server then reconnects by itself (press Reconnect if it doesn't).";
                 if (p != null)
                 {
@@ -1168,7 +1173,8 @@ namespace LacertMCP.Server.Web
             else
             {
                 list.Add(SignInCheck(StartupRegistration.InProgressSince, StartupRegistration.LastTimedOut,
-                    StartupRegistration.LastResult, StartupRegistration.RegisterTimeout, DateTime.UtcNow));
+                    StartupRegistration.LastResult, StartupRegistration.RegisterTimeout, DateTime.UtcNow,
+                    snap.Mode == SessionMode.Live && IsWindows() ? Odbc.SignInWindows.IntuitSignInWindows() : null));
             }
 
             if (snap.Mode == SessionMode.Live && IsWindows())
@@ -1286,7 +1292,25 @@ namespace LacertMCP.Server.Web
         /// on (no live Intuit ticket), or refused. Shown by /healthz, the control
         /// page and <c>lacerte-mcp doctor</c>.
         /// </summary>
-        internal static HealthCheck SignInCheck(DateTime? inProgressSince, bool timedOut, string? lastResult, TimeSpan timeout, DateTime utcNow)
+        internal static HealthCheck SignInCheck(DateTime? inProgressSince, bool timedOut, string? lastResult, TimeSpan timeout, DateTime utcNow,
+            IReadOnlyList<Odbc.SignInWindows.WindowInfo>? openWindows = null)
+        {
+            var row = SignInCheckCore(inProgressSince, timedOut, lastResult, timeout, utcNow);
+            if (openWindows == null || openWindows.Count == 0) return row;
+            // Round 16 — after the v0.2.25 update the server's sign-in opened two "Sign In"
+            // windows behind the others, and the operator at the PC never saw them (Run 20).
+            return row with
+            {
+                Fix = "An Intuit sign-in window is open on this PC: " + Odbc.SignInWindows.Describe(openWindows)
+                    + ". It can open behind other windows. " + SignInWindowFix + " " + row.Fix,
+            };
+        }
+
+        /// <summary>Round 16 — what to do about a sign-in window the operator can't see.</summary>
+        internal const string SignInWindowFix =
+            "In a normal PowerShell window on this PC run `lacerte-mcp login`: it brings the window to the front and waits while you finish it.";
+
+        private static HealthCheck SignInCheckCore(DateTime? inProgressSince, bool timedOut, string? lastResult, TimeSpan timeout, DateTime utcNow)
         {
             const string Name = "Lacerte sign-in";
             if (inProgressSince is DateTime since)

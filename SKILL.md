@@ -415,7 +415,7 @@ Use when the operator says "just looking" or "audit mode" or you're driving a re
 | 27   | InValidSubClientID       | `subClientId` ≤ 0                                  | Pass positive int.                                                     |
 | 28   | InValidStateAbbrev       | Missing or unrecognized 2-letter code              | Pass postal code (e.g. CA, NY).                                        |
 | 200  | ConsentDenied            | Operator declined Intuit consent                   | Operator: re-run `lacerte-mcp register`, click Accept.                 |
-| 203  | NotSignedIn               | 24h auth window expired                            | Operator: run `lacerte-mcp login`; fall back to `register` if needed.  |
+| 203  | NotSignedIn               | 24h auth window expired                            | Operator: run `lacerte-mcp login` (it ends with a read check and waits on any Intuit "Sign In" window); fall back to `register` if needed.  |
 
 ### Synthetic codes (origin: "synthetic", codes ≥9000)
 

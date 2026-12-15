@@ -1235,7 +1235,7 @@ namespace LacertMCP.Cli.Commands
             Func<IReadOnlyList<LacertMCP.Server.Odbc.SignInWindows.WindowInfo>> openNow, DateTime nowUtc)
         {
             const string Name = LacertMCP.Server.Odbc.CliSignInState.RowName;
-            const string Login = "In a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window, then run doctor again.";
+            const string Login = "In a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window (since v0.2.26 it checks with a read, brings Intuit's Sign In window to the front and waits while you finish it), then run doctor again.";
             if (folder != null && read != null)
             {
                 var r = read();

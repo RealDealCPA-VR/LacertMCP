@@ -1,5 +1,47 @@
 # Handoff State
 
+## Last Session Summary (2026-12-15, round 16) — a CLI sign-in is shown by a read; `login` finishes the driver's sign-in; the server's 0-second sign-in timeout (not released yet; next is v0.2.26)
+
+- **v0.2.25 was released** (tag `v0.2.25` on d285588, Release workflow green).
+- **Run 20 on the office PC (v0.2.25): Stage 6.5 was blocked by the CLI's sign-in.** The operator pasted four items:
+  1. After `update` the server wasn't signed in ("did not answer the sign-in within 0 seconds"). AccountServer had opened two "Sign In" windows behind the others.
+  2. The "CLI sign-in" row said "Signed in by `lacerte-mcp login`" when nobody had run it.
+  3. `login` / `setup` said "AccessGranted … ticket is live" with no window, yet `map-diff snapshot` stopped with exit 4. `setup` said "Ready" anyway.
+  4. Deadlock: the driver wants an interactive sign-in, `login` only refreshes the SDK, and the CLI closes the driver's window. Asked for a way to finish it, and which command the brief should use.
+- **Item 1, the "0 seconds":** a static-initializer order bug since v0.2.13 (`StartupRegistration.RegisterTimeout` read `DefaultRegisterTimeout` before it was set). Now 60 s; `ReadTimeout` reads a constant (`DefaultRegisterTimeoutSeconds`).
+- **The server's "Lacerte sign-in" row:** `HttpServer.SignInCheck` takes the open AccountServer windows and names them in the fix, saying to run `lacerte-mcp login` (`SignInWindowFix`). `update` prints "Note, Lacerte sign-in: …" when the restarted server's row isn't green (`UpdateCommand.SignInNoteFrom`, `Deps.SignInNote`).
+- **Item 2:** the phantom rows came from the server's own `login --no-server-reconnect` (auto sign-in and Reconnect / Sign in). `login` no longer records anything itself. Only reads are recorded, and an old `login-ok` shows "Not confirmed" (warn) in `CliSignInState.Describe`. The server's login now runs `login --no-server-reconnect --no-read-check` (`HttpServer.LoginArguments`), because it reconnects only on exit 0.
+- **Items 3–4:** new `Cli/Commands/LoginReadCheck.cs`, run by `login` after a successful refresh (unless `--no-read-check`; `--wait` 10..1800, default 180) and by `setup` (`Deps.ReadCheck`):
+  - a one-row read of the Individual folder for the year (as `doctor` finds it);
+  - a window the read causes is not closed: it is brought to the front (`SignInWindows.BringToFront`, new) and waited on;
+  - a window already open is brought to the front and waited on before the read;
+  - exit 0 read answered, 4 still not signed in (the window it caused is closed at the timeout), 5 no answer and no window, 1 failed read; skipped (0) with no data folder.
+  - `login` ends the process on a non-zero read result (a read given up on is still inside the driver).
+- **`setup`** says "Ready" only when the server is ready and the read answered; otherwise "Not ready: … lacerte-mcp commands can't read Lacerte yet", with the read's exit code. The server steps still run.
+- **Texts:** the SDK success no longer says "ticket is live" (`RegisterCommand.ReportCeremonyStatus`); `OdbcReadGuard.SignInFirst` and doctor's CLI-row fix say what `login` does now.
+- **Docs:**
+  - brief: a sign-in rule ("the command is always `lacerte-mcp login`, until it ends with 'lacerte-mcp commands can read Lacerte'");
+  - PC prompt rewritten for round 16 (update, rows, `login` until exit 0, doctor, detail read, Stage 6.5);
+  - README (status v0.2.26, `login` section and exit codes, CLI-reference row, the exit-4 troubleshooting fix), manual (`login`), SKILL (203 row);
+  - DECISIONS round 16, REGRESSION_CHECKLIST round-16 items, Todo.
+- **Tests:** new `Cli/Round16Tests.cs`:
+  - the timeout in a fresh AppDomain, `ReadTimeout`;
+  - the server row with windows; an old login record "Not confirmed"; `login` records nothing;
+  - the read check (answers; a window raised and not closed, then finished; never finished → exit 4 and closed; already open → raised and waited on; stays open → exit 4, nothing read; no answer → 5; failed read → 1; no folder → skipped);
+  - `--wait` range, `BringToFront` on a gone window, the server's login arguments parse, update's note.
+  - `SetupAndLauncherTests`: the read in the call order, two new "not Ready" tests. `Round13Tests`: `login-ok` is now warn.
+- **Not verified (no Lacerte here):** all of it live. In particular, whether `BringToFront` beats Windows' foreground rules for AccountServer's window (it may only flash on the taskbar; the text says to look there), and whether finishing it lets the read answer.
+- **Next:**
+  1. Release v0.2.26 (the two root report/brief files stay untracked).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 16) on the Lacerte PC.
+  3. Work the report: REGRESSION_CHECKLIST "Round-16 live items", then "Round-15 live items".
+
+### Verify Before Continuing (round 16)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2818 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-15, round 15) — the place check: ImportSrc's third state (isDeleted); typing over a calculated amount is permanent (not released yet; next is v0.2.25)
 
 - **Runs 18b and 19 (v0.2.23 / v0.2.24) on the office PC.** Confirmed: `update` to v0.2.24 (four entries now shipped), compare names columns, `doctor`'s CLI sign-in row. The operator pasted three findings and two small items:

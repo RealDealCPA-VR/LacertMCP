@@ -161,6 +161,7 @@ namespace LacertMCP.Tests.Cli
             public DateTime Now = new DateTime(2026, 12, 9, 9, 0, 0, DateTimeKind.Utc);
             public bool HasAppId = true;
             public int SignInExit;
+            public int ReadExit;
             public ServiceInfo? Service;
 
             public SetupCommand.Deps Deps()
@@ -170,6 +171,8 @@ namespace LacertMCP.Tests.Cli
                     HasAppId = () => HasAppId,
                     Register = (app, year) => { Calls.Add("register " + year.Year); return SignInExit; },
                     Login = (app, year) => { Calls.Add("login " + year.Year); return SignInExit; },
+                    // Round 16 — login's read check (passes unless a test sets ReadExit).
+                    ReadCheck = (year, o, e) => { Calls.Add("read " + year); return ReadExit; },
                     FindService = _ => Service,
                     StartService = _ => Calls.Add("start"),
                     Health = _ => { if (Health.Count > 0) Last = Health.Dequeue(); return Last; },
@@ -204,8 +207,8 @@ namespace LacertMCP.Tests.Cli
             var (exit, output, err) = RunSetup(scene);
 
             Assert.Equal(0, exit);
-            Assert.Equal(new[] { "login 2025", "start", "reconnect" }, scene.Calls);
-            Assert.Contains("Ready: the Lacerte MCP is signed in and answering.", output);
+            Assert.Equal(new[] { "login 2025", "read 2025", "start", "reconnect" }, scene.Calls);
+            Assert.Contains("Ready: the Lacerte MCP is signed in and answering, and lacerte-mcp commands can read Lacerte.", output);
             Assert.Equal(string.Empty, err);
         }
 
@@ -218,7 +221,34 @@ namespace LacertMCP.Tests.Cli
             var (exit, _, _) = RunSetup(scene);
 
             Assert.Equal(0, exit);
-            Assert.Equal(new[] { "register 2025" }, scene.Calls);   // already ready: nothing to start or reconnect
+            Assert.Equal(new[] { "register 2025", "read 2025" }, scene.Calls);   // already ready: nothing to start or reconnect
+        }
+
+        [Fact]
+        public void Setup_Round16_ServerReadyButTheCliCantRead_NoReady_Exit4()
+        {
+            // Office PC, Run 20: step 3 said "CLI sign-in: Not signed in" and setup still printed "Ready".
+            var scene = new Scene { Service = new ServiceInfo(Path.Combine(_dir, "LacertMCP.vbs"), 8767), ReadExit = 4 };
+            scene.Health.Enqueue(HealthzAnswer.Parse(200, ReadyBody));
+
+            var (exit, output, err) = RunSetup(scene);
+
+            Assert.Equal(4, exit);
+            Assert.Equal(new[] { "login 2025", "read 2025" }, scene.Calls);   // the server's steps still ran
+            Assert.DoesNotContain("Ready:", output);
+            Assert.Contains("Not ready: the server is signed in and answering", err);
+            Assert.Contains("lacerte-mcp commands can't read Lacerte yet", err);
+        }
+
+        [Fact]
+        public void Setup_Round16_NoServer_TheCliCantRead_Exit4()
+        {
+            var scene = new Scene { Service = null, ReadExit = 4 };
+
+            var (exit, _, err) = RunSetup(scene);
+
+            Assert.Equal(4, exit);
+            Assert.Contains("lacerte-mcp commands can't read Lacerte yet", err);
         }
 
         [Fact]
@@ -268,7 +298,7 @@ namespace LacertMCP.Tests.Cli
             var (exit, output, _) = RunSetup(scene);
 
             Assert.Equal(0, exit);
-            Assert.Equal(new[] { "login 2025" }, scene.Calls);
+            Assert.Equal(new[] { "login 2025", "read 2025" }, scene.Calls);
             Assert.Contains("No always-on server is installed", output);
             Assert.DoesNotContain("Ready:", output);
         }

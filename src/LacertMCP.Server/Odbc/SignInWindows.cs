@@ -136,6 +136,52 @@ namespace LacertMCP.Server.Odbc
             return (closed, left);
         }
 
+        /// <summary>
+        /// Round 16 — puts a sign-in window in front of the others, for <c>lacerte-mcp login</c>
+        /// to have the operator finish it. On the office PC (Run 20) AccountServer's "Sign In"
+        /// windows opened behind other windows and the operator, at the PC, never saw them.
+        /// Restores it if minimized, raises it above every window (topmost, then not), and asks
+        /// for the foreground with this thread's input attached to the foreground window's (a
+        /// console program may not take the foreground on its own). True when Windows says it is
+        /// in front; a false still leaves it raised. Never throws.
+        /// </summary>
+        public static bool BringToFront(WindowInfo window)
+        {
+            if (window == null || Environment.OSVersion.Platform != PlatformID.Win32NT) return false;
+            try
+            {
+                var h = window.Handle;
+                if (!IsWindow(h)) return false;
+                if (IsIconic(h)) ShowWindow(h, SwRestore);
+                SetWindowPos(h, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
+                SetWindowPos(h, HwndNoTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
+                var me = GetCurrentThreadId();
+                var front = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+                var attached = front != 0 && front != me && AttachThreadInput(me, front, true);
+                try
+                {
+                    BringWindowToTop(h);
+                    return SetForegroundWindow(h);
+                }
+                finally
+                {
+                    if (attached) AttachThreadInput(me, front, false);
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Round 16 — whether the window is still there. Never throws.</summary>
+        public static bool StillOpen(WindowInfo window)
+        {
+            if (window == null || Environment.OSVersion.Platform != PlatformID.Win32NT) return false;
+            try { return IsWindow(window.Handle); }
+            catch (Exception) { return false; }
+        }
+
         /// <summary>What a stop says about the windows it tried to close.</summary>
         public static string ClosedNote(IReadOnlyList<WindowInfo> closed, IReadOnlyList<WindowInfo> left)
         {
@@ -304,6 +350,42 @@ namespace LacertMCP.Server.Odbc
         }
 
         private const uint WmClose = 0x0010;
+        private const int SwRestore = 9;
+        private static readonly IntPtr HwndTopmost = new IntPtr(-1);
+        private static readonly IntPtr HwndNoTopmost = new IntPtr(-2);
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpShowWindow = 0x0040;
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr hWnd, int cmdShow);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool attach);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Rect

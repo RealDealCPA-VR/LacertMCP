@@ -1166,3 +1166,35 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **Writing ImportSrc to restore the flag:** the SDK marks it read-only.
 
 **Unverified (no Lacerte here):** everything live in this entry; in particular, whether deleting a *calculated* amount on screen also gives `isDeleted` (Stage 6.5 item 4), and what Lacerte does with two rows at one place.
+
+## 2026-12-15 — Round 16: a CLI sign-in is shown by a read, not by the SDK's refresh; `login` finishes the driver's sign-in; the server's sign-in timeout was 0 s
+
+**Context:** Run 20 on the office PC (v0.2.25). Stage 6.5 was blocked by the CLI's sign-in.
+- After `update`, `/healthz` said "No live Intuit sign-in … (The Lacerte SDK did not answer the sign-in within 0 seconds.)". AccountServer had opened two "Sign In" windows a second after the server started. They never came to the front, and the operator at the PC didn't see them.
+- The "CLI sign-in" row said "Signed in by `lacerte-mcp login` at 11:08" when nobody had run it, and "at 11:12 (just now)" after Reconnect, while CLI reads and `doctor` said not signed in.
+- `login` and `setup` printed "AccessGranted (201) — login refresh complete … The 24-hour sign-in ticket is live" with no window. `map-diff snapshot` still stopped with exit 4: a "Sign In" window opened, and the CLI closed it. `setup` printed "Ready" after its own step 3 had said "CLI sign-in: Not signed in".
+- Deadlock: the driver wants an interactive sign-in; `login` refreshes only the SDK's session; the CLI closes the driver's window at once (since v0.2.23); every fix text said "finish the Intuit window", and there was none.
+
+**Found:**
+- **The "0 seconds"** was a static-initializer order bug in `StartupRegistration` since v0.2.13 (8451f57): `RegisterTimeout` was declared, and so initialized, before `DefaultRegisterTimeout`, which it read while it was still zero. Every server sign-in was given up at once and succeeded only through the "late" path. `DefaultRegisterTimeout` now comes first and `ReadTimeout` reads a constant; a test checks the value in a fresh AppDomain.
+- **The phantom login rows** came from the always-on server: with no live sign-in (and from Reconnect / Sign in) it starts `lacerte-mcp login --no-server-reconnect` on the desktop, and `login` recorded `login-ok` from the SDK's answer.
+
+**Chosen:**
+- **`login` checks with a read** (`LoginReadCheck`). After the SDK's refresh it makes a one-row read of the Individual data folder Lacerte uses for the year, as `doctor` does.
+  - When the driver asks for a sign-in, the window is **not** closed. It is brought to the front (`SignInWindows.BringToFront`: restore, topmost then not, foreground with the input threads attached), and the read waits up to 180 s (`--wait`, 10..1800).
+  - A "Sign In" window already open (often the server's) is brought to the front, and the read waits until it has gone.
+  - Exit 0 only when the read answered, 4 when still not signed in (the window it caused is closed at the timeout), 5 for no answer and no window, 1 for a failed read. `--no-read-check` skips it.
+  - This is the answer to "which command": `lacerte-mcp login`, run until it ends with "lacerte-mcp commands can read Lacerte".
+- **The "CLI sign-in" row comes from reads only.** `login` no longer records `login-ok` / `login-failed`; the read check records `read-ok` / `not-signed-in` / `timed-out`. An old `login-ok` record shows as "Not confirmed" (warn).
+- **The server's own `login` runs with `--no-read-check`** (`HttpServer.LoginArguments`). The server reconnects only when that process exits 0, and the SDK's refresh is what it needs. Those runs now record nothing.
+- **The SDK's success text** no longer says "the ticket is live" or "MCP tools can now reach the live SDK". It says the SDK accepted the sign-in and that the driver can still ask for one of its own.
+- **`setup`** runs the same read after its sign-in step. The server steps still run. It prints "Ready" only when the server is ready *and* the read answered; otherwise "Not ready: … lacerte-mcp commands can't read Lacerte yet", with the read's exit code.
+- **The server's "Lacerte sign-in" row** names any open AccountServer window in its fix ("It can open behind other windows") and says to run `lacerte-mcp login`. `update` prints "Note, Lacerte sign-in: …" when the restarted server's row isn't green.
+
+**Rejected:**
+- **A separate `login --interactive`:** the SDK's refresh can't tell whether the driver wants a sign-in, so a plain `login` would keep claiming success while reads fail. One command that always checks is simpler to tell the operator.
+- **Letting every CLI read wait on the driver's window:** `map-diff snapshot` and `detail-restore` run unattended in the brief's hands-off runs; a read that waits minutes on a window behind others is what v0.2.22 did. Only `login` (and `setup`), which an operator runs at the keyboard, waits.
+- **Forcing Intuit's full sign-in from the SDK** (a fresh `Register` with consent): the SDK already answers AccessGranted, and the window the driver wants is AccountServer's, which only a read brings up.
+- **Running the read check in the server's own `login`:** it would turn an SDK success into exit 4, and the server would not reconnect.
+
+**Unverified (no Lacerte here):** all of it live. In particular: whether `BringToFront` brings AccountServer's window in front of elevated windows (Windows may only flash it on the taskbar), whether finishing that window lets the read answer, and whether the server, with 60 s, signs in after an update without a window.
