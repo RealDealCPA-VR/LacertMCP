@@ -139,7 +139,7 @@ Claude can read PDFs and images today, so this is mostly workflow and storage, n
 ## Decisions for you
 
 1. **Approval model.** DECIDED 2026-11-18: proposal-then-approve (see DECISIONS).
-2. **First return type** for Phase B.
+2. **First return type** for Phase B. DECIDED 2026-12-15: Individual (1040). Brief: `docs/plans/lacerte-pc-phase-b-brief.md`; `lacerte-mcp line-usage` ranks the lines and measures the exit.
 3. **Who maps fields** on the PC, and how much time per week. This is the pacing item.
 4. **Compliance review** of §7216 and data handling before live client data flows through the AI.
 

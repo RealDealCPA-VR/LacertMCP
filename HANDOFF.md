@@ -1,5 +1,58 @@
 # Handoff State
 
+## Last Session Summary (2026-12-15, Phase B begins) — Individual (1040) first; `line-usage`; the Phase B brief (not released yet; next is v0.2.28)
+
+- **Decision:** the operator chose **Individual (1040)** as Phase B's first return type (roadmap decision 2, DECISIONS 2026-12-15).
+- **New command `lacerte-mcp line-usage`** (`Cli/Commands/LineUsageCommand.cs`, registered in `Cli/Program.cs`). Read-only, counts only.
+  - For one data folder (default: Lacerte's for the module and sign-in year) it lists DATA1 (`Data1Top(100000)`) and reads each client's `DetailAll`.
+  - It counts clients per Series:Code with an amount or a description, split typed / calculated (`DetailRowWriter.EntryOf`), and DATA1 columns with a value.
+  - It leaves out `MapDiff.BookkeepingRows`, Series 95, `MapDiff.SetByLacerte` columns and `ZZTEST` clients (`--include-test`).
+  - It marks mapped lines from the field dictionary (`FieldAccessMapLoader.ReadFrom(schema.Root)`) and prints the coverage of typed lines and of columns. `--limit`, `--top`, `--out` JSON (`lacerte-mcp/line-usage/1`).
+  - Runs under `OdbcReadGuard.Wrap`. Never prints an amount, a description, a name or a client number. A client whose detail read throws counts as unreadable.
+  - Tests: `Cli/LineUsageCommandTests.cs` (counting, columns, test clients and limit, nothing secret in the output or JSON, `IsBlank`, bad input).
+- **Phase B brief** `docs/plans/lacerte-pc-phase-b-brief.md`:
+  - B0 ready; B1 `line-usage` on last season (20 clients first, then all or an agreed limit; TY2025 check);
+  - B2 map one screen at a time on `ZZTEST3`: distinct values per field, one snapshot pair per screen, one `record` per field with `--code` from F1, ids `1040.<form>.<field>`, a starting order of 11 screens;
+  - B3 coverage after each release; B4 one test return end to end through a proposal (its own prompt, later); B5 the exports question left from Phase A 6.2. Test clients and made-up documents only until the §7216 review.
+- **PC prompt round 18** (Phase B run 1): closes or moves Run 22's six items, then B0, B1, B5, and B2 screens 1–2 (rest of the W-2, 1099-INT). Writes stay off.
+- **Docs:** README (status, CLI row), manual (`line-usage` section), roadmap (decision 2 recorded), DECISIONS, REGRESSION_CHECKLIST ("Phase B run 1 live items"), Todo.
+- **Not verified (no Lacerte here):** `line-usage` against real data. In particular: time per client on the share, whether DATA1's detail-file names match `[<client>-Detail]` for every client, and how noisy the DATA1 column list is.
+- **Still the operator's to decide:** who maps fields on the PC and how much time per week; the §7216 / data-handling review.
+- **Next:**
+  1. Release v0.2.28 (the two root report/brief files stay untracked).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 18).
+  3. Ship the entries the PC reports in `Schema/FieldDictionary/individual.json` (as in round 14), and re-measure coverage.
+
+### Verify Before Continuing (Phase B begins)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2841 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
+## Last Session Summary (2026-12-15, after Run 22) — v0.2.27 released; Phase A stages done on the office PC; Phase B waits on decisions
+
+- **v0.2.27 released** (tag `v0.2.27` on 3d25a3e, Release workflow green).
+- **Run 22 (v0.2.27):** `update` from v0.2.26 exited 0, and both sign-ins held through the restart. Integer `series` / `prefix` / `code` / `suffix` bind (writes off → `9202`). `amount: "abc"` → `9017` with `wrongTypes`. The server read worked with no Sign In window. **9208 not triggered** (no sign-in was needed); it stays on the checklist.
+- **Stage status:** 0–5 PASS, 6.1 PASS, 6.2 DIFFERENT, 6.3 PASS, 6.4 PASS, 6.5 PASS.
+- **The report's open items, checked against the code:**
+  1. 6.2 exports (no PDF from Print > File (PDF)): **open.** Never investigated after round 8; it is the rest of Phase A's "can calculated results be read" exit.
+  2. Non-Individual types under `C:\LACERTE`: **decision.** Run `data-root --from-lacerte` on the PC before any non-Individual work; not needed for Individual.
+  3. `field-access list` C1_2: **closed**, fixed in v0.2.18 (`FieldAccessMapLoader.ReadFrom`).
+  4. `map-diff record` C1_42: **closed**, auto-ignored since v0.2.18 (`MapDiffCommand.SetByLacerte`).
+  5. "Session not found": **closed**, idle sessions kept 24 h since v0.2.18 (`McpHttpSessions`, `LACERTE_HTTP_SESSION_IDLE_HOURS`), and the 404 says why. Reopen only if it shows within 24 h of the last call, with the 404's text.
+  6. "Reads hang while Lacerte runs" (Run 10): **closed.** Reads take about 7 s with Lacerte open; Run 10's hang was most likely the driver's sign-in wait, which is now reported (exit 4 in the CLI, 9208 in the server). 9207 stays as the guard.
+- **No Phase B brief exists.** The roadmap (`docs/plans/ai-preparation-roadmap.md`) needs the operator's decisions first: the first return type, who maps fields on the PC and how much time per week, and the §7216 / data-handling review.
+- **Next:**
+  1. Operator decides the first return type (and the rest of the roadmap's "Decisions for you").
+  2. Optionally, a short read-only PC run for 6.2 exports (where Print to PDF writes; Export from the client list).
+  3. Then write the Phase B brief: map the first return type's most-used lines, end to end with a proposal on a test client.
+
+### Verify Before Continuing (after Run 22)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2829 passed, 11 skipped, 0 failed.
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-15, round 17) — the server's reads watch for Intuit's Sign In window (9208); wrong argument types converted or named (not released yet; next is v0.2.27)
 
 - **v0.2.26 was released** (tag `v0.2.26` on b41ad18, Release workflow green).

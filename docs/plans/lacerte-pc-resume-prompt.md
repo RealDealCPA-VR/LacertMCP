@@ -1,19 +1,21 @@
-# Resume prompt for the agent on the Lacerte PC (round 17: v0.2.27, the server's reads and Intuit's Sign In window; argument types)
+# Resume prompt for the agent on the Lacerte PC (round 18: v0.2.28, Phase B run 1: line usage, exports, the first two screens)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Thank you for Run 21, and for Stage 6.5. Your three follow-ups are built into v0.2.27. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: v0.2.26, the server signed in, live detail writes off, and `ZZTEST3` back to W-2 #1 only (the Stage 6.5 W-2 deleted). If any of that is not so, tell me before step 1.
+Thank you for Run 22. Phase A is done on this PC. Phase B starts now, with the **Individual (1040)** return. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: v0.2.27, both sign-ins held, live detail writes off, auto-update off, and `ZZTEST3` with W-2 #1 only. If any of that is not so, tell me before step 1.
 
-**What changed in v0.2.27.** None of it has run against a real Lacerte yet. This run is the first check, and it is short.
+**Your open items from Run 22, closed or moved:**
+- `field-access list` C1_2, `map-diff record` C1_42 and "Session not found" were fixed in v0.2.18. Idle sessions are now kept 24 h, and the 404 says why. Reopen one only if you see it again on v0.2.18 or later.
+- "Reads hang while Lacerte runs" is closed. Reads take about 7 s, and Run 10's hang was most likely the driver's sign-in wait, which is now reported.
+- 9208 stays on the checklist until a sign-in comes up by itself. Record the response when it does.
+- 6.2 exports is now Phase B Stage B5.
+- The non-Individual folders under `C:\LACERTE`: leave them. Phase B is Individual only. `data-root --from-lacerte` comes before any other return type.
 
-- **The server's reads watch for Intuit's Sign In window**, as v0.2.26's CLI does. While a read (or the 15 s check read with Lacerte open) waits, a new AccountServer "Sign In" window stops it at once with the new **`9208 DataSignInRequired`**, not `9207`. The same happens when a Sign In window is open as the wait runs out, and for a later call while that read is still waiting. The context names the window (`signInWindows`) and says whether it came to the front (`broughtToFront`). The window is left open for me to finish, and the server brings it to the front. With no Sign In window, a hold is still `9207`.
-- **Argument types.** Every tool compares its arguments with its schema before it runs.
-  - A whole number where text is expected is taken as its digits, so `series: 11`, `code: 5`, `prefix: 2`, `suffix: 1000` now work.
-  - Numeric text where a number is expected is taken as that number.
-  - Any other mismatch is refused with `9017 InvalidArgument`, and `context.wrongTypes` names the argument, the expected type and the type sent. A switch such as `dryRun: "true"` (text) is refused, never guessed.
-- **Brief:** "Hands-off runs" now says OPERATOR minimizes every window running as Administrator before screen control starts.
+**What's new in v0.2.28:** `lacerte-mcp line-usage`. It counts, for one data folder, how many clients use each input line (Series:Code, and DATA1 columns), and which lines are mapped. It prints the coverage. It prints only counts, never an amount, a name or a client number, and it leaves out `ZZTEST` clients. Nothing else changed.
+
+**The brief:** <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-b-brief.md>. Read it all first. Its Rules add to the Phase A brief's.
 
 **Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Its "Hands-off runs" section applies if you drive Lacerte's screens yourself. In short:
 
@@ -40,32 +42,20 @@ Thank you for Run 21, and for Stage 6.5. Your three follow-ups are built into v0
 
 **Steps.**
 
-1. OPERATOR minimizes (or closes) every window running as Administrator. Then update:
+1. Phase B **Stage B0**: update to v0.2.28 (expected "Updated v0.2.27 -> v0.2.28"), `login` until "lacerte-mcp commands can read Lacerte", `doctor`, and the tax years installed.
 
-   ```powershell
-   & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" update
-   ```
+2. **Stage B1**, items 1–3: `line-usage` on last season's Individual folder, 20 clients first, then all of them if that takes under an hour (otherwise ask me), then 50 clients of TY2025. Record every output in full and the times.
 
-   Record the whole output and the exit code. Expected: "Updated v0.2.26 -> v0.2.27". If a "Note, data root" line offers `data-root --from-lacerte`, record it and don't run it.
+3. **Stage B5** (read-only): where Print to PDF writes, and what Export and the reports give. `ZZTEST3` only.
 
-2. With Lacerte open and `ZZTEST3` closed, as soon as the control page says "Signed in": `lacerte_detail_read` for `ZZTEST3`, `series: 11`. This is the call that opened the hidden Sign In window in Run 21. Record what came back, and how long it took.
-   - If it answered: record the rows' Prefix, Code, Amount and `Entry`. Expected on W-2 #1: codes 3, 5 and 7 `typed`; codes 6 and 8 `calculated`.
-   - If it returned `9208 DataSignInRequired`: record the whole response, and whether the Sign In window came to the front on screen (or only flashed on the taskbar). Expected: within a few seconds, not after 15 s. Then OPERATOR finishes the window, and you call `lacerte_detail_read` again. Expected: it answers.
-   - A `9207` here, while a Sign In window is open on screen, is a finding. Record it, and what `Get-Process AccountServer` shows.
+4. **Stage B2**, screens 1 and 2 only: the rest of the W-2, then Interest (1099-INT). Follow the order B1 suggests only if it puts another screen far ahead, and tell me why.
 
-3. Argument types. Live detail writes stay **off** for the whole run.
-   - `lacerte_detail_write` for `ZZTEST3` with `series: 11`, `code: 5`, `prefix: 1`, `suffix: 1000` as JSON **numbers**, `stateAbbrev "US"`, `amount: 1`, `description "MCP 17"`, `dryRun: true`. Expected: `9202 SimulationOnly` (writes off), not "An error occurred invoking …".
-   - The same call with `dryRun` sent as the **text** `"true"`. Expected: `9017 InvalidArgument`, `context.wrongTypes` naming `dryRun`, expected `boolean`, got `string`. Nothing run.
-   - `lacerte_detail_read` for `ZZTEST3` with `series` sent as the **text** `"11"` (this tool takes a number). Expected: the same rows as step 2.
+Stop after screen 2. Live detail writes stay off for this whole run. Never send `dryRun: false`.
 
-   Never send `dryRun: false` in this run.
-
-4. Record the control page's "Lacerte sign-in" and "CLI sign-in (lacerte-mcp)" rows.
-
-Then stop. I'll choose the next stage.
-
-**Report.** Add a new run section at the top of `lacerte-pc-phase-a-report.md`. Number it after your last one and use the same shape as the earlier runs; keep the earlier runs as they are. For each step give the result, and say plainly where something did not match the "Expected" line. Say in particular:
-- whether step 2 produced a Sign In window; if so, the `9208` response, how long it took, and whether the window came to the front;
-- each step 3 response in full.
+**Report.** Add a new section at the top of `lacerte-pc-phase-a-report.md` headed `## Phase B run 1 (v0.2.28), <date>`, in the brief's report format. Say in particular:
+- the `line-usage` coverage lines, the top 30 typed lines, and the time per client;
+- where a PDF landed, if anywhere, and what Export gave;
+- each new dictionary entry: id, Series:Code, screen and label;
+- every `record` that refused, with its full message.
 
 Leave live detail writes off at the end.

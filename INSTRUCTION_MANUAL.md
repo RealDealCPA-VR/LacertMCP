@@ -1045,6 +1045,23 @@ It prints: the COM names the server tries and which are registered, every regist
 
 Type information only: it opens no data folder, reads no client and writes nothing, so the output can be sent to the developer as is. Exit 0 when the SDK was found and described, 1 otherwise.
 
+### `lacerte-mcp line-usage [--tax-year Y] [--module I] [--data-path <folder>] [--limit N] [--top 60] [--out <file.json>] [--include-test] [--schema-dir <dir>]`
+
+Read-only. For each client of one module and tax year (default: the sign-in year, module I, the data folder Lacerte's settings use) it reads the detail file and counts how many clients have a value at each Series:Code, split into typed and calculated by ImportSrc. It also counts the DATA1 columns with a value. Lacerte's own bookkeeping is left out: Series 95, the save counter and checksum rows, and the DATA1 columns Lacerte sets. Each line shows the field-dictionary entries mapped to it, and the end gives the coverage: typed detail lines at a mapped Series:Code, and DATA1 columns with a value that are mapped. Phase B of the roadmap uses it to choose the next lines to map and to measure its exit (90% of last season's input lines mapped).
+
+It prints and writes only counts: never an amount, a description, a name or a client number. Clients whose number starts with `ZZTEST` are left out unless `--include-test`. It reads one query per client: run it with `--limit 20` first to see the time per client. Exit 0 counted, 1 the client list couldn't be read, 2 bad input, 4 / 5 from the CLI read guard (not signed in / no answer).
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--tax-year` | the sign-in year | Last season's year is the one to count. |
+| `--module` | `I` | Return type. |
+| `--data-path` | Lacerte's folder for the module and year | The data folder to read. |
+| `--limit` | all | Read at most this many clients (the first in DATA1). |
+| `--top` | `60` | Lines of each list to print. |
+| `--out` | none | Also write every count to a JSON file (`lacerte-mcp/line-usage/1`). |
+| `--include-test` | off | Count `ZZTEST` clients too. |
+| `--schema-dir` | installed | The schema tree whose field dictionary marks mapped lines. |
+
 ### `lacerte-mcp proposal`
 
 Review and approve proposals on the Lacerte PC (the same actions as the control page's Proposals tab). Reads the server's proposal folder (`LACERTE_HTTP_DATA_DIR\proposals`, else `%APPDATA%\lacerte-mcp\proposals`; `--dir` to override).

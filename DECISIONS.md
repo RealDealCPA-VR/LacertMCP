@@ -1228,3 +1228,23 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **Refusing a read up front whenever a Sign In window is open:** another program's sign-in (e.g. the operator finishing `lacerte-mcp login`) would block reads that work. The window counts only when it appears during the read, or the read doesn't answer while it is open.
 
 **Unverified (no Lacerte here):** all of it live. In particular, whether the driver's window opens within the server's wait (Run 21 suggests about 1 s), and whether `BringToFront` from the hidden server process brings it in front of Lacerte or only flashes it on the taskbar.
+
+## 2026-12-15 — Phase B begins: Individual (1040) first; `line-usage` ranks the lines and measures the exit
+
+**Context:** Run 22 (v0.2.27) closed Phase A on the office PC: stages 0–5 PASS, 6.1 PASS, 6.2 DIFFERENT (exports), 6.3–6.5 PASS. The operator chose the first return type for Phase B: **Individual (1040)**. Four 1040 lines are mapped (taxpayer first name, W-2 boxes 1, 3 and 5). The roadmap's Phase B starts by ranking the lines by how often the firm uses them, and its exit is 90% of last season's input lines mapped. Nothing measured either.
+
+**Chosen:**
+- **`lacerte-mcp line-usage`** (read-only). For one data folder it reads each client's detail file (one query per client) and counts clients per Series:Code with a value (an amount or a description), split typed / calculated by ImportSrc. It counts DATA1 columns with a value, marks mapped lines from the field dictionary, and prints the coverage. Lacerte's bookkeeping (Series 95, the counter and checksum rows, the DATA1 columns Lacerte sets) and `ZZTEST` clients are left out.
+- **Counts only.** It never prints or writes an amount, a description, a name or a client number, so its output can go into the report, and nothing about a real client leaves the PC.
+- **The Phase B brief** (`docs/plans/lacerte-pc-phase-b-brief.md`):
+  - B0 ready; B1 line usage;
+  - B2 map one screen at a time on `ZZTEST3`: distinct values per field, one snapshot pair per screen, one `record` per field with `--code` from F1;
+  - B3 coverage after each release; B4 one test return end to end through a proposal (its own prompt, later); B5 finishes Phase A's exports question.
+- **Test clients and made-up documents only** until the operator says the §7216 review is done. B1 reads real returns but prints counts. If even that isn't cleared, B1 is skipped and B2's starting order is used.
+
+**Rejected:**
+- **Ranking by the operator's judgment alone:** the exit is a measured share of last season's lines, so a count is needed anyway.
+- **Having the agent read real returns' values to work out which field a Series:Code is:** that is client data through the AI before the compliance review. F1 on the test client gives each field's code, and the first pair on a screen gives its Series.
+- **One snapshot pair per field** (Phase A's routine): a screen's fields typed with distinct values in one pair, recorded one by one with `--code`, cut the snapshots from two per field to two per screen. `record` already picks one row by `--expect` and `--code`.
+
+**Unverified (no Lacerte here):** how long one client's detail read takes on the share (Phase A saw about 7 s for a whole snapshot with Lacerte open); whether DATA1 columns with values Lacerte fills by default swamp the column list (the list says so; the detail list is the measure).

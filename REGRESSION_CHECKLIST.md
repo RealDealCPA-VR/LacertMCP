@@ -220,15 +220,24 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Phase B run 1 live items (v0.2.28; run on the Lacerte PC)
+
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 18) and `docs/plans/lacerte-pc-phase-b-brief.md`.
+
+- [ ] `line-usage --limit 20` on last season's Individual folder: counts print, no client number / name / amount appears, `ZZTEST` clients left out; record the time per client.
+- [ ] `line-usage` on all clients (or the agreed limit) with `--out`: the W-2 lines (11:3, 11:5, 11:7) show as mapped, and the coverage lines print.
+- [ ] Stage B2: a screen typed with distinct values in one snapshot pair records one entry per field with `--code`; `lacerte_field_dictionary` lists them.
+- [ ] Stage B5: where Print to PDF writes (or that it doesn't), and what Export gives.
+
 ### Round-17 live items (v0.2.27; run on the Lacerte PC)
 
 Run order and expected answers: `docs/plans/lacerte-pc-resume-prompt.md` (round 17).
 
-- [ ] A server read that makes the driver open a Sign In window answers `9208 DataSignInRequired` within seconds (not `9207` after 15 s), names the window, and `broughtToFront` matches what is on screen.
+- [ ] (Run 22: no sign-in was needed, so not triggered; check the next time the driver asks for one) A server read that makes the driver open a Sign In window answers `9208 DataSignInRequired` within seconds (not `9207` after 15 s), names the window, and `broughtToFront` matches what is on screen.
 - [ ] After the operator finishes the window, the same read answers.
-- [ ] With no Sign In window, a hold is still `9207`.
-- [ ] `lacerte_detail_write` with `series` / `code` / `prefix` / `suffix` as JSON numbers binds (with writes off: `9202`, not "An error occurred invoking …").
-- [ ] `dryRun: "true"` (text) → `9017`, `context.wrongTypes` names `dryRun` (boolean, got string); nothing run.
+- [ ] With no Sign In window, a hold is still `9207`. (Run 22: reads answered in about 7 s with Lacerte open; no hold to see.)
+- [x] (Run 22) `lacerte_detail_write` with `series` / `code` / `prefix` / `suffix` as JSON numbers binds (with writes off: `9202`, not "An error occurred invoking …").
+- [x] (Run 22, with `amount: "abc"` instead: `wrongTypes [{amount, "number or null", string}]`, "Nothing was run or written") `dryRun: "true"` (text) → `9017`, `context.wrongTypes` names `dryRun` (boolean, got string); nothing run.
 - [ ] `lacerte_detail_read` with `series: "11"` (text) answers.
 
 ### Round-16 live items (v0.2.26; run on the Lacerte PC)

@@ -56,6 +56,7 @@ namespace LacertMCP.Cli
             root.AddCommand(DefaultYearCommand.Build());
             root.AddCommand(DataRootCommand.Build());
             root.AddCommand(LockCheckCommand.Build());
+            root.AddCommand(LineUsageCommand.Build());
             root.AddCommand(UpdateCommand.Build());
 
             return await root.InvokeAsync(args).ConfigureAwait(false);
