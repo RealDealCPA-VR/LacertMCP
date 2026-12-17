@@ -1,24 +1,73 @@
-MIT License
+# LacertMCP Proprietary Software License
 
-Copyright (c) 2026 LacertMCP contributors
+Copyright © 2026 LacertMCP copyright holders.
+All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+## 1. Reservation of Rights
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+LacertMCP and all associated source code, object code, documentation, tax field mappings, data dictionaries, schemas, databases, algorithms, workflows, configurations, prompts, skills, automation logic, architectural designs, interfaces, and other associated materials (collectively, the "Software") are proprietary to their respective copyright holders to the extent protected by applicable law.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+No license, permission, or other right is granted, expressly or implicitly, except through a separate written agreement executed by the applicable rights holder or as otherwise required by applicable law.
 
-NOTE: This package wraps but does not include the Intuit Lacerte SDK. The
-Lacerte SDK is licensed separately by Intuit and is subject to its own terms.
+Public availability of the Software does not constitute permission to use it.
+
+## 2. Prohibited Activities
+
+Without prior express written authorization from the applicable rights holder, no person, organization, corporation, government entity, or other party may, except as expressly permitted by applicable law or binding platform terms:
+
+- Download, install, execute, reproduce, or otherwise use the Software.
+- Copy, modify, adapt, translate, or create derivative works based upon the Software.
+- Publish, distribute, redistribute, transfer, sublicense, lease, rent, or sell the Software.
+- Use the Software for commercial, noncommercial, educational, academic, research, governmental, or internal organizational purposes.
+- Incorporate any protected portion of the Software into another application, product, platform, service, or system.
+- Reverse engineer, decompile, disassemble, extract, reconstruct, or otherwise attempt to replicate protected elements of the Software.
+- Extract, reproduce, redistribute, or commercially exploit protected tax mappings, field dictionaries, schemas, datasets, or automation methodologies.
+- Use the Software or its protected contents for artificial intelligence training, fine-tuning, distillation, reinforcement learning, model evaluation, retrieval-augmented generation, synthetic data generation, or automated software reproduction.
+- Provide access to the Software through hosted services, APIs, MCP servers, SaaS platforms, cloud environments, or other service arrangements.
+- Remove, alter, obscure, or misrepresent copyright notices, ownership declarations, or proprietary markings.
+- Circumvent technical, contractual, or licensing restrictions imposed by the applicable rights holder.
+
+## 3. Intellectual Property
+
+All intellectual property rights in the Software remain exclusively with their respective lawful owners.
+
+No rights are granted under any copyright, patent, trademark, trade secret, database right, or other intellectual property right by implication, estoppel, or otherwise.
+
+No unauthorized use shall establish any ownership interest or entitlement to continued use.
+
+## 4. Separate Written Authorization
+
+Any permitted use of the Software requires a separate written license or authorization from the applicable rights holder, except where independently permitted by applicable law or binding platform terms.
+
+The rights holder reserves the right to grant, withhold, condition, or negotiate authorization at its sole discretion.
+
+## 5. Enforcement
+
+The applicable rights holder reserves all available legal and equitable remedies for unauthorized use, reproduction, distribution, or infringement, including injunctive relief, monetary damages, and recovery of legal fees and costs where permitted by law.
+
+## 6. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE," WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, RELIABILITY, TITLE, AND NONINFRINGEMENT.
+
+## 7. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE AUTHORS, DEVELOPERS, CONTRIBUTORS, OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, LOSSES, TAX LIABILITIES, PENALTIES, INTEREST, OR OTHER LIABILITY ARISING FROM OR RELATING TO THE SOFTWARE OR ITS USE, WHETHER IN CONTRACT, TORT, OR OTHERWISE.
+
+## 8. Third-Party Intellectual Property
+
+The Software wraps but does not include the Intuit Lacerte SDK. The Lacerte SDK is licensed separately by Intuit and remains subject to its own terms and conditions.
+
+Third-party software, trademarks, dependencies, and materials remain subject to their respective ownership and licensing terms. Nothing in this notice supersedes those terms or asserts ownership over third-party intellectual property.
+
+## 9. Severability
+
+If any provision of this notice is determined to be invalid or unenforceable, the remaining provisions shall remain effective to the fullest extent permitted by applicable law.
+
+## 10. Reservation of All Remaining Rights
+
+All rights not expressly granted in a separate written agreement or otherwise required by applicable law are strictly reserved.
+
+Unauthorized use is prohibited.
+
+Copyright © 2026 LacertMCP copyright holders.
+All rights reserved.
