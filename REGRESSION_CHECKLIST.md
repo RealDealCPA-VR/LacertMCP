@@ -220,6 +220,17 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-19 live items (v0.2.29; run on the Lacerte PC, between recording chains)
+
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 19).
+
+- [ ] `update` from v0.2.28 runs with the PC's 6,600+ entries: the merge keeps them all ("kept"), and no `.this-pc-conflicts.json.txt` appears.
+- [ ] The next chain's rows record in well under the old ~12 s each (the parse was linear-time fixed); record the time per row.
+- [ ] `map-diff snapshot` with ZZTEST3 open in Lacerte refuses and names `ZZTEST3.IL5`; with it closed, it runs. `--out s99` writes `s99.json`.
+- [ ] The six Schedule A rate rows record with `--data-type decimal` (and a note that they are fractions); `lacerte_field_dictionary` shows `dataType: decimal`.
+- [ ] 5200:504:0 records with `--expect-file` holding the two-line heading.
+- [ ] `lacerte_field_dictionary` (module I, no search) returns 100 entries with `hasMore`, `nextOffset` and `byForm`; `search: "W-2 state"` finds the W-2 state lines.
+
 ### Phase B run 1 live items (v0.2.28; run on the Lacerte PC)
 
 Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 18) and `docs/plans/lacerte-pc-phase-b-brief.md`.

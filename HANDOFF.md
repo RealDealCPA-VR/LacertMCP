@@ -1,5 +1,29 @@
 # Handoff State
 
+## Last Session Summary (2026-12-16, round 19) — the PC's B2 update: the dictionary at 13,000 entries, `decimal`, `snapshot` refuses an open client, `--expect-file`, the dictionary tool pages (not released yet; next is v0.2.29)
+
+- **v0.2.28 was released** (tag `v0.2.28` on f70fc3e). The PC went far past run 1's "screens 1–2": every hand-entry field on the 2025 personal screens is typed into ZZTEST3; the PC's `individual.json` holds 6,630 entries with about 6,300 more queued (about 12 s per row). 8 rows failed (6 Sch A rates: no `decimal`; 2 W-2 rows: refusal text not sent). The operator pasted the update; nothing from it is in this repo except as written up below.
+- **Dictionary speed** (`Schema/FieldDictionary/FieldDictionaryLoader.cs`, `Cli/Update/FieldDictionaryMerge.cs`): `TargetKey` is computed once; the duplicate-target check, `UnpinRecordedInstances` (`RowKeyWithoutPrefix`) and the update merge use indexes. Measured: 13,000 entries parsed in 44 s before, 0.14–0.19 s after; `record` into them 0.6 s; merge 1.1 s. `record` parses twice, so the old parse was most likely the PC's 12 s per row.
+- **`decimal` data type** (`FieldDictionaryLoader.DataTypes`, `IsNumeric`, used by `FieldLabels.AssertFits`); `percent` defined as points. A release that adds a type must not ship an entry using it (the installed CLI's merge would reject the file).
+- **`map-diff snapshot`** (`MapDiffCommand.RunSnapshot`, new optional `allowOpen`, `fileExists`): refuses while `LacerteLock.Find` sees the client's lock file (`--allow-open` warns and goes on); `--out` without an extension gets `.json`.
+- **`map-diff record --expect-file`** (`RecordOptions.ExpectFile`); `MapDiff.ValueMatches` treats CR / LF / CRLF alike.
+- **`lacerte_field_dictionary`** (`Tools/FieldDictionaryTools.cs`): `limit` (default 100, max 1000, 0 = counts) and `offset`, `hasMore` / `nextOffset` / `returnedCount`, `byForm` when there is more; `search` needs every word to match id, concept, form, line, screen, label or notes. The two return-entry prompts say to search per document and page.
+- **Findings for the write path:** `docs/plans/phase-b-b2-findings.md` (state per field, value column, grid rows refused by 9012 at row 2, owner codes, dropdown / country codes, range checks, fields not on the 2025 screens, unreliable input sheets). Proposals only; decide with the operator before B4.
+- **Docs:** DECISIONS round 19, REGRESSION_CHECKLIST "Round-19 live items", Todo, README (status v0.2.29, tool row, CLI row), SKILL (tool signature), manual (mapping step), dictionary README (types, size), Phase B brief (snapshot, `decimal`, `--expect-file`, findings link), PC prompt round 19.
+- **Tests:** new `Schema/FieldDictionaryScaleTests.cs` (parse, merge and `record` at 13,000 entries; a duplicate target still refused) and `Cli/Round19Tests.cs` (open-client refusal / `--allow-open` / closed, `.json`, `decimal` record and re-record, unknown type, `--expect-file` with a lone CR, wrong text, both options, missing / empty file, line-break matching, loader and field-write `decimal`, tool paging, `byForm`, word search, negative paging).
+- **Not verified (no Lacerte here):** all of it live, in particular that the PC's 12 s per row drops, and the lock-file name for other clients.
+- **Still the operator's:** copying the PC's `individual.json` here when the chains finish (to ship it); the entry-property decisions for B4 (findings file); the §7216 review.
+- **Next:**
+  1. Release v0.2.29 (the two root report/brief files stay untracked).
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 19) on the PC, between chains.
+  3. Ship the PC's `individual.json` (none using `decimal` in v0.2.29 itself), then decide the B4 entry properties.
+
+### Verify Before Continuing (round 19)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2867 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-15, Phase B begins) — Individual (1040) first; `line-usage`; the Phase B brief (not released yet; next is v0.2.28)
 
 - **Decision:** the operator chose **Individual (1040)** as Phase B's first return type (roadmap decision 2, DECISIONS 2026-12-15).

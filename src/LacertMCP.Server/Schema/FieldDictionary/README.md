@@ -29,7 +29,7 @@ One file per module, named by `Modules.FileBasenameFor`: `individual`, `corporat
       "field": "C1_37",                     // kind=field: C{table}_{n} or C{table}_G{n}
       "needsSubclient": false,              // must be true exactly for DATA2 / DATA4
       "needsState": false,                  // must be true exactly for DATA3 / DATA4
-      "dataType": "amount",                 // amount | text | date | bool | integer | percent
+      "dataType": "amount",                 // amount | text | date | bool | integer | percent | decimal
       "maxLength": 15,                      // optional: the most characters the field holds (from the snapshot)
       "screen": "1 - Income",               // where the value was entered in Lacerte (map-diff --screen)
       "label": "Gross receipts or sales",   // the field's label on that screen (map-diff --label)
@@ -56,6 +56,10 @@ The loader is strict. Any of the following rejects the **whole file**, which the
 
 Code and tests can validate a file with `FieldDictionaryLoader.ValidateFile`, which uses the loader's own parse path.
 
+**Numbers that are not money (round 19).** `percent` is a percentage in the points Lacerte stores (`23` for 23%). `decimal` is any other number with decimals: an exchange rate, or a rate Lacerte stores as a fraction (`0.01234` for 1.234%, as on Schedule A's rate rows); say which in `notes`. `amount` is money. A release that adds a data type must not ship an entry using it: `update` runs the CLI already installed, whose loader would reject the release's file. The next release can.
+
+**Size (round 19).** A Phase B file holds about 13,000 entries. Parsing, `record` and the update merge are linear in the number of entries (13,000 entries parse in well under a second; before round 19 the duplicate check alone took 44 s, and `record` parses the file twice).
+
 ## What a dictionary entry changes
 
 A dictionary entry is not just documentation. It also gates the access-map fallback (FP-1a). When a field has no literal entry in `Schema/FieldAccessMap` (base or year overlay), and the module's dictionary lists that exact table and field for the tax year, `FieldAccessMapLoader` classifies it by the SDK manual's range rules:
@@ -73,7 +77,7 @@ Literal entries and year overlays always win. For example, an overlay `NotSuppor
 
 Access alone does not make a field writable. `lacerte_field_write` (and its bulk form and proposals) writes a field only when its Lacerte **screen** and **label** are recorded: in this dictionary (`screen` + `label`, from `map-diff record --screen --label`), or on its access-map entry. Otherwise it refuses with `9026 FieldNotIdentified`, dry run included. Why: on the office PC the first field write went to `C1_G13`, one of three Individual fields the SDK manual lists as writable. The manual calls them only "Global field"; the operator could not find the value anywhere in Lacerte, a sibling field (`C1_G12`) held the client's create date, and the field kept 3 of the 8 characters sent. `lacerte_field_access_map` lists the writable fields (`writable`) with their screen, label and width (`lacerteFields`).
 
-The value is also checked before anything is sent to Lacerte, dry run included: longer than `maxLength`, or not a number for an `amount` / `percent` / `integer` field, is refused with `9027 ValueTooLong`. `maxLength` comes from the after snapshot (the data driver's width of the text column) or `--max-length`; amount and other numeric columns carry no width.
+The value is also checked before anything is sent to Lacerte, dry run included: longer than `maxLength`, or not a number for an `amount` / `percent` / `integer` / `decimal` field, is refused with `9027 ValueTooLong`. `maxLength` comes from the after snapshot (the data driver's width of the text column) or `--max-length`; amount and other numeric columns carry no width.
 
 ## Building it: `lacerte-mcp map-diff`
 

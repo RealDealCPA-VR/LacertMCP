@@ -50,6 +50,9 @@ namespace LacertMCP.Server.Schema
             Screen = screen;
             Label = label;
             MaxLength = maxLength;
+            // Round 19: computed once. Parse, record and the update merge compare
+            // it for every entry, and a Phase B file holds about 13,000 of them.
+            TargetKey = BuildTargetKey();
         }
 
         /// <summary>Stable identifier, e.g. <c>1120.gross_receipts</c>.</summary>
@@ -127,11 +130,23 @@ namespace LacertMCP.Server.Schema
             => !IsField && !other.IsField && !Prefix.HasValue && other.Prefix.HasValue
                && Series == other.Series && Code == other.Code && Suffix == other.Suffix;
 
-        public string TargetKey => IsField
-            ? "field|" + Table!.Value.ToString(CultureInfo.InvariantCulture) + "|" + Field
-            : "detail|" + Series!.Value.ToString(CultureInfo.InvariantCulture)
-              + "|" + Code!.Value.ToString(CultureInfo.InvariantCulture)
+        public string TargetKey { get; }
+
+        private string BuildTargetKey() => IsField
+            ? "field|" + (Table.HasValue ? Table.Value.ToString(CultureInfo.InvariantCulture) : "-") + "|" + Field
+            : "detail|" + (Series.HasValue ? Series.Value.ToString(CultureInfo.InvariantCulture) : "-")
+              + "|" + (Code.HasValue ? Code.Value.ToString(CultureInfo.InvariantCulture) : "-")
               + "|" + (Prefix.HasValue ? Prefix.Value.ToString(CultureInfo.InvariantCulture) : "-")
+              + "|" + (Suffix.HasValue ? Suffix.Value.ToString(CultureInfo.InvariantCulture) : "-");
+
+        /// <summary>
+        /// Round 19 — the detail row without its Prefix (Series, Code, Suffix): the key
+        /// <see cref="FieldDictionaryLoader.UnpinRecordedInstances"/> groups by. Null for a field entry.
+        /// </summary>
+        internal string? RowKeyWithoutPrefix => IsField
+            ? null
+            : (Series.HasValue ? Series.Value.ToString(CultureInfo.InvariantCulture) : "-")
+              + "|" + (Code.HasValue ? Code.Value.ToString(CultureInfo.InvariantCulture) : "-")
               + "|" + (Suffix.HasValue ? Suffix.Value.ToString(CultureInfo.InvariantCulture) : "-");
 
         /// <summary>Human-readable target, e.g. <c>DATA1 C1_37</c> or <c>detail Series 11 Code 1</c>.</summary>
@@ -287,7 +302,18 @@ namespace LacertMCP.Server.Schema
         public const string SourceManual = "manual";
 
         public static readonly IReadOnlyList<string> Kinds = new[] { KindField, KindDetail };
-        public static readonly IReadOnlyList<string> DataTypes = new[] { "amount", "text", "date", "bool", "integer", "percent" };
+        /// <summary>
+        /// The data types an entry may have. Round 19 added <c>decimal</c>: a number with
+        /// decimals that is not money (an exchange rate, a rate or fraction Lacerte stores
+        /// as 0.01234), stored as typed. <c>percent</c> is a percentage in the points
+        /// Lacerte stores (23 for 23%); where Lacerte stores a fraction, use <c>decimal</c>
+        /// and say so in the notes.
+        /// </summary>
+        public static readonly IReadOnlyList<string> DataTypes = new[] { "amount", "text", "date", "bool", "integer", "percent", "decimal" };
+
+        /// <summary>Round 19 — data types whose value must be a number (checked before a field write).</summary>
+        public static bool IsNumeric(string? dataType)
+            => dataType == "amount" || dataType == "percent" || dataType == "integer" || dataType == "decimal";
         public static readonly IReadOnlyList<string> Sources = new[] { SourceMapDiff, SourceManual };
 
         /// <summary>Folder name under <c>Schema/</c>.</summary>
@@ -493,19 +519,27 @@ namespace LacertMCP.Server.Schema
 
                 var entries = new List<FieldDictionaryEntry>();
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                // Round 19: by target, so the check is linear (a nested scan took
+                // 44 s on 13,000 entries, and `record` parses the file twice).
+                var byTarget = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
                 int index = 0;
                 foreach (var el in entriesEl.EnumerateArray())
                 {
                     var entry = ParseEntry(el, index);
                     if (!ids.Add(entry.Id)) throw new JsonException($"entries[{index}]: duplicate id '{entry.Id}'.");
-                    foreach (var other in entries)
+                    if (!byTarget.TryGetValue(entry.TargetKey, out var sameTarget))
                     {
-                        if (other.TargetKey == entry.TargetKey && YearsOverlap(other, entry))
+                        byTarget[entry.TargetKey] = sameTarget = new List<FieldDictionaryEntry>(1);
+                    }
+                    foreach (var other in sameTarget)
+                    {
+                        if (YearsOverlap(other, entry))
                         {
                             throw new JsonException(
                                 $"entries[{index}] ('{entry.Id}'): same target ({entry.DescribeTarget()}) as '{other.Id}' for overlapping tax years.");
                         }
                     }
+                    sameTarget.Add(entry);
                     entries.Add(entry);
                     index++;
                 }
@@ -528,6 +562,16 @@ namespace LacertMCP.Server.Schema
         internal static IReadOnlyList<FieldDictionaryEntry> UnpinRecordedInstances(IReadOnlyList<FieldDictionaryEntry> entries, List<string> unpinned)
         {
             var result = new List<FieldDictionaryEntry>(entries.Count);
+            // Round 19: detail entries by Series/Code/Suffix, so the "shares its
+            // row" check below doesn't scan the whole file for each entry.
+            var byRow = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
+            foreach (var x in entries)
+            {
+                var key = x.RowKeyWithoutPrefix;
+                if (key == null) continue;
+                if (!byRow.TryGetValue(key, out var list)) byRow[key] = list = new List<FieldDictionaryEntry>(1);
+                list.Add(x);
+            }
             foreach (var e in entries)
             {
                 if (e.IsField || !e.Prefix.HasValue || !string.Equals(e.Source, SourceMapDiff, StringComparison.Ordinal))
@@ -535,8 +579,7 @@ namespace LacertMCP.Server.Schema
                     result.Add(e);
                     continue;
                 }
-                var shared = entries.Any(x => !ReferenceEquals(x, e) && !x.IsField
-                    && x.Series == e.Series && x.Code == e.Code && x.Suffix == e.Suffix && YearsOverlap(x, e));
+                var shared = byRow[e.RowKeyWithoutPrefix!].Any(x => !ReferenceEquals(x, e) && YearsOverlap(x, e));
                 if (shared)
                 {
                     result.Add(e);

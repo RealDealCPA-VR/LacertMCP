@@ -107,6 +107,21 @@ namespace LacertMCP.Cli.Update
                 // Ids compare case-insensitively, like the loader's duplicate check.
                 var releaseById = new Dictionary<string, FieldDictionaryEntry>(StringComparer.OrdinalIgnoreCase);
                 foreach (var r in release) releaseById[r.Id] = r;
+                // Round 19: by target and by id, so a Phase B file of about 13,000
+                // entries isn't scanned once per entry.
+                var releaseByTarget = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
+                foreach (var r in release)
+                {
+                    if (!releaseByTarget.TryGetValue(r.TargetKey, out var list)) releaseByTarget[r.TargetKey] = list = new List<FieldDictionaryEntry>(1);
+                    list.Add(r);
+                }
+                bool ReleaseMaps(FieldDictionaryEntry x)
+                    => releaseByTarget.TryGetValue(x.TargetKey, out var same) && same.Any(r => FieldDictionaryLoader.YearsOverlap(r, x));
+                var writtenById = new Dictionary<string, FieldDictionaryEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var w in installed.AsWritten)
+                {
+                    if (!writtenById.ContainsKey(w.Id)) writtenById[w.Id] = w;
+                }
                 var added = 0;
                 var sideCopies = new List<FieldDictionaryEntry>();
                 foreach (var e in installed.Entries)
@@ -127,15 +142,15 @@ namespace LacertMCP.Cli.Update
                         }
                         continue;
                     }
-                    if (release.Any(r => r.TargetKey == e.TargetKey && FieldDictionaryLoader.YearsOverlap(r, e)))
+                    if (ReleaseMaps(e))
                     {
                         // Round 10 — a recorded entry the loader read for every instance
                         // clashes with a release entry that already maps every instance:
                         // keep this PC's entry as written, limited to its Prefix (the
                         // loader keeps a Prefix when two entries share the row).
-                        var written = installed.AsWritten.FirstOrDefault(w => string.Equals(w.Id, e.Id, StringComparison.OrdinalIgnoreCase));
+                        writtenById.TryGetValue(e.Id, out var written);
                         if (written != null && written.Prefix.HasValue && !e.Prefix.HasValue
-                            && !release.Any(r => r.TargetKey == written.TargetKey && FieldDictionaryLoader.YearsOverlap(r, written)))
+                            && !ReleaseMaps(written))
                         {
                             merged.Add(written);
                             added++;

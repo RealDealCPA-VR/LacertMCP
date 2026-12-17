@@ -395,7 +395,7 @@ Step 2 — The client
   • Read what is already there: `lacerte_client_summary`, `lacerte_subclient_read` (partners / shareholders / beneficiaries), `lacerte_detail_read`. Never overwrite existing data without the operator's explicit OK for that item.
 
 Step 3 — Load the verified mappings (HARD GATE)
-  • Call `lacerte_field_dictionary` with module '{module}' and the tax year.
+  • Call `lacerte_field_dictionary` with module '{module}' and the tax year. It returns one page (100 entries) and `count`; then search it for each document or screen you enter (`search`: ""W-2"", ""1099-INT"", ""Schedule E rents""; every word must match), and page with `offset` = `nextOffset` while `hasMore` is true.
   • If it returns no entries (its `note` says no verified mappings yet), STOP data entry. Tell the operator that {form} fields haven't been mapped on their Lacerte PC yet (they are recorded with `lacerte-mcp map-diff`), and offer to read and summarize the return instead.
   • You may ONLY write to a field or detail Series/Code that a dictionary entry names. Never guess a field (C1_n…) or a detail code from memory, from the simulation seeds, or from another module.
 
@@ -489,7 +489,7 @@ Step 2 — The client
   • Read what is already there: `lacerte_client_summary`, `lacerte_subclient_read`, `lacerte_state_read`, `lacerte_detail_read`. A return carried forward from last year already holds names, addresses, employers and payers, and sometimes amounts. Never overwrite existing data without the operator's explicit OK for that item.
 
 Step 3 — Load the verified mappings (HARD GATE)
-  • Call `lacerte_field_dictionary` with module 'I' and the tax year.
+  • Call `lacerte_field_dictionary` with module 'I' and the tax year. It returns one page (100 entries) and `count`; then search it for each document or screen you enter (`search`: ""W-2"", ""1099-INT"", ""Schedule E rents""; every word must match), and page with `offset` = `nextOffset` while `hasMore` is true.
   • If it returns no entries (its `note` says no verified mappings yet), STOP data entry. Tell the operator that 1040 fields haven't been mapped on their Lacerte PC yet (they are recorded with `lacerte-mcp map-diff`), and offer to read the documents and summarize them, or to read and summarize the return, instead.
   • You may ONLY write to a field or detail Series/Code that a dictionary entry names. Never guess a field (C1_n…) or a detail code from memory, from the simulation seeds, or from another module.
 

@@ -1248,3 +1248,25 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **One snapshot pair per field** (Phase A's routine): a screen's fields typed with distinct values in one pair, recorded one by one with `--code`, cut the snapshots from two per field to two per screen. `record` already picks one row by `--expect` and `--code`.
 
 **Unverified (no Lacerte here):** how long one client's detail read takes on the share (Phase A saw about 7 s for a whole snapshot with Lacerte open); whether DATA1 columns with values Lacerte fills by default swamp the column list (the list says so; the detail list is the measure).
+
+## 2026-12-16 — Round 19: the dictionary at Phase B's size; `decimal`; `snapshot` refuses an open client; `--expect-file`; the dictionary tool pages
+
+**Context:** the PC's Phase B, B2 update (ZZTEST3, TY2025, v0.2.28). Every hand-entry field on the 2025 personal-return screens has been typed. The PC's `individual.json` holds 6,630 entries, with about 6,300 more queued at about 12 s per row. Eight rows failed: six Schedule A rates (no `decimal` type) and two W-2 rows (refusal text not sent). The PC asked for a `decimal` type, for `map-diff` to refuse or warn while Lacerte holds the client (a snapshot taken then missed 31 rows of screen 24), for `--out` without `.json` to get one, and for a way to record a value with a line break. It also listed what a writer must handle (state per field, owner codes, grid rows, dropdown and country codes), kept in `docs/plans/phase-b-b2-findings.md`.
+
+**Chosen:**
+- **Linear dictionary parsing.** The loader compared every entry's target with every earlier one, and `TargetKey` built a new string on each call. Measured here: 44 s to parse 13,000 entries, about 11 s at 6,630. `record` parses the file twice, so this was most likely the PC's 12 s per row, growing with every row. Now `TargetKey` is computed once, and the duplicate-target check, the "shares its row" check (`UnpinRecordedInstances`) and the update merge use indexes. 13,000 entries: parse about 0.2 s, `record` about 0.6 s, merge about 1.1 s. Pinned by `FieldDictionaryScaleTests` (bounds of 5–10 s, so a slow test machine doesn't flake).
+- **`decimal` data type:** a number with decimals that isn't money, stored as typed (exchange rates; rates Lacerte stores as fractions, with the notes saying so). `percent` is defined as percentage points (23 for 23%). Field writes check `decimal` values are numbers (9027), as for `amount` / `percent` / `integer` (`FieldDictionaryLoader.IsNumeric`).
+- **`snapshot` refuses while the client's lock file is there** (`LacerteLock.Find`, the same check the writes use, 9028). `--allow-open` takes it anyway with a warning, for a lock file left behind; the message says never to delete it. An `--out` without an extension gets `.json`.
+- **`record --expect-file <file>`:** the value comes from a file (the PC's recording tables are one line per row). `ValueMatches` treats CR, LF and CRLF as the same line break, since Lacerte stored the Ctrl+E heading's break as a lone CR.
+- **`lacerte_field_dictionary` pages:** `limit` (default 100, max 1000, 0 = counts only) and `offset`, with `hasMore` / `nextOffset`, and `byForm` (count per form) when there is more. `search` now requires every word to match one of id, concept, form, line, screen, label or notes. The prompts say to search per document and to page.
+
+**Rejected:**
+- **A `rate` type as well as `decimal`:** one type for non-money numbers is enough; whether a value is a fraction or points is per field, and the notes say it.
+- **Changing the meaning of `percent` to "fraction":** the only `percent` entries recorded so far are the PC's, and Wks H-1 stored whole points.
+- **Escape sequences in `--expect`** (`\r`): a value with a backslash would change meaning. A file carries the exact text.
+- **A warning instead of a refusal for an open client:** the missing rows don't show in the diff, so a warning in a hands-off run is easy to miss and the mapping can come out wrong. A refusal names the fix.
+- **Adding entry properties now** (state, value column, grid rows, value lists): they change the file format, and v0.2.28's `update` would reject a release file that uses them. They are proposals in the findings file, to be decided with the operator for B4; the PC's final ZZTEST3 snapshot can back-fill them.
+
+**Compatibility:** `update` runs the installed CLI, whose loader rejects an unknown data type. So the release that adds `decimal` (v0.2.29) must not ship an entry using it. The PC's file has none until it records with v0.2.29; the next update is run by v0.2.29's CLI.
+
+**Unverified (no Lacerte here):** the lock file's name for every client (only `ZZTEST3.IL5` has been seen), and that the 12 s per row was the parse (the PC's next rows will show it).

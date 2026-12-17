@@ -1,61 +1,64 @@
-# Resume prompt for the agent on the Lacerte PC (round 18: v0.2.28, Phase B run 1: line usage, exports, the first two screens)
+# Resume prompt for the agent on the Lacerte PC (round 19: v0.2.29, between B2 recording chains)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Thank you for Run 22. Phase A is done on this PC. Phase B starts now, with the **Individual (1040)** return. I'm the operator and I'm at the keyboard. As far as I know the PC is as you left it: v0.2.27, both sign-ins held, live detail writes off, auto-update off, and `ZZTEST3` with W-2 #1 only. If any of that is not so, tell me before step 1.
+Thank you for the B2 update. Mapping every hand-entry field on the 2025 personal screens is far more than run 1 asked for, and the notes on the input sheets, owner codes, states and country fields are exactly what the write path needs. I'm the operator and I'm at the keyboard.
 
-**Your open items from Run 22, closed or moved:**
-- `field-access list` C1_2, `map-diff record` C1_42 and "Session not found" were fixed in v0.2.18. Idle sessions are now kept 24 h, and the 404 says why. Reopen one only if you see it again on v0.2.18 or later.
-- "Reads hang while Lacerte runs" is closed. Reads take about 7 s, and Run 10's hang was most likely the driver's sign-in wait, which is now reported.
-- 9208 stays on the checklist until a sign-in comes up by itself. Record the response when it does.
-- 6.2 exports is now Phase B Stage B5.
-- The non-Individual folders under `C:\LACERTE`: leave them. Phase B is Individual only. `data-root --from-lacerte` comes before any other return type.
+**What's new in v0.2.29, from your update:**
+- **Recording is faster.** Parsing the dictionary compared every entry with every other one: about 11 s at 6,630 entries, and `record` parses it twice, which is most likely your 12 s per row. It also got slower with every row. It is linear now: 13,000 entries parse in about 0.2 s here.
+- **`--data-type decimal`** for numbers that aren't money: exchange rates, and rates Lacerte stores as fractions. `percent` means percentage points (23 for 23%). Say which in `--notes`.
+- **`map-diff snapshot` refuses while the client is open in Lacerte** (its lock file, e.g. `ZZTEST3.IL5`). `--allow-open` is only for a lock file left behind after Lacerte closed. Never delete a lock file.
+- **`--out s68a` writes `s68a.json`.**
+- **`record --expect-file <file>`** takes the value from a file, for a value with a line break. CR, LF and CRLF all match.
+- **`lacerte_field_dictionary` pages:** 100 entries at a time (`limit`, `offset`, `hasMore`, `nextOffset`), with `byForm` when there is more. `search` matches every word against the id, concept, form, line, screen, label and notes.
 
-**What's new in v0.2.28:** `lacerte-mcp line-usage`. It counts, for one data folder, how many clients use each input line (Series:Code, and DATA1 columns), and which lines are mapped. It prints the coverage. It prints only counts, never an amount, a name or a client number, and it leaves out `ZZTEST` clients. Nothing else changed.
+Everything else in your update is written up in `docs/plans/phase-b-b2-findings.md` (in the repository) for Stage B4. Nothing about how entries are recorded changes in this release.
 
-**The brief:** <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-b-brief.md>. Read it all first. Its Rules add to the Phase A brief's.
-
-**Rules.** The brief: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-a-brief.md>. Its "Hands-off runs" section applies if you drive Lacerte's screens yourself. In short:
-
-- **Test client only.**
-  - Write only to `ZZTEST3`. Never write to `ZZTEST1` or `ZZTEST2`.
-  - Never write to, rename or delete a real client's return.
-- **Client data stays on this PC.**
-  - No real client's name, SSN, EIN, address, amount or client number goes into the report, or into anything that leaves this PC. Folder paths and counts are fine.
-  - Write `<share>` for the file server's name. Leave out the firm's client count and this PC's name.
-  - Don't commit, push or open an issue.
-- **Approval PIN and installer switches.**
-  - Never set, reset, ask for or type the approval PIN.
-  - Don't run the installer with `-RequireApproval` or `-AllowSdkCreate`.
-  - Never set `LACERTE_ALLOW_SDK_CREATE`.
-  - Never call a create tool without `dryRun: true`.
-- **Lacerte's files.**
-  - Never write, copy, move, rename or delete any of Lacerte's files. That covers its data files (`PTDATA*.db` and anything next to them), option files, `.ini` files and lock files (`*.IL5`, even a stale one). Reading them is fine.
-  - If something looks stuck, tell me. I close Lacerte or the client; you never touch the files.
-- **Sign-in.** Never type my Intuit password or click through Intuit's windows yourself. Signing in is an OPERATOR step.
-- **Failures.**
-  - A `9207` means: record it, and I close Lacerte. Never retry in a loop.
-  - Don't change code or work around a failure.
-  - Stop at every OPERATOR step and wait for me.
+**Rules.** The Phase A and Phase B briefs' rules still apply: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-b-brief.md>. In short: test clients only (`ZZTEST3`, or `ZZTEST4` if I make one), no real client data in the report, never the approval PIN or my Intuit password, never write, move or delete Lacerte's files (lock files included), live detail writes stay off, don't commit or push, and stop at every OPERATOR step.
 
 **Steps.**
 
-1. Phase B **Stage B0**: update to v0.2.28 (expected "Updated v0.2.27 -> v0.2.28"), `login` until "lacerte-mcp commands can read Lacerte", `doctor`, and the tax years installed.
+1. **Update between chains.** `update` replaces `lacerte-mcp.exe`, so don't run it while a chain is recording. Let the running chain finish, and hold the next one. Then:
+   - Before the update, record the entry count of the installed `individual.json`.
+   - `lacerte-mcp update` (expected "Updated v0.2.28 -> v0.2.29"). Record the output in full, in particular the field-dictionary lines. The update is run by the installed v0.2.28 CLI, whose merge still has the slow parse: it may sit for a minute or so after "Backing up current install". That is expected; don't interrupt it.
+   - Check: the count after the update is the same as before, and no `individual.this-pc-conflicts.json.txt` appeared.
+   - `lacerte-mcp login` if `doctor` says CLI reads aren't signed in.
 
-2. **Stage B1**, items 1–3: `line-usage` on last season's Individual folder, 20 clients first, then all of them if that takes under an hour (otherwise ask me), then 50 clients of TY2025. Record every output in full and the times.
+2. **Resume the chains.** Record the time per row for the first 20 rows and compare it with the 12 s before.
 
-3. **Stage B5** (read-only): where Print to PDF writes, and what Export and the reports give. `ZZTEST3` only.
+3. **Record the failed rows again:**
+   - The six Schedule A rate rows (400:501, 503, 511, 531, 551, 571) with `--data-type decimal` and `--notes "Stored as a fraction: 0.01234 = 1.234%"` (in your own words). Recording the same id again updates its data type.
+   - inv51 (5200:504:0) with `--expect-file` holding the two-line heading.
+   - The two W-2 rows (`1040.w2.wages.states` and `1040.w2.electronic_filing_w_2_employee_if_different_client.e_name`): run each `record` once more and record its **full** output, and the `compare` output of that snapshot pair. Don't work around them.
 
-4. **Stage B2**, screens 1 and 2 only: the rest of the W-2, then Interest (1099-INT). Follow the order B1 suggests only if it puts another screen far ahead, and tell me why.
+4. **The new checks** (OPERATOR opens and closes the client):
+   - With ZZTEST3 open in Lacerte, `map-diff snapshot` for ZZTEST3: expect a refusal naming `ZZTEST3.IL5`. Record it.
+   - With ZZTEST3 closed: the same command with `--out s19check` writes `s19check.json`. Delete it afterwards.
+   - `lacerte_field_dictionary` (module `I`, no search): record `count`, `returnedCount`, `hasMore`, `nextOffset` and the first few `byForm` lines. Then `search: "W-2 state"`: record the ids it returns.
 
-Stop after screen 2. Live detail writes stay off for this whole run. Never send `dryRun: false`.
+5. **Three questions for Stage B4.** Read-only, apart from (a), which is on a test client.
+   - **(a) Where "Assign entries to" is stored.** This one is OPERATOR-driven. If OPERATOR makes `ZZTEST4`, use it; otherwise ask me before touching ZZTEST3's setting.
+     1. Type one state-allocatable amount (for example a 1099-INT box 1) and close the client.
+     2. Snapshot.
+     3. Change "Assign entries to" to another state, close, snapshot, and record the `compare` output.
+     4. Change it back.
 
-**Report.** Add a new section at the top of `lacerte-pc-phase-a-report.md` headed `## Phase B run 1 (v0.2.28), <date>`, in the brief's report format. Say in particular:
-- the `line-usage` coverage lines, the top 30 typed lines, and the time per client;
-- where a PDF landed, if anywhere, and what Export gave;
-- each new dictionary entry: id, Series:Code, screen and label;
-- every `record` that refused, with its full message.
+     Say whether the amount's row moved to the new state, and which column or row holds the setting.
+   - **(b) Which column holds the value.** From the entries and snapshots you already have: for dates, checkboxes, integer codes, dropdown codes and text, whether the value sat in Amount or Description. A small table is enough, with any exceptions.
+   - **(c) Grids.** Which recording tables are grid or Supporting Detail rows (Suffix = row number). List the table names and Series. Say whether row 2 of a grid ever used a different Code from row 1.
 
-Leave live detail writes off at the end.
+6. **When every chain has finished:**
+   - Take one final snapshot of ZZTEST3 (closed) and keep it on this PC: it is the source for back-filling the answers to step 5. Don't send it.
+   - Run `lacerte_field_dictionary` with `limit: 0` and record `count` and `byForm`.
+   - Tell me the full path of the installed `individual.json` and its size. I'll copy it from this PC to ship it in a release.
+
+**Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.29), <date>`, with:
+- each step: PASS, DIFFERENT (what differed) or NOT RUN (why);
+- the update output and the entry counts before and after;
+- the time per row;
+- every `record` that refused, with its full message;
+- the answers to step 5.
+
+Live detail writes stay off for this whole run. Never send `dryRun: false`.

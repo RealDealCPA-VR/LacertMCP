@@ -56,7 +56,10 @@ namespace LacertMCP.Cli.Commands
             var formOpt = new Option<string>("--table-form", () => "auto",
                 "DATA2-DATA4 table form: auto (TY2021+ per-client tables, else the global pre-TY21 tables), ty21, or pre-ty21.");
             var overwriteOpt = new Option<bool>("--overwrite", () => false, "Replace --out if it already exists.");
-            foreach (var o in new Option[] { dataPathOpt, yearOpt, moduleOpt, clientOpt, outOpt, formOpt, overwriteOpt }) c.AddOption(o);
+            var allowOpenOpt = new Option<bool>("--allow-open", () => false,
+                "Take the snapshot even though the client's lock file says it is open in Lacerte. Only for a lock file left over " +
+                "after Lacerte closed: Lacerte saves some rows only when the client is closed, so a snapshot of an open client misses them.");
+            foreach (var o in new Option[] { dataPathOpt, yearOpt, moduleOpt, clientOpt, outOpt, formOpt, overwriteOpt, allowOpenOpt }) c.AddOption(o);
 
             c.SetHandler(context =>
             {
@@ -73,7 +76,8 @@ namespace LacertMCP.Cli.Commands
                     DateTime.UtcNow,
                     Environment.MachineName,
                     Console.Out,
-                    Console.Error);
+                    Console.Error,
+                    r.GetValueForOption(allowOpenOpt));
             });
             return c;
         }
@@ -81,10 +85,14 @@ namespace LacertMCP.Cli.Commands
         /// <summary>
         /// Testable core of <c>snapshot</c>. <paramref name="sourceFactory"/> receives the
         /// ODBC connection string (production: <see cref="DsnSnapshotSource"/>).
+        /// Round 19: refuses while the client's lock file says it is open in Lacerte
+        /// (<paramref name="allowOpen"/> overrides; <paramref name="fileExists"/> is the
+        /// test seam), and adds <c>.json</c> to an <paramref name="outPath"/> without an extension.
         /// </summary>
         public static int RunSnapshot(string module, int year, string client, string dataPath, string outPath,
             string tableForm, bool overwrite, Func<string, ISnapshotQuerySource> sourceFactory,
-            DateTime nowUtc, string machine, TextWriter stdout, TextWriter stderr)
+            DateTime nowUtc, string machine, TextWriter stdout, TextWriter stderr,
+            bool allowOpen = false, Func<string, bool>? fileExists = null)
         {
             if (!TryParseModule(module, stderr, out var moduleChar)) return 1;
             var info = Modules.GetByChar(moduleChar)!;
@@ -92,6 +100,27 @@ namespace LacertMCP.Cli.Commands
             {
                 stderr.WriteLine("--out is required.");
                 return 1;
+            }
+            // Round 19 — `-Out s68a` made a file with no extension.
+            if (string.IsNullOrEmpty(Path.GetExtension(outPath.TrimEnd())))
+            {
+                outPath = outPath.TrimEnd() + ".json";
+            }
+
+            // Round 19 — a snapshot taken while the client was open in Lacerte missed
+            // 31 rows Lacerte saves only on close (screen 24).
+            var lockFile = Server.Session.LacerteLock.Find(dataPath, client, moduleChar, year, fileExists ?? File.Exists);
+            if (lockFile != null)
+            {
+                if (!allowOpen)
+                {
+                    stderr.WriteLine($"Refusing: {client.Trim().ToUpperInvariant()} is open in Lacerte (its lock file {Path.GetFileName(lockFile)} is in the data folder). " +
+                                     "Lacerte saves some rows only when the client is closed, so a snapshot now would miss them. " +
+                                     "Close the client in Lacerte (or close Lacerte) and run snapshot again.");
+                    stderr.WriteLine("If Lacerte is closed and the lock file was left behind, pass --allow-open. Never delete the lock file.");
+                    return 1;
+                }
+                stdout.WriteLine($"Warning: {Path.GetFileName(lockFile)} says the client is open in Lacerte; taking the snapshot anyway (--allow-open). Rows Lacerte saves on close may be missing.");
             }
             string form;
             switch ((tableForm ?? "auto").Trim().ToLowerInvariant())
@@ -241,7 +270,9 @@ namespace LacertMCP.Cli.Commands
             var formOpt = new Option<string>("--form", "Form, e.g. 1120.") { IsRequired = true };
             var lineOpt = new Option<string?>("--line", () => null, "Form line or box, e.g. 1a.");
             var dataTypeOpt = new Option<string?>("--data-type", () => null,
-                "amount | text | date | bool | integer | percent. Default: inferred from the new value.");
+                "amount | text | date | bool | integer | percent | decimal. Default: inferred from the new value. " +
+                "percent: the percentage points Lacerte stores (23 for 23%). decimal: a number with decimals that is not money, " +
+                "stored as typed (an exchange rate, or a rate Lacerte stores as a fraction such as 0.01234; say which in --notes).");
             var notesOpt = new Option<string?>("--notes", () => null, "Optional notes.");
             var screenOpt = new Option<string?>("--screen", () => null,
                 "REQUIRED: the Lacerte input screen you entered the value on, as Lacerte names it (e.g. \"1 - Client Information\"). " +
@@ -252,6 +283,9 @@ namespace LacertMCP.Cli.Commands
                 "The most characters the field holds. Default: the column width the snapshots recorded (text columns).");
             var expectOpt = new Option<string?>("--expect", () => null,
                 "REQUIRED: the value you entered in Lacerte. record checks that the one changed cell (or the detail row's changed amount/description) holds it, so a coincidental change can't be recorded.");
+            var expectFileOpt = new Option<string?>("--expect-file", () => null,
+                "Instead of --expect: a file whose text is the value you entered. For a value with a line break, such as a Ctrl+E " +
+                "heading; line breaks match whether Lacerte stored CR, LF or CRLF.");
             var allYearsOpt = new Option<bool>("--all-years", () => false,
                 "Record the mapping for every tax year (default: only the snapshots' year).");
             var replaceOpt = new Option<bool>("--replace", () => false,
@@ -270,7 +304,7 @@ namespace LacertMCP.Cli.Commands
                 "or an install folder containing Schema\\FieldDictionary). Default: the tree the MCP server reads - the release " +
                 "layout's ..\\server\\Schema\\FieldDictionary, or in a dev checkout the server's build output.");
             foreach (var o in new Option[] { beforeOpt, afterOpt, idOpt, conceptOpt, formOpt, lineOpt, dataTypeOpt, notesOpt,
-                         screenOpt, labelOpt, maxLengthOpt, expectOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, codeOpt, prefixOpt, suffixOpt,
+                         screenOpt, labelOpt, maxLengthOpt, expectOpt, expectFileOpt, allYearsOpt, replaceOpt, allowErrOpt, ignoreOpt, codeOpt, prefixOpt, suffixOpt,
                          schemaDirOpt })
             {
                 c.AddOption(o);
@@ -292,6 +326,7 @@ namespace LacertMCP.Cli.Commands
                     Label = r.GetValueForOption(labelOpt),
                     MaxLength = r.GetValueForOption(maxLengthOpt),
                     Expect = r.GetValueForOption(expectOpt),
+                    ExpectFile = r.GetValueForOption(expectFileOpt),
                     AllYears = r.GetValueForOption(allYearsOpt),
                     Replace = r.GetValueForOption(replaceOpt),
                     AllowReadErrors = r.GetValueForOption(allowErrOpt),
@@ -327,6 +362,8 @@ namespace LacertMCP.Cli.Commands
             /// <summary>Round 6 — the field's width; default from the snapshots.</summary>
             public int? MaxLength { get; set; }
             public string? Expect { get; set; }
+            /// <summary>Round 19 — <c>--expect-file</c>: a file whose text is the value entered (for a value with a line break).</summary>
+            public string? ExpectFile { get; set; }
             public bool AllYears { get; set; }
             public bool Replace { get; set; }
             public bool AllowReadErrors { get; set; }
@@ -364,6 +401,31 @@ namespace LacertMCP.Cli.Commands
                 return 1;
             }
             var module = b.Module[0];
+
+            // Round 19 — a value with a line break (a Ctrl+E heading) can't be passed
+            // on one line of the PC's recording table: it comes from a file.
+            if (!string.IsNullOrWhiteSpace(o.ExpectFile))
+            {
+                if (!string.IsNullOrWhiteSpace(o.Expect))
+                {
+                    stderr.WriteLine("Pass --expect or --expect-file, not both.");
+                    return 1;
+                }
+                try
+                {
+                    o.Expect = File.ReadAllText(o.ExpectFile!.Trim(), Encoding.UTF8);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+                {
+                    stderr.WriteLine($"--expect-file {o.ExpectFile}: {ex.Message.Trim()}");
+                    return 1;
+                }
+                if (string.IsNullOrWhiteSpace(o.Expect))
+                {
+                    stderr.WriteLine($"--expect-file {o.ExpectFile} is empty: it must hold the value you entered in Lacerte.");
+                    return 1;
+                }
+            }
 
             // A recorded field entry grants write access (range rules), so the
             // change must be proven to be the value the operator typed.
@@ -1535,8 +1597,13 @@ namespace LacertMCP.Cli.Commands
             {
                 return sdt == edt;
             }
-            return string.Equals(s, e, StringComparison.OrdinalIgnoreCase);
+            // Round 19 — Lacerte stored a Ctrl+E heading's line break as a lone CR;
+            // the value typed may carry LF or CRLF.
+            return string.Equals(OneLineBreak(s), OneLineBreak(e), StringComparison.OrdinalIgnoreCase);
         }
+
+        private static string OneLineBreak(string s)
+            => s.IndexOf('\r') < 0 ? s : s.Replace("\r\n", "\n").Replace('\r', '\n');
 
         private static string Label(ClientSnapshot s) => $"{s.Module}/TY{s.TaxYear}/{s.Client} @ {s.TakenAtUtc}";
     }

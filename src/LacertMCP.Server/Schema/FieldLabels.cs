@@ -133,7 +133,7 @@ namespace LacertMCP.Server.Schema
                 });
             }
 
-            var numeric = label.DataType == "amount" || label.DataType == "percent" || label.DataType == "integer";
+            var numeric = FieldDictionaryLoader.IsNumeric(label.DataType);
             if (numeric && text.Length > 0)
             {
                 var ok = label.DataType == "integer"

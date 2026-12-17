@@ -56,7 +56,7 @@ Everything in the Phase A brief's **Rules** and **Hands-off runs** sections appl
 
 For each screen in the order below, as the B1 list adjusts it (screens holding the most used unmapped Series first):
 
-1. Snapshot `before.json` (the Phase A brief's Stage 5 item 1 command, `--client ZZTEST3`, TY2025, in an empty scratch folder).
+1. Snapshot `before.json` (the Phase A brief's Stage 5 item 1 command, `--client ZZTEST3`, TY2025, in an empty scratch folder). Since v0.2.29 `snapshot` refuses while ZZTEST3 is open in Lacerte: Lacerte saves some rows only when the client is closed.
 2. OPERATOR opens `ZZTEST3`, goes to the screen, and types **a different value into each field** to be mapped:
    - amounts `100101`, `100102`, `100103`, … in field order;
    - text `MAPA01`, `MAPA02`, … (no real names);
@@ -65,7 +65,7 @@ For each screen in the order below, as the B1 list adjusts it (screens holding t
 
    For each field, OPERATOR presses F1 and notes the screen and code Lacerte's Help shows. Use the screen's **Add** button for a new form instance (not Ctrl+A). OPERATOR closes the client.
 3. Snapshot `after.json`, then `map-diff compare --before before.json --after after.json`. Record the full output (test data). Note the Series the screen's rows went to.
-4. One `map-diff record` per field. Use `--expect` for the value typed, `--code <series>:<code>` with the code F1 showed, and `--screen` and `--label` exactly as Lacerte shows them. Add `--data-type text|date|integer|bool|percent` and `--max-length` for a non-amount field. For example:
+4. One `map-diff record` per field. Use `--expect` for the value typed, `--code <series>:<code>` with the code F1 showed, and `--screen` and `--label` exactly as Lacerte shows them. Add `--data-type text|date|integer|bool|percent|decimal` and `--max-length` for a non-amount field (`percent` is percentage points, 23 for 23%; `decimal` is any other number that isn't money, such as an exchange rate or a rate Lacerte stores as a fraction, with `--notes` saying which). For a value with a line break, put it in a file and pass `--expect-file <file>` instead of `--expect`. For example:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.int.amount --concept "1099-INT box 1 interest income" --form 1099-INT --line 1 --expect 100101 --code <series>:<code> --screen "<screen title>" --label "<field label>"
@@ -92,6 +92,8 @@ For each screen in the order below, as the B1 list adjusts it (screens holding t
 11. Then the top of the B1 list that is still unmapped: likely 1099-B / capital gains, Schedule E rentals, K-1s, IRA contributions, education, state items.
 
 Stop after each screen and report. I copy the entries into the shipped dictionary in the next release, as with the W-2 entries in v0.2.24.
+
+**What B2 found** (state per field, value columns, grid rows, owner codes, dropdown and country codes, fields not on the 2025 screens) is kept in `docs/plans/phase-b-b2-findings.md`. It decides how Stage B4 writes.
 
 ## Stage B3: coverage
 
