@@ -1244,7 +1244,7 @@ namespace LacertMCP.Cli.Commands
                 if (r.NotSignedIn != null)
                 {
                     return new ProbeResult(Name, ProbeStatus.Warn,
-                        "not signed in: " + r.NotSignedIn + " The server's sign-in does not carry over to lacerte-mcp commands (detail-restore, map-diff snapshot, lock-check).",
+                        "not signed in: " + r.NotSignedIn + " The server's sign-in does not carry over to lacerte-mcp commands (detail-restore, map-diff snapshot, lock-check), and neither does signing in inside Lacerte: run `lacerte-mcp login`.",
                         Login);
                 }
                 if (r.Error != null) return new ProbeResult(Name, ProbeStatus.Warn, "unknown: the one-row read of " + folder + " failed: " + r.Error);

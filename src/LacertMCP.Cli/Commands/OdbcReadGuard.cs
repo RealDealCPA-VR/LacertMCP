@@ -76,7 +76,8 @@ namespace LacertMCP.Cli.Commands
         internal const string SignInFirst =
             "Sign in first: in a normal PowerShell window on this PC run `lacerte-mcp login` and finish the Intuit window, then run this command again "
             + "(since v0.2.26 login checks with a read: when Lacerte asks for a sign-in it brings Intuit's Sign In window to the front and waits while you finish it). "
-            + "(The server's sign-in on the control page does not carry over to lacerte-mcp commands.) ";
+            + "(The server's sign-in on the control page does not carry over to lacerte-mcp commands, and neither does signing in inside Lacerte. "
+            + "`lacerte-mcp map-diff record` and `compare` read only snapshot files and need no sign-in.) ";
 
         internal static string NotSignedInMessage(string window, string? closedNote)
             => "STOPPED: not signed in. A sign-in window opened (" + window + ") instead of the read answering: "

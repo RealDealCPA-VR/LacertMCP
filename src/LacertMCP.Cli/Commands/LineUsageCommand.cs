@@ -281,7 +281,9 @@ namespace LacertMCP.Cli.Commands
                     {
                         if (!int.TryParse(Text(Get(d, "Series")).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var series)) continue;
                         if (!long.TryParse(Text(Get(d, "Code")).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code64)) continue;
-                        if (series == 95 || MapDiff.BookkeepingRows.Any(b => b.Series == series && b.Code == code64)) continue;
+                        // Round 20: all of Series 95 is Lacerte's own in Individual; in another
+                        // module a Series can be another form, so only the counter and checksum rows go.
+                        if ((series == 95 && module == 'I') || MapDiff.BookkeepingRows.Any(b => b.Series == series && b.Code == code64)) continue;
                         if (code64 > int.MaxValue || code64 < int.MinValue) continue;
                         if (IsBlank(Get(d, "Amount")) && Text(Get(d, "Description")).Trim().Length == 0) continue;
                         var entry = DetailRowWriter.EntryOf(Text(Get(d, "ImportSrc")));

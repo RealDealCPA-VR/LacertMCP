@@ -64,10 +64,35 @@ The PC checked every input-sheet code not in the dictionary against the 2025 scr
 
 The printed sheets (`ind\usinputsheets.i25`, `ky\kyinputsheets.i25`) often put a code on a different line from its prompt (3115, 5471, 2848 Rep #4, 1040-NR "Days in 2025" holds the 2024 count, the W-4 block), leave out 2025 fields (7400:263/264/266/267, 7400:148, 5100:1714/1795/1888/1890, 5200:455/456, 5300:516/517, 2729:1/373/374/375/381; Form 2120's grid; 3115's 75:189–192, 336/337, 824/825, 76:801), and mangle grid sub-codes. The PC labelled entries from the screen and from the unique value typed in each field, and confirmed doubtful ones by changing one value and snapshotting again. Any import of sheet labels needs that check.
 
+The PC's second note (2026-12-17, from the 1120-S and K-3 work) adds more of the same:
+
+- **A code printed one line off its prompt:** K-3 code 544, Form 8883 Part IV, Form 8697 codes 10 and 14, and the 8858 Schedule G and M rows.
+- **Fields not on the blank sheets at all:** 8858 codes 283–286, 809, 810 and 812; 8621 codes 101 and 109; the K-3 Section 267A grid codes 535, 536 and 836.
+
+## A Series means a different form in another module
+
+Series 71 is Schedule K-2 in 1120-S but 1040-NR in Individual; 2300, 2600, 6900 and 7900 differ between those modules too. So a label, a value rule or a dictionary entry is never carried to another module by its Series and Code alone. The dictionary already keeps one file per module and looks labels up by module. Round 20 changed the two CLI rules that were learned on Individual returns:
+
+- `map-diff compare` still leaves out Series 95 code 799/798 and the Series 1 counter and checksum in every module, but outside Individual the reason says it was seen on Individual returns, so a row typed on purpose isn't silently lost.
+- `line-usage` leaves out all of Series 95 only in Individual; in another module only those four rows.
+
+Other modules' facts: screen 100 (Manual Entry Forms) has no forms for a Kentucky S corporation.
+
+## A typed row with the same text as a changed table cell (round 21)
+
+On Estate, Exempt and Fiduciary returns `record --code` refused typed rows as "a row Lacerte changes by itself (Lacerte's copy of …)": a changed table cell (DATA2 `C2_5` = "OH") held the same text as the typed row (5100:817 Prefix 1, or 4600:90 Suffix 1000), and the same text alone made the row that cell's copy. Since round 21 a row is a copy only in Series 1 or 2 with a Code of 1000000000 or more. An `--expect` value of `--` is now read as the value.
+
+Fields to record again on the PC after the next release (same snapshot pairs, same commands):
+
+- Estate: `706.f8275.passthrough_state`.
+- Exempt: `990.misc.principal_officer`, `signing_officer_name`, `990.efile.business_rep_officer` and its title, `990.sch_r.exempt.domicile_state`.
+- Fiduciary: `seller_financing.state_1`, `int.payer_address.state`, `pension.payer_state`, `pension.efile_state`, the disposition `responsible_party_state`, `schh.sec_b.secondary.state`.
+
 ## Hands-off notes for the brief
 
 - Ctrl+A in Lacerte can create a blank record: never send it (the brief already says to use **Add**).
 - F1 can open Intuit's Sign In window (session expiry), which blocks screen work.
+- `map-diff snapshot` (and every CLI read) needs the CLI's own sign-in; `map-diff record` and `compare` read only snapshot files and need none. Signing in inside Lacerte didn't clear the CLI's "not signed in" stop; running `lacerte-mcp login` did, even with two leftover Intuit Sign In windows still open. Since round 20 the stop message says so.
 - Dropdowns whose list opens with the first item highlighted: Down N lands on item N+1.
 - Ticking a "same as" box (W-7 6900:71, 4547 9200:4) did not clear address rows already typed. 14039-B accepted two boxes ticked though the screen says one.
 

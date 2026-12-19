@@ -59,7 +59,32 @@ namespace LacertMCP.Cli
             root.AddCommand(LineUsageCommand.Build());
             root.AddCommand(UpdateCommand.Build());
 
-            return await root.InvokeAsync(args).ConfigureAwait(false);
+            return await root.InvokeAsync(KeepDoubleDashValues(args)).ConfigureAwait(false);
+        }
+
+        /// <summary>Options whose value is free text the operator copies from Lacerte.</summary>
+        internal static readonly string[] TextValueOptions = { "--expect", "--label", "--screen", "--concept", "--notes", "--line" };
+
+        /// <summary>
+        /// Round 21 — a value of <c>--</c> (as in <c>--expect --</c>) was read as the
+        /// "end of options" marker, so the value was lost and every option after it was
+        /// refused. Right after a free-text option it is that option's value: the pair
+        /// becomes <c>--expect=--</c>, which the parser reads as a value.
+        /// </summary>
+        internal static string[] KeepDoubleDashValues(string[] args)
+        {
+            if (args == null || Array.IndexOf(args, "--") < 1) return args ?? Array.Empty<string>();
+            var result = new System.Collections.Generic.List<string>(args.Length);
+            foreach (var arg in args)
+            {
+                if (arg == "--" && result.Count > 0 && Array.IndexOf(TextValueOptions, result[result.Count - 1]) >= 0)
+                {
+                    result[result.Count - 1] += "=--";
+                    continue;
+                }
+                result.Add(arg);
+            }
+            return result.ToArray();
         }
     }
 }

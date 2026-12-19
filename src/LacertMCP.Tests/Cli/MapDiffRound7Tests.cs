@@ -236,14 +236,15 @@ namespace LacertMCP.Tests.Cli
         }
 
         [Fact]
-        public void Copy_BySameText_InAnotherSeries_IsPartOfTheCellChange()
+        public void Copy_BySameText_InTheCopyRange_IsPartOfTheCellChange()
         {
-            // A G column has no code rule; the same text still ties the row to it.
+            // A G column has no code rule; the same text still ties a copy-range row to it.
+            // (Round 21: only Series 1 / 2 with Code 1000000000 or more; see Round21Tests.)
             var before = Blank();
             var after = Blank();
             after.TakenAtUtc = "2026-12-10T11:06:30Z";
             after.Rows[0].Cells["C1_G13"] = "Zqnote";
-            after.DetailRows.Add(Detail("3", "41", null, "Zqnote"));
+            after.DetailRows.Add(Detail("1", "1000110013", null, "Zqnote"));
             var diff = MapDiff.Compute(before, after);
             var cell = Assert.Single(diff.CellChanges);
             Assert.Equal("C1_G13", cell.Field);
@@ -257,7 +258,7 @@ namespace LacertMCP.Tests.Cli
             var before = Blank();
             var after = Blank();
             after.Rows[0].Cells["C1_G13"] = "12";
-            after.DetailRows.Add(Detail("3", "41", null, "12"));
+            after.DetailRows.Add(Detail("1", "1000110013", null, "12"));
             var diff = MapDiff.Compute(before, after);
             Assert.Single(diff.DetailAdded);
             Assert.Null(diff.CellChanges.Single().DetailCopies);

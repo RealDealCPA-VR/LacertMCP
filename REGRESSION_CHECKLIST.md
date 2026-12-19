@@ -220,6 +220,12 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-21 live items (v0.2.30; run on the Lacerte PC)
+
+- [ ] The 12 refused fields record with the same pairs and commands (list in `docs/plans/phase-b-b2-findings.md`, round 21): each prints "added", lists DATA2 `C2_5` under "Also changed by this entry", and none says "Lacerte's copy".
+- [ ] A client-information field typed in one of those modules still shows its Series 1 / 2 copy row under the cell ("Lacerte's copy as a detail row") in `compare`; record the Series and Code of any copy that shows as a change of its own.
+- [ ] `record ... --expect -- ...` reaches the snapshots (no "was not matched" for the options after it).
+
 ### Round-19 live items (v0.2.29; run on the Lacerte PC, between recording chains)
 
 Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 19).

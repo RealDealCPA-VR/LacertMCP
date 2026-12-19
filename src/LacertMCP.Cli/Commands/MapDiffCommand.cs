@@ -217,6 +217,7 @@ namespace LacertMCP.Cli.Commands
                 "Leave a change out of the diff (repeatable): a column (e.g. C1_42; its detail-row copy is left out with it) " +
                 "or a detail row as series:code (e.g. 95:799, or 95:* for a whole series). Lacerte's own bookkeeping " +
                 "(series 95 codes 798 and 799, series 1 codes 1000110082 and 1000110084), detail-row copies of a changed cell " +
+                "(only rows in series 1 or 2 with a code of 1000000000 or more) " +
                 "and the Individual columns Lacerte sets itself (C1_22, C1_37, C1_42, the save counter C1_G84) are left out without it.");
 
         /// <summary>Round 7 — an <c>--ignore</c> value that is neither a column nor <c>series:code</c>, or null.</summary>
@@ -282,7 +283,8 @@ namespace LacertMCP.Cli.Commands
             var maxLengthOpt = new Option<int?>("--max-length", () => null,
                 "The most characters the field holds. Default: the column width the snapshots recorded (text columns).");
             var expectOpt = new Option<string?>("--expect", () => null,
-                "REQUIRED: the value you entered in Lacerte. record checks that the one changed cell (or the detail row's changed amount/description) holds it, so a coincidental change can't be recorded.");
+                "REQUIRED: the value you entered in Lacerte. record checks that the one changed cell (or the detail row's changed amount/description) holds it, so a coincidental change can't be recorded. " +
+                "For a value that looks like an option, join it with '=' (--expect=--label).");
             var expectFileOpt = new Option<string?>("--expect-file", () => null,
                 "Instead of --expect: a file whose text is the value you entered. For a value with a line break, such as a Ctrl+E " +
                 "heading; line breaks match whether Lacerte stored CR, LF or CRLF.");
@@ -573,6 +575,15 @@ namespace LacertMCP.Cli.Commands
                     stderr.WriteLine((picks.Count == 1 ? "This detail row holds '" : "These detail rows hold '") + o.Expect + "': " + string.Join(", ", picks.Select(x => "--code " + x)) + ".");
                     stderr.WriteLine("If you typed the value once and Lacerte changed the rest itself, run record again with --code for the row you typed it in. " +
                                      "Lacerte's Help (F1) on that field shows its code (e.g. \"Code 3\"; its screen number is not the series). The other changes are listed and not recorded.");
+                    // Round 21 — a table cell with the same value is no longer taken
+                    // for the row's owner, so say what to do when the cell was the entry.
+                    var cellsHolding = diff.CellChanges.Where(c => !c.InRemovedRow && MapDiff.ValueMatches(c.New, o.Expect!))
+                        .Select(c => $"DATA{c.Table} {c.Field}").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (cellsHolding.Count > 0)
+                    {
+                        stderr.WriteLine("A table cell holds it too (" + string.Join(", ", cellsHolding) + "). If that cell's field is where you typed it, " +
+                                         "leave the detail row(s) out instead: " + string.Join(" ", picks.Select(x => "--ignore " + x)) + ".");
+                    }
                 }
                 if (hints.Count > 0 && holders == 1 && picks.Count == 0)
                 {
@@ -1271,7 +1282,7 @@ namespace LacertMCP.Cli.Commands
             if (!before.ReadErrors.ContainsKey("detail") && !after.ReadErrors.ContainsKey("detail"))
             {
                 CompareDetails(before.DetailRows, after.DetailRows, diff);
-                SettleDetails(diff, ignoreDetail);
+                SettleDetails(diff, ignoreDetail, module);
             }
             return diff;
         }
@@ -1396,13 +1407,32 @@ namespace LacertMCP.Cli.Commands
         }
 
         /// <summary>
+        /// Round 20 — the bookkeeping rows were seen on Individual returns only, and a Series
+        /// can be another form in another module (Series 71 is 1040-NR in Individual but
+        /// Schedule K-2 in 1120-S). They are still left out in every module (a wrong guess
+        /// makes `record` refuse, never map the wrong cell), but outside Individual the
+        /// reason says it is an Individual observation.
+        /// </summary>
+        internal static string? BookkeepingReasonOf(SnapshotDetailRow row, char module)
+        {
+            var reason = BookkeepingReasonOf(row);
+            if (reason == null || module == 'I' || module == '\0') return reason;
+            return reason + NotSeenInModuleNote(module);
+        }
+
+        /// <summary>Round 20 — appended to an Individual-only rule applied in another module.</summary>
+        internal static string NotSeenInModuleNote(char module)
+            => " (seen on Individual returns; not checked for module " + module
+               + ": if you typed into this row, it is a field here, so report it rather than record around it)";
+
+        /// <summary>
         /// Moves detail changes that are not entries of their own to
         /// <see cref="SnapshotDiff.Dropped"/>: <c>--ignore series:code</c>,
-        /// Lacerte's bookkeeping, and Lacerte's copy of a changed cell (Series 1
-        /// with the cell's code, or an added/changed row whose description is the
-        /// cell's new text).
+        /// Lacerte's bookkeeping, and Lacerte's copy of a changed cell (a row in
+        /// the copy range, <see cref="IsCopyRow"/>: Series 1 with the cell's code,
+        /// or an added/changed row whose description is the cell's new text).
         /// </summary>
-        private static void SettleDetails(SnapshotDiff diff, IReadOnlyList<string> ignoreDetail)
+        private static void SettleDetails(SnapshotDiff diff, IReadOnlyList<string> ignoreDetail, char module)
         {
             var cells = diff.CellChanges.Select(c => (Cell: c, Reason: (string?)null))
                 .Concat(diff.Dropped.Where(x => x.Cell != null).Select(x => (Cell: x.Cell!, Reason: (string?)x.Reason)))
@@ -1422,7 +1452,7 @@ namespace LacertMCP.Cli.Commands
                             break;
                         }
                     }
-                    if (reason == null) reason = BookkeepingReasonOf(row);
+                    if (reason == null) reason = BookkeepingReasonOf(row, module);
                     if (reason == null)
                     {
                         var owner = CopyOwner(d, row, cells);
@@ -1442,8 +1472,25 @@ namespace LacertMCP.Cli.Commands
             }
         }
 
+        /// <summary>Round 21 — the lowest Code of Lacerte's detail-row copies of table cells (C1_2 is 1000100002).</summary>
+        internal const long CopyCodeFloor = 1_000_000_000L;
+
+        /// <summary>
+        /// Round 21 — where Lacerte keeps its detail-row copies of table cells:
+        /// Series 1 or 2 with a Code of <see cref="CopyCodeFloor"/> or more. A row
+        /// anywhere else is a field of its own, whatever it holds.
+        /// </summary>
+        internal static bool IsCopyRow(SnapshotDetailRow row)
+            => TryLong(row.Series, out var series) && (series == 1 || series == 2)
+               && TryLong(row.Code, out var code) && code >= CopyCodeFloor;
+
         private static (CellChange Cell, string? Reason)? CopyOwner(DetailChange d, SnapshotDetailRow row, List<(CellChange Cell, string? Reason)> cells)
         {
+            // Round 21 — the same text alone made every typed state field a "copy":
+            // on Estate, Exempt and Fiduciary returns a changed DATA2 C2_5 = "OH"
+            // claimed the typed rows 5100:817 and 4600:90 that also held "OH", and
+            // record refused them. Only a row in Lacerte's copy range can be a copy.
+            if (!IsCopyRow(row)) return null;
             // Series 1 with the cell's code.
             if (TryLong(row.Series, out var series) && series == 1 && TryLong(row.Code, out var code))
             {
@@ -1452,8 +1499,8 @@ namespace LacertMCP.Cli.Commands
                     if (CopyCode(c.Cell.Table, c.Cell.Field) == code) return c;
                 }
             }
-            // Same text: an added / changed row whose description is now exactly
-            // one changed cell's new text (not a number: "1" or "5" could be anything).
+            // Same text: an added / changed row in the copy range whose description is now
+            // exactly one changed cell's new text (not a number: "1" or "5" could be anything).
             if (d.After == null) return null;
             var text = (d.After.Description ?? string.Empty).Trim();
             if (text.Length < 2 || decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) return null;

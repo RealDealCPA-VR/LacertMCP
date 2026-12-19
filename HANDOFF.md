@@ -1,5 +1,44 @@
 # Handoff State
 
+## Last Session Summary (2026-12-18, round 21) — `map-diff record`: a typed row is no longer taken for Lacerte's copy of a table cell; `--expect --` (not released; rides with v0.2.30)
+
+- **The PC's note** (Estate, Exempt, Fiduciary; the operator pasted it): `record --code` refused typed rows as "a row Lacerte changes by itself (Lacerte's copy of …)" whenever a changed table cell held the same text (DATA2 `C2_5` = "OH" against 5100:817 Prefix 1 and 4600:90 Suffix 1000). 12 fields were refused. Minor: an `--expect` value of `--` was parsed as a flag.
+- **Copy rule** (`Cli/Commands/MapDiffCommand.cs`): `MapDiff.CopyOwner` returns nothing unless `MapDiff.IsCopyRow(row)`: Series 1 or 2 with a Code of `CopyCodeFloor` (1000000000) or more. Inside that range the round-7 matches are unchanged (Series 1 with the cell's code; or the same text as exactly one changed cell). No `--not-a-copy` flag (DECISIONS round 21).
+- **Refusal text:** when rows and a table cell both hold `--expect`, `record` adds "A table cell holds it too (DATA2 C2_5) … leave the detail row(s) out instead: --ignore …". Before, a single-entry pair like that recorded the cell without asking; now it asks.
+- **`--expect --`** (`Cli/Program.cs`): `KeepDoubleDashValues` joins a bare `--` to the free-text option before it (`TextValueOptions`: `--expect`, `--label`, `--screen`, `--concept`, `--notes`, `--line`) as `--expect=--`. Run with the built exe: the options after it parse.
+- **Docs:** dictionary README (copy range, the `=` form), README map-diff row ("Since v0.2.30"), findings doc (round-21 section with the 12 fields to record again), DECISIONS round 21, REGRESSION_CHECKLIST "Round-21 live items", Todo.
+- **Tests:** new `Cli/Round21Tests.cs` (18: the "OH" pair computes with no copy, `--code 5100:817` and `4600:90` record and list the cell, the refusal names both ways out, `--ignore` of the rows records the cell, a copy-range row is still a copy and still refused, `IsCopyRow`, the `--` join, the parse through `MapDiffCommand.Build()`, a description of `--`). `MapDiffRound7Tests`: the two same-text tests now use a copy-range row (Series 1 Code 1000110013; they used Series 3 Code 41).
+- **Not verified (no Lacerte here):** that every copy Lacerte makes is in Series 1 or 2 with such a Code (it is the PC's observation). The 12 fields were not recorded here; the PC has the pairs.
+- **Next:**
+  1. Release v0.2.30 on the operator's go-ahead (rounds 20 and 21; the two root report/brief files stay untracked).
+  2. The PC updates and records the 12 refused fields again (REGRESSION_CHECKLIST "Round-21 live items").
+  3. Ship the PC's dictionaries (round 20's item 2 still stands), then decide the B4 entry properties.
+
+### Verify Before Continuing (round 21)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2889 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
+## Last Session Summary (2026-12-17, round 20) — v0.2.29 released; the PC's second B2 note: Individual-only rules named in other modules, the CLI sign-in message (not released)
+
+- **v0.2.29 was released** (tag `v0.2.29` on 347fef5). The round-19 commit was rebased onto the operator's "Update LICENSE" commit on GitHub first (LICENSE only goes into the zip). The Release workflow passed; `LacertMCP-v0.2.29.zip` is the latest release.
+- **The PC's second note** (input-sheet misprints, a Series meaning another form in another module, KY S corp screen 100, the CLI sign-in). The operator pasted it; nothing from it is in this repo except as written up below.
+- **Module-scoped rules** (`Cli/Commands/MapDiffCommand.cs`, `LineUsageCommand.cs`): Series 71 is Schedule K-2 in 1120-S but 1040-NR in Individual. `MapDiff.BookkeepingReasonOf(row, module)` still leaves out 95:799/798 and the Series 1 counter / checksum in every module, but outside Individual the reason adds `NotSeenInModuleNote` ("seen on Individual returns; not checked for module S: ... report it"). `line-usage` skips all of Series 95 only in Individual. Labels were already per module (`FieldLabels.Find(module, ...)`, one dictionary file per module).
+- **CLI sign-in message** (`OdbcReadGuard.SignInFirst`, `DoctorCommand`, README): signing in inside Lacerte doesn't count either; `map-diff record` and `compare` read only snapshot files and need no sign-in.
+- **Findings doc** (`docs/plans/phase-b-b2-findings.md`): the misprinted and missing sheet codes, a section on Series per module, KY S corp screen 100, the sign-in note.
+- **Tests:** `Cli/Round20Tests.cs` (bookkeeping reason in Individual and in 1120-S, `line-usage` Series 95 by module, the sign-in message).
+- **Not verified (no Lacerte here):** none of it live. Not checked: whether `snapshot` then refused with the two leftover Sign In windows open (the round-13 pre-check refuses while any is open; `login` waits on them instead).
+- **Next:**
+  1. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 19) on the PC, between chains. Round 20's changes ride with the next release; nothing in them is needed on the PC first.
+  2. Ship the PC's `individual.json` (none using `decimal` in v0.2.29 itself), then decide the B4 entry properties.
+
+### Verify Before Continuing (round 20)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2871 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-16, round 19) — the PC's B2 update: the dictionary at 13,000 entries, `decimal`, `snapshot` refuses an open client, `--expect-file`, the dictionary tool pages (not released yet; next is v0.2.29)
 
 - **v0.2.28 was released** (tag `v0.2.28` on f70fc3e). The PC went far past run 1's "screens 1–2": every hand-entry field on the 2025 personal screens is typed into ZZTEST3; the PC's `individual.json` holds 6,630 entries with about 6,300 more queued (about 12 s per row). 8 rows failed (6 Sch A rates: no `decimal`; 2 W-2 rows: refusal text not sent). The operator pasted the update; nothing from it is in this repo except as written up below.

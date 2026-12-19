@@ -1270,3 +1270,31 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 **Compatibility:** `update` runs the installed CLI, whose loader rejects an unknown data type. So the release that adds `decimal` (v0.2.29) must not ship an entry using it. The PC's file has none until it records with v0.2.29; the next update is run by v0.2.29's CLI.
 
 **Unverified (no Lacerte here):** the lock file's name for every client (only `ZZTEST3.IL5` has been seen), and that the 12 s per row was the parse (the PC's next rows will show it).
+
+## 2026-12-17 — Round 20: rules learned on Individual returns are named as such in other modules
+
+**Context:** the PC's second B2 note: Series 71 is Schedule K-2 in 1120-S but 1040-NR in Individual, and 2300, 2600, 6900 and 7900 differ too. Two CLI rules keyed on Series and Code alone came from Individual returns: `map-diff compare` leaves out Lacerte's bookkeeping rows (95:799/798 and two Series 1 codes), and `line-usage` left out all of Series 95.
+
+**Chosen:**
+- **`compare` still leaves those rows out in every module, but outside Individual the reason says the rule was seen on Individual returns and to report the row if it was typed.** A row left out wrongly makes `record` refuse (nothing changed) and the reason names it, so it can't map the wrong cell. Not leaving them out in other modules would make every 1120-S pair show a save counter as a change.
+- **`line-usage` leaves out all of Series 95 only in Individual**; elsewhere only the four counter and checksum rows. Counting a bookkeeping row as used is visible in the report; hiding a real form's rows is not.
+
+**Rejected:** a per-module table of bookkeeping rows: nothing has been seen outside Individual yet, so there is nothing to put in it.
+
+**Unverified (no Lacerte here):** whether 95:799/798 are bookkeeping in 1120-S too.
+
+## 2026-12-18 — Round 21: a detail row is Lacerte's copy of a cell only in the copy range
+
+**Context:** the PC's note from Estate, Exempt and Fiduciary: `map-diff record --code` refused typed rows as "a row Lacerte changes by itself (Lacerte's copy of …)". Round 7's rule took any added or changed row whose description was one changed cell's new text for that cell's copy. A changed DATA2 `C2_5` = "OH" therefore claimed every typed state field holding "OH" (5100:817, 4600:90 Suffix 1000); 12 fields in three modules were refused. The note asked for copies by Series and Code only (Series 1 / 2, Code 1000000000 or more), or an override such as `--not-a-copy`.
+
+**Chosen:**
+- **A row can be a copy only in Series 1 or 2 with a Code of 1000000000 or more** (`MapDiff.IsCopyRow`). Inside that range the two round-7 matches stay: Series 1 with the cell's code (`C1_n` → 1000100000 + n), or the same text as exactly one changed cell (for cells with no known code rule: G columns, DATA2). Outside it a row is a field of its own, whatever it holds.
+- **When a cell and typed rows hold `--expect`, the refusal names both ways out:** `--code` for the row, `--ignore <series>:<code>` when the cell's field was the entry. Before, a single-entry pair like that recorded the cell without asking.
+- **`--expect --`:** `Program.KeepDoubleDashValues` joins a bare `--` to the free-text option before it (`--expect=--`; also `--label`, `--screen`, `--concept`, `--notes`, `--line`). System.CommandLine reads a bare `--` as the end of the options. Anywhere else `--` keeps that meaning.
+
+**Rejected:**
+- `--not-a-copy`: with the range rule nothing is left for it to override, and it would be one more flag the PC has to know when to pass.
+- Dropping every changed row in the copy range, owner or not: with a table that couldn't be read (`--allow-read-errors`) it would hide the only sign of a change.
+- Tying Series 2 to DATA2 cells by a code formula: only `C1_n` → 1000100000 + n has been seen.
+
+**Unverified (no Lacerte here):** that every copy Lacerte makes is in Series 1 or 2 with such a Code (from the PC's note); a copy elsewhere now shows as a second change, and `record` asks which. The 12 refused fields were not re-recorded here (the PC has the snapshot pairs).
