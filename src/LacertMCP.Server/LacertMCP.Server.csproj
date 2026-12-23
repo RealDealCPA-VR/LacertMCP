@@ -23,9 +23,11 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
-    <!-- System.Text.Json on net48 ships via NuGet; 10.0.7 matches the floor
-         ModelContextProtocol.Core 1.4.0 requires (still targets net462+). -->
-    <PackageReference Include="System.Text.Json" Version="10.0.7" />
+    <!-- System.Text.Json on net48 ships via NuGet (still targets net462+).
+         ModelContextProtocol.Core 1.4.0 needs 10.0.7 or later; 10.0.16 is the first
+         with the fixes for CVE-2026-128145 and CVE-2026-136570. Keep the
+         FieldAccessDumper's version the same. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

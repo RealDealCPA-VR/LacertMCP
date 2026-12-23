@@ -1,10 +1,10 @@
-# Resume prompt for the agent on the Lacerte PC (round 22: v0.2.30, after B2)
+# Resume prompt for the agent on the Lacerte PC (round 23: v0.2.31, after B2)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Thank you for finishing B2: 58,665 rows over nine modules. All three issues you reported are fixed in v0.2.30. I'm the operator and I'm at the keyboard.
+Thank you for finishing B2: 58,665 rows over nine modules. All three issues you reported are fixed. The release to install is v0.2.31. I'm the operator and I'm at the keyboard.
 
 **What's new since your v0.2.28:**
 - **Typed rows are no longer taken for "Lacerte's copy".** A detail row counts as a copy of a table cell only in Series 1 or 2 with a Code of 1000000000 or more. The same text alone doesn't count anywhere else.
@@ -12,6 +12,7 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
 - **`map-diff record-batch`** records many rows in one call and writes the dictionary once. Here, 500 rows into 13,000 entries took under a second. A row may name its own snapshot pair.
 - **`record` itself is much faster:** v0.2.28 compared every dictionary entry with every other one (twice per call), and searched the snapshots row by row.
 - From v0.2.29: `--data-type decimal` for numbers that aren't money (rates, fractions, exchange rates; `percent` is percentage points); `--expect-file` for a value with a line break; `snapshot` refuses while the client is open in Lacerte; `lacerte_field_dictionary` returns 100 entries at a time (`limit`, `offset`, `hasMore`, `nextOffset`).
+- **v0.2.31 replaces one library** (`System.Text.Json`, two security fixes). Nothing about recording changes with it, but it has not run next to a real Lacerte yet, so step 1 ends with one live read.
 
 **Rules.** The Phase A and Phase B briefs' rules still apply: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-b-brief.md>. In short: test clients only, no real client data in the report, never the approval PIN or my Intuit password, never write, move or delete Lacerte's files (lock files included), live detail writes stay off, don't commit or push, and stop at every OPERATOR step.
 
@@ -19,8 +20,10 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
 
 1. **Update.** Make sure no recording is running.
    - Copy the nine installed dictionary files to a new, dated backup folder, and record each module's entry count.
-   - `lacerte-mcp update` (expected "Updated v0.2.28 -> v0.2.30"). The update is run by the installed v0.2.28 CLI, whose merge still has the slow parse. With nine large files it can sit for 10 minutes or more after "Backing up current install". That is expected; don't interrupt it.
+   - `lacerte-mcp update` (expected "Updated v0.2.28 -> v0.2.31"). The update is run by the installed v0.2.28 CLI, whose merge still has the slow parse. With nine large files it can sit for 10 minutes or more after "Backing up current install". That is expected; don't interrupt it.
    - Record the output in full. Then check that every module's count is the same as before, and that no `*.this-pc-conflicts.json.txt` file appeared. If a count differs, stop and tell me; don't record anything on top.
+   - `lacerte-mcp doctor`: record the "Always-on server" row and any row that isn't green. If the row says the server isn't answering, stop and send me the row.
+   - One live read: call `lacerte_client_read` with ZZTEST3's client number. If a tool or `doctor` says a sign-in is needed, that is an OPERATOR step. Record PASS, or the full error.
 
 2. **Record the 38 refused rows again,** from your saved specs in `phaseB-work`, with `record-batch`: one batch per module (Estate 1, Benefit 3, Fiduciary 9, Exempt 25). Start with Estate.
    - The rows file is a JSON array with one object per row. The keys are `record`'s options: `id`, `concept`, `form`, `line`, `dataType`, `notes`, `screen`, `label`, `maxLength`, `expect`, `code`, `prefix`, `suffix`, and `before` / `after` for the row's own snapshot pair. From a tab-separated table with those column names:
@@ -62,9 +65,9 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
    - Tell me the folder of the nine files and each file's size. I'll copy them from this PC to ship them in a release.
    - Keep the snapshots of the test clients on this PC until the answers to step 5 are used. Don't send them.
 
-**Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.30), <date>`, with:
+**Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.31), <date>`, with:
 - each step: PASS, DIFFERENT (what differed) or NOT RUN (why);
-- the update output and the nine entry counts before and after;
+- the update output, the nine entry counts before and after, the "Always-on server" row and the live read;
 - each batch's output and time;
 - every row that was refused, with its full message;
 - the answers to step 5.

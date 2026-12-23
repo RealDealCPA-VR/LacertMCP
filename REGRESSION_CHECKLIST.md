@@ -7,6 +7,7 @@ Run before declaring any task complete. Catches silent breakage in adjacent code
 - [ ] `& "$env:USERPROFILE\.dotnet\dotnet.exe" build C:/Users/VR/Projects/LacertMCP/LacertMCP.sln -c Debug -p:Platform=x64` reports **0 warnings, 0 errors**.
 - [ ] System-wide `dotnet` is runtime-only on this box — the user-local SDK at `$env:USERPROFILE\.dotnet` is the only one that can build the solution.
 - [ ] No new C# warnings/errors in unrelated projects (`LacertMCP.Server`, `LacertMCP.Cli`, `LacertMCP.FieldAccessDumper`, `LacertMCP.Tests`).
+- [ ] Before a release: `& "$env:USERPROFILE\.dotnet\dotnet.exe" list C:/Users/VR/Projects/LacertMCP/LacertMCP.sln package --vulnerable --include-transitive` reports no vulnerable packages. (A local build can stay silent about a new advisory: NuGet checks only when it really restores.)
 
 ## Tests
 
@@ -220,9 +221,13 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-23 live items (v0.2.31; run on the Lacerte PC)
+
+- [ ] After the update, the server comes back up (`lacerte-mcp doctor`, "Always-on server" row) and one live client read works: the first live run with `System.Text.Json` 10.0.16.
+
 ### Round-22 live items (v0.2.30; run on the Lacerte PC)
 
-Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 22).
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 23).
 
 - [ ] The update from v0.2.28 keeps every module's entry count (nine files, 58,665 entries in all) and leaves no `*.this-pc-conflicts.json.txt`.
 - [ ] `map-diff record-batch` records a real pair's rows in one call; the module's count goes up by exactly "added", and the same file run again says 0 added.

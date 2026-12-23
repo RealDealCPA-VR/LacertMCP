@@ -1317,3 +1317,19 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **A lock between two recorders of one module:** the PC has not reported lost rows, and a batch leaves little reason to run two at once. The README says not to.
 
 **Unverified (no Lacerte here):** the time with the PC's own snapshots.
+
+## 2026-12-23 — Round 23: System.Text.Json 10.0.16, ahead of the MCP SDK's floor
+
+**Context:** the v0.2.30 release build warned (NU1903) that `System.Text.Json` 10.0.7 has two high-severity denial-of-service advisories: CVE-2026-128145 (crafted JSON uses excessive CPU) and CVE-2026-136570 (unbounded caching of property names uses up memory). Both affect 10.0.0-10.0.15. 10.0.7 was the floor `ModelContextProtocol.Core` 1.4.0 sets (2026-06-11 entry).
+
+**Chosen:**
+- **Pin 10.0.16 in the Server and the FieldAccessDumper;** the CLI and the tests get it through the Server. The server reads JSON from its clients, over stdio and from the devices allowed through Tailscale.
+- **Only this package** (and the three it requires: `System.Text.Encodings.Web`, `System.IO.Pipelines`, `Microsoft.Bcl.AsyncInterfaces`). The other 10.0.7 packages have no known advisory (`dotnet list package --vulnerable --include-transitive`).
+
+**Rejected:** a newer MCP SDK in the same change, only to raise its floor: more behavior to re-check for the same fix.
+
+**Worth remembering:**
+- **A local build can hide an advisory.** NuGet checks only when it really restores; an up-to-date restore repeats the saved result. Local builds showed 0 warnings on 10.0.7 until `restore --force`. CI and Release restore from scratch and do warn, but don't fail.
+- **A package bump changes the binding redirects, and `update` runs the old CLI with the old ones.** An assembly the old CLI first needs after the swap would fail to load. Today it has loaded all four before the swap (parsing the release's JSON, merging the dictionary). Rehearse an old-to-new update when a package the CLI uses changes version.
+
+**Unverified (no Lacerte here):** live mode with the new DLLs.

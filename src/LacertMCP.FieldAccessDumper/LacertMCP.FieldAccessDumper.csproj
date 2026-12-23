@@ -21,8 +21,8 @@
 
   <ItemGroup>
     <!-- System.Text.Json on net48 ships via this PackageReference.
-         10.0.7 matches the Server's transitive floor (MCP SDK 1.4.0). -->
-    <PackageReference Include="System.Text.Json" Version="10.0.7" />
+         Same version as the Server's (see the comment there). -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
 </Project>

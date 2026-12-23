@@ -2,7 +2,7 @@
 
 A local Windows MCP server that exposes Intuit Lacerte tax software (TY18+) as tools an LLM can call. Wraps the Lacerte SDK (`LacerteSDK.Access` COM/.NET + `LacerteDSII` ODBC) over JSON-RPC/stdio.
 
-**Status:** v0.2.30 (Phase B mapping: many rows recorded in one call) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
+**Status:** v0.2.31 (Phase B mapping: many rows recorded in one call; System.Text.Json security update) — simulation fully tested; **live mode is wired end-to-end, and most of it is not yet verified on a real Lacerte install**: the office-PC runs have started (see HANDOFF.md). Live SDK client creates are off by default (`LACERTE_ALLOW_SDK_CREATE`). Live reads go through the Lacerte ODBC driver; every field write is read back and reported `verified` only when the stored value matches (else 9022 WriteNotVerified). A field is written only when its Lacerte screen and label are recorded (9026), a value must fit the field (9027), and nothing is written while the client is open in Lacerte (9028).
 
 ## What this is
 

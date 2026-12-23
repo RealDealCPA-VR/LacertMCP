@@ -1,6 +1,26 @@
 # Handoff State
 
-## Last Session Summary (2026-12-23, round 22) — the PC's B2 report: `map-diff record-batch`, a linear compare (not released; rides with v0.2.30)
+## Last Session Summary (2026-12-23, round 23) — v0.2.30 released; System.Text.Json 10.0.16 (this is v0.2.31)
+
+- **v0.2.30 was released** (tag `v0.2.30` on 5c53ba8, rounds 20-22). The Release workflow and CI passed; `LacertMCP-v0.2.30.zip` is the latest release.
+- **`System.Text.Json` 10.0.7 → 10.0.16** (`LacertMCP.Server.csproj`, `LacertMCP.FieldAccessDumper.csproj`). 10.0.7 has two high-severity denial-of-service advisories (GHSA-jhxf-6qff-p2jg / CVE-2026-128145, GHSA-mr7c-36pq-2g89 / CVE-2026-136570), published 2026-12-10 and 12-11; v0.2.29 and v0.2.30 ship it. It brings `System.Text.Encodings.Web`, `System.IO.Pipelines` and `Microsoft.Bcl.AsyncInterfaces` to 10.0.16. No code changed.
+- **The update was rehearsed,** because the binding redirects in the `.exe.config` files change and `update` runs the old CLI. The old CLI's updater (v0.2.28 and v0.2.30, each from its own install folder) installed a zip made by `scripts/release.ps1`: all four changed DLLs were loaded before the swap and nothing was loaded after it, the recorded dictionary entries were kept, and the simulated `--http` server came back up. GitHub and the Startup launcher were stand-ins.
+- **Old against new over stdio (simulation):** same 54 tool definitions, same answers for reads, a create and refusals except call ids, times and the version; same `/healthz` rows; same `tools --json` and `map-diff compare` output.
+- **Docs:** DECISIONS round 23, REGRESSION_CHECKLIST (Build: forced restore for advisories; "Round-23 live items"), Todo, README status v0.2.31, PC prompt round 23 (round 22's, with v0.2.31 as the target and a `doctor` check and one live read after the update).
+- **Not verified (no Lacerte here):** the new DLLs in live mode, next to the Lacerte SDK.
+- **Next:**
+  1. Tag `v0.2.31` on the round-23 commit (the operator gave the go-ahead). Check that the Release workflow and CI passed, then tick it in `Todo.md`.
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 23) on the PC, which goes from v0.2.28 straight to v0.2.31.
+  3. Ship the PC's nine dictionaries, then decide the B4 entry properties.
+
+### Verify Before Continuing (round 23)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] `"$USERPROFILE/.dotnet/dotnet.exe" list LacertMCP.sln package --vulnerable --include-transitive` → no vulnerable packages in any of the four projects.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2911 passed, 11 skipped, 0 failed.
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
+## Last Session Summary (2026-12-23, round 22) — the PC's B2 report: `map-diff record-batch`, a linear compare (released in v0.2.30)
 
 - **The PC's report** (the operator pasted it): Stage B2 is complete, 58,665 entries over nine modules, recorded on **v0.2.28**. Three issues: (1) 38 typed rows refused as "Lacerte's copy"; (2) `--expect --`; (3) 45-170 rows an hour with one `record` call per row. **Issues 1 and 2 were already fixed in round 21** (c127b79), which is not released, and the PC never installed v0.2.29.
 - **`map-diff record-batch`** (new `Cli/Commands/MapDiffRecordBatch.cs`): `--rows <json>`, `--before` / `--after` (a row may name its own), `--ignore`, `--all-years`, `--replace`, `--allow-read-errors`, `--schema-dir`. Exit 0 / 2 (some refused) / 1 (nothing written).
@@ -933,7 +953,7 @@ New this round:
 
 - Use `$env:USERPROFILE\.dotnet\dotnet.exe`; the system-wide `dotnet` is runtime-only.
 - Binaries live under `bin/x64/<Config>/` (flattened; there is no `net48` folder). Stale pre-flatten copies may still sit in `bin/x64/Debug/net48/`, so don't run those.
-- **MCP SDK 1.4.0**; STJ is pinned at 10.0.7. Hosting.Abstractions 10.x runs `BackgroundService.ExecuteAsync` asynchronously.
+- **MCP SDK 1.4.0**; STJ is pinned at 10.0.16 (round 23). Hosting.Abstractions 10.x runs `BackgroundService.ExecuteAsync` asynchronously.
 - **Lock order in `LacerteSessionManager`:** `_simGate` (ReaderWriterLockSlim: exclusive for sim creates + dry-runs, shared for sim reads) → per-client write lock → `lock(list)`. Never take them in the reverse order, and never hold one across an `await` (the gate is thread-affine).
 - The session normalizes `clientNumber` (trim) and `stateAbbrev` (trim + upper-case) **before** the idempotency fingerprint and the dispatch. Tests and tools should not rely on raw spellings.
 - Live write paths now **throw** on non-Success. Callers still check `status == Success` defensively, but that branch is effectively sim/legacy-only.
