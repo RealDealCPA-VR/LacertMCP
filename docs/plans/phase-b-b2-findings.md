@@ -2,7 +2,14 @@
 
 From the PC's B2 update of 2026-12-16 (ZZTEST3, TY2025, v0.2.28). This file keeps the findings that change how the MCP must write a 1040, so Stage B4 (one test return end to end) is designed from them. Everything here comes from test-client values; no real client data.
 
-## Where the mapping stands (2026-12-16 20:50)
+## B2 finished (the PC's report of 2026-12-23, v0.2.28)
+
+- All nine modules' dictionaries are recorded on the PC with `map-diff record`: **58,665 entries**, 8-12 MB per large module, backups taken. They reach this repository only when the operator copies them here.
+- 38 rows were refused as "Lacerte's copy" (list under round 21 below) and are recorded again from the PC's saved specs (`phaseB-work`) after v0.2.30.
+- `1041.client.state_return` stays out on purpose: that row was a side effect of a test. Its `--expect --` was refused on v0.2.28 (fixed in round 21).
+- **Speed.** 45-170 rows an hour; the last 30,000 rows took about three days. Two causes, both paid on every `record`: v0.2.28's slow dictionary parse (fixed in v0.2.29, which the PC did not have yet), and a compare of the two snapshots that searched row by row (1.8 s here for 13,000 rows with 500 added; 0.06 s since round 22). `map-diff record-batch` (round 22) pays both once per pair and writes the file once: 500 rows into 13,000 entries take about 0.6 s here.
+
+## Where the mapping stood on 2026-12-16 20:50
 
 - Every hand-entry field on the 2025 personal-return screens has been typed into ZZTEST3 and has a recording table (about 170 tables). ID numbers (SSNs, EINs, account numbers and the like) are left for the operator.
 - The PC's installed `individual.json` holds **6,630 entries**. About 6,300 more rows are queued in background chains (about 12 s per row), so the file will hold about 13,000.
@@ -82,11 +89,14 @@ Other modules' facts: screen 100 (Manual Entry Forms) has no forms for a Kentuck
 
 On Estate, Exempt and Fiduciary returns `record --code` refused typed rows as "a row Lacerte changes by itself (Lacerte's copy of …)": a changed table cell (DATA2 `C2_5` = "OH") held the same text as the typed row (5100:817 Prefix 1, or 4600:90 Suffix 1000), and the same text alone made the row that cell's copy. Since round 21 a row is a copy only in Series 1 or 2 with a Code of 1000000000 or more. An `--expect` value of `--` is now read as the value.
 
-Fields to record again on the PC after the next release (same snapshot pairs, same commands):
+The PC's B2 report has the full list: 38 rows, among them Benefit's 8822-B countries (AL, DZ, AD against DATA1 `C1_14`, `C1_71` and `C1_37`). To record again on v0.2.30, from the same snapshot pairs:
 
-- Estate: `706.f8275.passthrough_state`.
-- Exempt: `990.misc.principal_officer`, `signing_officer_name`, `990.efile.business_rep_officer` and its title, `990.sch_r.exempt.domicile_state`.
-- Fiduciary: `seller_financing.state_1`, `int.payer_address.state`, `pension.payer_state`, `pension.efile_state`, the disposition `responsible_party_state`, `schh.sec_b.secondary.state`.
+- Fiduciary (9): `1041.misc.seller_financing.state_1`, `1041.int.payer_address.state`, `1041.pension.payer_state`, `1041.pension.efile_state`, `1041.disp.rp200920_responsible_party_state`, `1041.schh.sec_b.secondary.state`, `1041.elections.sec663b.beneficiary_name`, `1041.f2848.rep2_licensing_jurisdiction`, `1041.f2848.rep3_licensing_jurisdiction`.
+- Exempt (25): `990.misc.principal_officer`, `990.misc.signing_officer_name`, `990.efile.business_rep_officer`, `990.efile.business_rep_officer_title`, `990.sch_r.exempt.domicile_state`, `990.sch_r.pship.domicile_state`, `990.sch_n.asset.recipient_city`, `990.sch_b.exclusive.recipient_state`, `990.disp.disaster_revocation_state`, `990.f2439.ric_state`, `990.f2439.shareholder_state`, `990.f990pf.grant_application.state`, `990.f3468.city`, `990.f3468.lessee.city_1`, `990.sch_a.medical_research.hospital_city`, `990.elections.f990pf.borrowed_funds.lender1.foreign_country`, `990.ss4.state`, `990.ss4.state_incorporated`, `990.f8822b.old_mailing.city`, `990.f8822b.old_mailing.state`, `990.f5471.branch.foreign_country`, `990.f5471.sch_o.part2_sec_a.state`, `990.f5471.sch_e.treaty_country`, `990.f926.transferee.city`, `990.f8886t.other_party.state`.
+- Benefit (3): `5500.f8822b.old_mailing.country`, `5500.f8822b.new_mailing.country`, `5500.f8822b.new_business.country`.
+- Estate (1): `706.f8275.passthrough_state`.
+
+A row that is still refused as "Lacerte's copy" on v0.2.30 sits in Series 1 or 2 with a Code of 1000000000 or more; its Series and Code are needed to tighten the rule further.
 
 ## Hands-off notes for the brief
 

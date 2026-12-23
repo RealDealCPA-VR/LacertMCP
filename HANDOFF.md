@@ -1,5 +1,25 @@
 # Handoff State
 
+## Last Session Summary (2026-12-23, round 22) — the PC's B2 report: `map-diff record-batch`, a linear compare (not released; rides with v0.2.30)
+
+- **The PC's report** (the operator pasted it): Stage B2 is complete, 58,665 entries over nine modules, recorded on **v0.2.28**. Three issues: (1) 38 typed rows refused as "Lacerte's copy"; (2) `--expect --`; (3) 45-170 rows an hour with one `record` call per row. **Issues 1 and 2 were already fixed in round 21** (c127b79), which is not released, and the PC never installed v0.2.29.
+- **`map-diff record-batch`** (new `Cli/Commands/MapDiffRecordBatch.cs`): `--rows <json>`, `--before` / `--after` (a row may name its own), `--ignore`, `--all-years`, `--replace`, `--allow-read-errors`, `--schema-dir`. Exit 0 / 2 (some refused) / 1 (nothing written).
+- **`RunRecord` split** (`MapDiffCommand.cs`, now partial): `SnapshotPair` (loads and checks a pair once, keeps its compare per ignore set), `BuildEntry` (every check), `DictionaryEdit` (open, upsert by index, save once), `WriteRecorded` (the printout). `record`'s behavior and texts are unchanged.
+- **Linear compare** (`MapDiff.CompareDetails` / `Unmatched`): 13,000 rows with 500 added took 1.8 s, now 0.06 s.
+- **Docs:** dictionary README (batch format), README (status v0.2.30, CLI row), manual, Phase B brief, findings (B2 finished, the 38 rows), DECISIONS round 22, REGRESSION_CHECKLIST "Round-22 live items", Todo, PC prompt round 22 (replaces round 19's, whose open items it carries).
+- **Tests:** `Cli/Round22Tests.cs` (a batch writes the same file as one `record` per row, in one write; refusals; own pairs; module mix; rows-file mistakes; PowerShell's output; 500 rows into 13,000 entries) and `Cli/MapDiffLargePairTests.cs`. The built exe was also run on made-up snapshots with a rows file from Windows PowerShell.
+- **Not verified (no Lacerte here):** the time with the PC's own snapshots, and whether all 38 rows now record.
+- **Next:**
+  1. Commit, then release v0.2.30 (rounds 20-22) on the operator's go-ahead. The two root report/brief files stay untracked.
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 22) on the PC.
+  3. Ship the PC's nine dictionaries, then decide the B4 entry properties.
+
+### Verify Before Continuing (round 22)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2911 passed, 11 skipped, 0 failed (two runs).
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-18, round 21) — `map-diff record`: a typed row is no longer taken for Lacerte's copy of a table cell; `--expect --` (not released; rides with v0.2.30)
 
 - **The PC's note** (Estate, Exempt, Fiduciary; the operator pasted it): `record --code` refused typed rows as "a row Lacerte changes by itself (Lacerte's copy of …)" whenever a changed table cell held the same text (DATA2 `C2_5` = "OH" against 5100:817 Prefix 1 and 4600:90 Suffix 1000). 12 fields were refused. Minor: an `--expect` value of `--` was parsed as a flag.

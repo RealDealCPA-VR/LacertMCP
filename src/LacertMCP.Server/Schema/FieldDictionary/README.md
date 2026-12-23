@@ -124,6 +124,30 @@ When it still refuses, it lists what is left and the `--ignore` values that woul
 
 **A value that looks like an option.** `--expect --` works since v0.2.30 (before, `--` ended the options and the ones after it were refused). For a value spelled like one of `record`'s options, join it with `=`: `--expect=--label`. `--expect-file` takes any value.
 
+**Many rows at once: `record-batch` (since v0.2.30).** When a pair holds many typed values, put one object per mapping in a JSON file and record them in one call:
+
+```
+lacerte-mcp map-diff record-batch --rows rows.json --before before.json --after after.json
+```
+
+```json
+[
+  { "id": "1040.int.amount", "concept": "1099-INT box 1 interest income", "form": "1099-INT", "line": "1", "code": "12:1",
+    "expect": "100101", "screen": "11 - Interest Income", "label": "Interest income", "dataType": "amount" }
+]
+```
+
+- The keys are `record`'s options: `id`, `concept`, `form`, `line`, `dataType`, `notes`, `screen`, `label`, `maxLength`, `expect`, `expectFile`, `code`, `prefix`, `suffix`, `ignore`, `before`, `after`. A row's own `before` / `after` replace the ones on the command line, so one batch can cover several pairs (keep a pair's rows together: each pair is loaded once). `--ignore`, `--all-years`, `--replace`, `--allow-read-errors` and `--schema-dir` apply to every row.
+- Every row passes the checks `record` makes, and the file comes out as if `record` had run once per row, in order. A refused row is listed with its number, id and reason, and the others are written. Fix the refused rows and run the same file again: the recorded ones are only updated.
+- The dictionary is read and written once. If that write fails, nothing is recorded.
+- A mistake in the rows file itself (an unknown or repeated key, a `suffix` that isn't a whole number, not UTF-8) stops the batch before anything is recorded.
+- One batch writes one module's dictionary. Don't run two `record` or `record-batch` calls on one module at the same time: the one that finishes last replaces the other's file.
+- From a tab-separated table with the keys as column names, in PowerShell:
+
+  ```powershell
+  Import-Csv table.tsv -Delimiter "`t" -Encoding UTF8 | ConvertTo-Json | Set-Content rows.json -Encoding utf8
+  ```
+
 Other rules:
 
 - **Unreadable tables.** `record` also refuses when a table could not be read in either snapshot. A change there would be invisible, so a coincidental change elsewhere could be recorded instead. If that table really doesn't exist for the client, override with `--allow-read-errors`, which requires `--expect`.

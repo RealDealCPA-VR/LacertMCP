@@ -1298,3 +1298,22 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - Tying Series 2 to DATA2 cells by a code formula: only `C1_n` → 1000100000 + n has been seen.
 
 **Unverified (no Lacerte here):** that every copy Lacerte makes is in Series 1 or 2 with such a Code (from the PC's note); a copy elsewhere now shows as a second change, and `record` asks which. The 12 refused fields were not re-recorded here (the PC has the snapshot pairs).
+
+## 2026-12-23 — Round 22: `map-diff record-batch`; comparing two snapshots is linear
+
+**Context:** the PC finished B2 on v0.2.28: 58,665 rows over nine modules, one `record` call per row, 45-170 rows an hour (about three days for the last 30,000). Each call reread both snapshots, compared them, and read and rewrote an 8-12 MB dictionary. The PC asked for a batch that records many rows from one pair and writes once.
+
+**Chosen:**
+- **A separate command, `record-batch --rows <json>`.** Its rows use `record`'s option names as keys, and both commands go through one check (`BuildEntry`) and one edit of the file (`DictionaryEdit`), so a batch can't accept what `record` refuses. A test compares the two outputs byte for byte.
+- **Refused rows don't stop the others** (exit 2; 1 when nothing was written). That is what the PC's chains did row by row, and running the same file again is safe. A mistake in the rows file itself records nothing: a misspelled `suffix` left out silently could pick another row.
+- **A row may name its own snapshot pair.** The 38 rows to record again come from many pairs. One batch still writes one module's file.
+- **The dictionary is read after every row is checked,** so the time between reading and replacing the file stays about as short as `record`'s.
+- **The compare counts rows by key** instead of searching the list for each one: 1.8 s → 0.06 s for 13,000 rows with 500 added. `record` and `compare` gain it too.
+
+**Rejected:**
+- **`--batch` on `record`:** `--id`, `--concept`, `--form` and the pair are required there; making them optional would weaken the single form's checks.
+- **CSV or TSV input:** values with line breaks, quotes and leading zeros each need rules of their own. PowerShell turns a table into JSON in one line (dictionary README).
+- **All or nothing:** one stale row would hold back hundreds of good ones, with no gain in safety, since each row is proven on its own.
+- **A lock between two recorders of one module:** the PC has not reported lost rows, and a batch leaves little reason to run two at once. The README says not to.
+
+**Unverified (no Lacerte here):** the time with the PC's own snapshots.

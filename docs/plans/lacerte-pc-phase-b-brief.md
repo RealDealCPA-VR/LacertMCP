@@ -8,7 +8,7 @@ The roadmap is `docs/plans/ai-preparation-roadmap.md` (Phase B). The first retur
 
 - **Mapping** is most of the work. The MCP writes only lines in its field dictionary, and each entry is recorded on this PC: type a value on a test client, diff the data before and after, record which row changed. Today four 1040 lines are mapped: taxpayer first name and W-2 boxes 1, 3 and 5.
 - **The exit** (roadmap): at least 90% of the input lines on last year's returns have a verified mapping, and one return is prepared, approved and committed end to end. `lacerte-mcp line-usage` measures the first part.
-- **Mapping goes by screen**: one snapshot pair per Lacerte screen, with every field on it typed once, then one `map-diff record` per field.
+- **Mapping goes by screen**: one snapshot pair per Lacerte screen, with every field on it typed once, then one `map-diff record-batch` for the pair (since v0.2.30; before, one `record` per field).
 
 ## Rules
 
@@ -65,7 +65,7 @@ For each screen in the order below, as the B1 list adjusts it (screens holding t
 
    For each field, OPERATOR presses F1 and notes the screen and code Lacerte's Help shows. Use the screen's **Add** button for a new form instance (not Ctrl+A). OPERATOR closes the client.
 3. Snapshot `after.json`, then `map-diff compare --before before.json --after after.json`. Record the full output (test data). Note the Series the screen's rows went to.
-4. One `map-diff record` per field. Use `--expect` for the value typed, `--code <series>:<code>` with the code F1 showed, and `--screen` and `--label` exactly as Lacerte shows them. Add `--data-type text|date|integer|bool|percent|decimal` and `--max-length` for a non-amount field (`percent` is percentage points, 23 for 23%; `decimal` is any other number that isn't money, such as an exchange rate or a rate Lacerte stores as a fraction, with `--notes` saying which). For a value with a line break, put it in a file and pass `--expect-file <file>` instead of `--expect`. For example:
+4. One `map-diff record-batch` for the pair (v0.2.30 or later), with one row per field; `Schema/FieldDictionary/README.md` has the file's format. Or one `map-diff record` per field; the row keys and the options mean the same. Use `--expect` for the value typed, `--code <series>:<code>` with the code F1 showed, and `--screen` and `--label` exactly as Lacerte shows them. Add `--data-type text|date|integer|bool|percent|decimal` and `--max-length` for a non-amount field (`percent` is percentage points, 23 for 23%; `decimal` is any other number that isn't money, such as an exchange rate or a rate Lacerte stores as a fraction, with `--notes` saying which). For a value with a line break, put it in a file and pass `--expect-file <file>` instead of `--expect`. For example:
 
    ```powershell
    & "$env:LOCALAPPDATA\LacertMCP\cli\lacerte-mcp.exe" map-diff record --before before.json --after after.json --id 1040.int.amount --concept "1099-INT box 1 interest income" --form 1099-INT --line 1 --expect 100101 --code <series>:<code> --screen "<screen title>" --label "<field label>"

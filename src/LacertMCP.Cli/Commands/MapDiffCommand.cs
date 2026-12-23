@@ -16,7 +16,7 @@ using LacertMCP.Server.Schema;
 namespace LacertMCP.Cli.Commands
 {
     /// <summary>
-    /// <c>lacerte-mcp map-diff {snapshot | compare | record}</c> — FP-3 tooling for
+    /// <c>lacerte-mcp map-diff {snapshot | compare | record | record-batch}</c> — FP-3 tooling for
     /// building the field dictionary (<c>Schema/FieldDictionary/&lt;module&gt;.json</c>)
     /// on the Lacerte PC.
     ///
@@ -28,7 +28,7 @@ namespace LacertMCP.Cli.Commands
     /// detail row, so a mapping is never ambiguous.
     /// </para>
     /// </summary>
-    public static class MapDiffCommand
+    public static partial class MapDiffCommand
     {
         public static Command Build()
         {
@@ -38,6 +38,7 @@ namespace LacertMCP.Cli.Commands
             cmd.AddCommand(BuildSnapshotCommand());
             cmd.AddCommand(BuildCompareCommand());
             cmd.AddCommand(BuildRecordCommand());
+            cmd.AddCommand(BuildRecordBatchCommand());
             return cmd;
         }
 
@@ -263,7 +264,7 @@ namespace LacertMCP.Cli.Commands
             var c = new Command("record",
                 "Record the single change between two snapshots as a field-dictionary entry. Refuses unless, after leaving out " +
                 "what Lacerte changes by itself, the diff is exactly one changed field cell or one added/changed detail row, " +
-                "or --code picks the detail row you typed the value in.");
+                "or --code picks the detail row you typed the value in. For many values typed between the two snapshots, use record-batch.");
             var beforeOpt = new Option<string>("--before", "Snapshot taken before entering the value.") { IsRequired = true };
             var afterOpt = new Option<string>("--after", "Snapshot taken after entering the value.") { IsRequired = true };
             var idOpt = new Option<string>("--id", "Stable entry id, e.g. 1120.gross_receipts.") { IsRequired = true };
@@ -389,20 +390,90 @@ namespace LacertMCP.Cli.Commands
                 WriteBadIgnore(bad, stderr);
                 return 1;
             }
-            if (!TryLoadPair(o.BeforePath, o.AfterPath, stderr, out var before, out var after)) return 1;
-            var b = before!;
-            var a = after!;
+            var pair = SnapshotPair.Load(o.BeforePath, o.AfterPath, stderr);
+            if (pair == null) return 1;
+            var built = BuildEntry(o, pair, stdout, stderr, brief: false);
+            if (built == null) return 1;
 
-            // Both snapshots must describe the same client the same way.
-            if (b.Module != a.Module || b.TaxYear != a.TaxYear
-                || !string.Equals(b.Client, a.Client, StringComparison.OrdinalIgnoreCase)
-                || b.TableForm != a.TableForm)
+            var edit = DictionaryEdit.Open(pair.Module, o.SchemaDir, o.ExeDir, stderr);
+            if (edit == null) return 1;
+            var up = edit.Upsert(built.Entry, o.Replace, pair.TaxYear, stderr);
+            if (up == null || !edit.Save(stderr)) return 1;
+            WriteRecorded(built, up.Value.Entry, up.Value.Prior, edit, stdout);
+            return 0;
+        }
+
+        /// <summary>Round 22 — two snapshots of one client, loaded and checked once; the compare is kept per <c>--ignore</c> set.</summary>
+        internal sealed class SnapshotPair
+        {
+            private readonly Dictionary<string, SnapshotDiff> _diffs = new Dictionary<string, SnapshotDiff>(StringComparer.Ordinal);
+
+            private SnapshotPair(ClientSnapshot before, ClientSnapshot after)
             {
-                stderr.WriteLine("Refusing: the snapshots are not of the same client/module/year/table form " +
-                                 $"(before: {Describe(b)}; after: {Describe(a)}).");
-                return 1;
+                Before = before;
+                After = after;
             }
-            var module = b.Module[0];
+
+            public ClientSnapshot Before { get; }
+            public ClientSnapshot After { get; }
+            public char Module => Before.Module[0];
+            public int TaxYear => Before.TaxYear;
+
+            public SnapshotDiff Diff(IReadOnlyCollection<string> ignore)
+            {
+                var key = string.Join("\n", ignore.Select(t => (t ?? string.Empty).Trim().ToUpperInvariant()));
+                if (!_diffs.TryGetValue(key, out var diff)) _diffs[key] = diff = MapDiff.Compute(Before, After, ignore);
+                return diff;
+            }
+
+            /// <summary>Null (the reason on <paramref name="stderr"/>) when a file can't be read or the two aren't of the same client.</summary>
+            public static SnapshotPair? Load(string beforePath, string afterPath, TextWriter stderr)
+            {
+                if (!TryLoadPair(beforePath, afterPath, stderr, out var before, out var after)) return null;
+                var b = before!;
+                var a = after!;
+                // Both snapshots must describe the same client the same way.
+                if (b.Module != a.Module || b.TaxYear != a.TaxYear
+                    || !string.Equals(b.Client, a.Client, StringComparison.OrdinalIgnoreCase)
+                    || b.TableForm != a.TableForm)
+                {
+                    stderr.WriteLine("Refusing: the snapshots are not of the same client/module/year/table form " +
+                                     $"(before: {Describe(b)}; after: {Describe(a)}).");
+                    return null;
+                }
+                return new SnapshotPair(b, a);
+            }
+        }
+
+        /// <summary>A mapping that passed every check of <c>record</c>, not written yet.</summary>
+        internal sealed class BuiltEntry
+        {
+            public BuiltEntry(FieldDictionaryEntry entry, SnapshotDiff diff) { Entry = entry; Diff = diff; }
+            public FieldDictionaryEntry Entry { get; }
+            public SnapshotDiff Diff { get; }
+            public CellChange? Cell { get; set; }
+            public DetailChange? Detail { get; set; }
+            public DetailPick? Pick { get; set; }
+            public int? InstancePrefix { get; set; }
+            public string InferredNote { get; set; } = string.Empty;
+        }
+
+        /// <summary>
+        /// Every check of <c>record</c> on one mapping: the texts, then that the pair holds
+        /// one unambiguous change (or the one <c>--code</c> picks) with the expected value.
+        /// Null when refused, with the reason on <paramref name="stderr"/>. Round 22:
+        /// <c>record</c> and <c>record-batch</c> both go through here. <paramref name="brief"/>
+        /// leaves out the list of every change (a batch would repeat it for each refused row).
+        /// </summary>
+        internal static BuiltEntry? BuildEntry(RecordOptions o, SnapshotPair pair, TextWriter stdout, TextWriter stderr, bool brief)
+        {
+            var b = pair.Before;
+            var a = pair.After;
+            void ShowDiff(SnapshotDiff d)
+            {
+                if (brief) stderr.WriteLine("(`lacerte-mcp map-diff compare` on this pair lists every change.)");
+                else WriteDiff(d, stderr);
+            }
 
             // Round 19 — a value with a line break (a Ctrl+E heading) can't be passed
             // on one line of the PC's recording table: it comes from a file.
@@ -411,7 +482,7 @@ namespace LacertMCP.Cli.Commands
                 if (!string.IsNullOrWhiteSpace(o.Expect))
                 {
                     stderr.WriteLine("Pass --expect or --expect-file, not both.");
-                    return 1;
+                    return null;
                 }
                 try
                 {
@@ -420,12 +491,12 @@ namespace LacertMCP.Cli.Commands
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
                 {
                     stderr.WriteLine($"--expect-file {o.ExpectFile}: {ex.Message.Trim()}");
-                    return 1;
+                    return null;
                 }
                 if (string.IsNullOrWhiteSpace(o.Expect))
                 {
                     stderr.WriteLine($"--expect-file {o.ExpectFile} is empty: it must hold the value you entered in Lacerte.");
-                    return 1;
+                    return null;
                 }
             }
 
@@ -434,7 +505,7 @@ namespace LacertMCP.Cli.Commands
             if (string.IsNullOrWhiteSpace(o.Expect))
             {
                 stderr.WriteLine("--expect <the value you entered in Lacerte> is required, so a coincidental change can't be recorded as this mapping.");
-                return 1;
+                return null;
             }
 
             // Validate the entry text up front so a typo never costs a re-snapshot.
@@ -444,7 +515,7 @@ namespace LacertMCP.Cli.Commands
             if (id.Length == 0 || concept.Length == 0 || form.Length == 0)
             {
                 stderr.WriteLine("--id, --concept and --form must not be blank.");
-                return 1;
+                return null;
             }
             // Round 6 — where the value shows in Lacerte. A field is written only
             // when this is known, so the operator (and the agent) can find it.
@@ -454,12 +525,12 @@ namespace LacertMCP.Cli.Commands
             {
                 stderr.WriteLine("--screen \"<the Lacerte screen you entered the value on>\" and --label \"<the field's label on that screen>\" are required: " +
                                  "the MCP writes only fields whose Lacerte screen and label are recorded.");
-                return 1;
+                return null;
             }
             if (o.MaxLength.HasValue && (o.MaxLength.Value < 1 || o.MaxLength.Value > 4000))
             {
                 stderr.WriteLine($"--max-length must be 1..4000 (got {o.MaxLength}).");
-                return 1;
+                return null;
             }
             // Round 8 — which detail row, when one entry changed several (a W-2's
             // wages are copied into its Social Security and Medicare wages).
@@ -469,19 +540,19 @@ namespace LacertMCP.Cli.Commands
                 if (!DetailPick.TryParse(o.Code!, o.Prefix, o.Suffix, out pick))
                 {
                     stderr.WriteLine($"--code '{o.Code}' is not series:code (e.g. 11:3) or a code (e.g. 3).");
-                    return 1;
+                    return null;
                 }
             }
             else if (o.Prefix.HasValue || o.Suffix.HasValue)
             {
                 stderr.WriteLine("--prefix and --suffix only narrow --code; pass --code series:code as well.");
-                return 1;
+                return null;
             }
             string? dataType = string.IsNullOrWhiteSpace(o.DataType) ? null : o.DataType!.Trim().ToLowerInvariant();
             if (dataType != null && !FieldDictionaryLoader.DataTypes.Contains(dataType))
             {
                 stderr.WriteLine($"--data-type must be one of {string.Join(" | ", FieldDictionaryLoader.DataTypes)} (got '{o.DataType}').");
-                return 1;
+                return null;
             }
 
             var readErrors = b.ReadErrors.Keys.Union(a.ReadErrors.Keys).OrderBy(k => k, StringComparer.Ordinal).ToList();
@@ -497,20 +568,19 @@ namespace LacertMCP.Cli.Commands
                         if (a.ReadErrors.TryGetValue(k, out var e2)) stderr.WriteLine($"  after  {k}: {e2}");
                     }
                     stderr.WriteLine("Make sure the test client has those tables (e.g. a state / subclient row), re-snapshot, or pass --allow-read-errors with --expect.");
-                    return 1;
+                    return null;
                 }
                 if (string.IsNullOrWhiteSpace(o.Expect))
                 {
                     stderr.WriteLine("--allow-read-errors requires --expect <the value you entered>.");
-                    return 1;
+                    return null;
                 }
                 stdout.WriteLine("Warning: recording despite unreadable table(s): " + string.Join(", ", readErrors) + ".");
             }
 
-            var diff = MapDiff.Compute(b, a, o.Ignore);
+            var diff = pair.Diff(o.Ignore);
             CellChange? cell = null;
             DetailChange? detail = null;
-            List<string>? alsoChanged = null;
             if (pick != null)
             {
                 var candidates = diff.DetailAdded.Concat(diff.DetailChanged).Where(d => pick.Matches(d.After!)).ToList();
@@ -530,11 +600,10 @@ namespace LacertMCP.Cli.Commands
                         stderr.WriteLine($"Refusing: --code {pick} matches {candidates.Count} changed detail rows; name one (--code series:code, and --prefix / --suffix):");
                         foreach (var c in candidates) stderr.WriteLine("  " + DescribeDetail(c.After!));
                     }
-                    WriteDiff(diff, stderr);
-                    return 1;
+                    ShowDiff(diff);
+                    return null;
                 }
                 detail = candidates[0];
-                alsoChanged = DescribeOtherChanges(diff, detail);
             }
             else
             {
@@ -560,11 +629,11 @@ namespace LacertMCP.Cli.Commands
                     stderr.WriteLine(diff.Dropped.Count == 0
                         ? "Refusing: nothing changed between the snapshots. Enter ONE known value on ONE Lacerte input screen, close the client so Lacerte saves it, and snapshot again."
                         : "Refusing: only changes Lacerte makes by itself (or ones you left out) are in the diff, so there is nothing to record. Enter ONE known value on ONE Lacerte input screen, close the client so Lacerte saves it, and snapshot again.");
-                    if (diff.Dropped.Count > 0) WriteDiff(diff, stderr);
-                    return 1;
+                    if (diff.Dropped.Count > 0) ShowDiff(diff);
+                    return null;
                 }
                 stderr.WriteLine("Refusing: after leaving out Lacerte's own changes, the diff must contain exactly ONE changed field cell (with a non-blank new value) or ONE added/changed detail row, so the mapping is unambiguous. It contains:");
-                WriteDiff(diff, stderr);
+                ShowDiff(diff);
                 // Round 8 — one W-2 entry put the wages in codes 3, 5 and 7 and
                 // filled in others: the operator names the row with --code.
                 var picks = MapDiff.PickHints(diff, o.Expect!);
@@ -585,7 +654,7 @@ namespace LacertMCP.Cli.Commands
                                          "leave the detail row(s) out instead: " + string.Join(" ", picks.Select(x => "--ignore " + x)) + ".");
                     }
                 }
-                if (hints.Count > 0 && holders == 1 && picks.Count == 0)
+                if (hints.Count > 0 && holders == 1 && picks.Count == 0 && !(brief && hints.Count > 10))
                 {
                     stderr.WriteLine("If Lacerte changed the others by itself when you entered the value, run record again with: " + string.Join(" ", hints.Select(h => "--ignore " + h)));
                 }
@@ -593,7 +662,7 @@ namespace LacertMCP.Cli.Commands
                 {
                     stderr.WriteLine("Re-take the snapshots with only one value entered.");
                 }
-                return 1;
+                return null;
             }
 
             // Proof that the change IS the value the operator typed. For a detail
@@ -615,8 +684,8 @@ namespace LacertMCP.Cli.Commands
                     if (!amountChanged && !descriptionChanged)
                     {
                         stderr.WriteLine("Refusing: the changed detail row's amount and description are unchanged (only a column such as Source/TSJ changed), so it can't be the value you entered:");
-                        WriteDiff(diff, stderr);
-                        return 1;
+                        ShowDiff(diff);
+                        return null;
                     }
                     ok = (amountChanged && MapDiff.ValueMatches(afterRow.Amount, o.Expect!))
                          || (descriptionChanged && MapDiff.ValueMatches(afterRow.Description, o.Expect!));
@@ -626,8 +695,8 @@ namespace LacertMCP.Cli.Commands
                     stderr.WriteLine(pick != null
                         ? $"Refusing: the row --code {pick} picked does not hold the expected value '{o.Expect}' in a column that changed:"
                         : $"Refusing: the only change does not hold the expected value '{o.Expect}':");
-                    WriteDiff(diff, stderr);
-                    return 1;
+                    ShowDiff(diff);
+                    return null;
                 }
             }
 
@@ -644,7 +713,7 @@ namespace LacertMCP.Cli.Commands
                 if (cell.Table < 1 || cell.Table > 4)
                 {
                     stderr.WriteLine($"Refusing: DATA{cell.Table} is not an input table.");
-                    return 1;
+                    return null;
                 }
                 if (dataType == null)
                 {
@@ -662,7 +731,7 @@ namespace LacertMCP.Cli.Commands
                 if (width.HasValue && cell.New != null && cell.New.Length > width.Value)
                 {
                     stderr.WriteLine($"Refusing: the stored value '{cell.New}' is longer than the width {width} (check --max-length).");
-                    return 1;
+                    return null;
                 }
                 entry = new FieldDictionaryEntry(id, concept, form, line, FieldDictionaryLoader.KindField,
                     cell.Table, field, null, null, null, null,
@@ -677,7 +746,7 @@ namespace LacertMCP.Cli.Commands
                 if (!TryInt(row.Series, out var series) || !TryInt(row.Code, out var code))
                 {
                     stderr.WriteLine($"Refusing: the detail row's Series '{row.Series}' / Code '{row.Code}' are not integers.");
-                    return 1;
+                    return null;
                 }
                 // Round 9 — the Prefix is the form's instance number (W-2 #1 is
                 // Prefix 1, a second W-2 Prefix 2). Pinning the one typed made the
@@ -697,94 +766,167 @@ namespace LacertMCP.Cli.Commands
                     screen, label, o.MaxLength);
             }
 
-            // Resolve the dictionary file and upsert.
-            var (dir, describe) = ResolveDictionaryDir(o.SchemaDir, o.ExeDir);
-            if (!Directory.Exists(dir))
+            return new BuiltEntry(entry, diff)
             {
-                stderr.WriteLine($"Refusing: field-dictionary folder {dir} does not exist. Pass --schema-dir (e.g. the install's server folder, or src\\LacertMCP.Server\\Schema\\FieldDictionary).");
-                return 1;
-            }
-            var path = FieldDictionaryLoader.FilePathFor(module, dir)!;
-            var existing = new List<FieldDictionaryEntry>();
-            IReadOnlyList<string> unpinnedOnLoad = Array.Empty<string>();
-            if (File.Exists(path))
+                Cell = cell,
+                Detail = detail,
+                Pick = pick,
+                InstancePrefix = instancePrefix,
+                InferredNote = inferredNote,
+            };
+        }
+
+        /// <summary>
+        /// Round 22 — one module's dictionary file: read once, any number of entries added or
+        /// updated, written once. Indexed by id and by target, so a batch stays linear.
+        /// </summary>
+        internal sealed class DictionaryEdit
+        {
+            private readonly List<FieldDictionaryEntry> _entries = new List<FieldDictionaryEntry>();
+            private readonly Dictionary<string, FieldDictionaryEntry> _byId = new Dictionary<string, FieldDictionaryEntry>(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, List<FieldDictionaryEntry>> _byTarget = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
+
+            private DictionaryEdit(char module, string path, string describe)
             {
-                var parsed = FieldDictionaryLoader.ValidateFile(path, module, out var error);
-                if (parsed == null)
-                {
-                    stderr.WriteLine($"Refusing to write: {path} is invalid ({error}). Fix or restore it first (the server treats it as empty).");
-                    return 1;
-                }
-                existing.AddRange(parsed.Entries);
-                unpinnedOnLoad = parsed.UnpinnedOnLoad;
+                Module = module;
+                Path = path;
+                Describe = describe;
             }
 
-            var prior = existing.FirstOrDefault(e => string.Equals(e.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
-            if (prior != null)
+            public char Module { get; }
+            public string Path { get; }
+            /// <summary>The folder, and why it was picked.</summary>
+            public string Describe { get; }
+            public int Count => _entries.Count;
+            public IReadOnlyList<string> UnpinnedOnLoad { get; private set; } = Array.Empty<string>();
+
+            public static DictionaryEdit? Open(char module, string? schemaDir, string exeDir, TextWriter stderr)
             {
-                if ((prior.TargetKey == entry.TargetKey || entry.IsUnpinnedFormOf(prior)) && !o.Replace)
+                var (dir, describe) = ResolveDictionaryDir(schemaDir, exeDir);
+                if (!Directory.Exists(dir))
                 {
-                    // Same mapping re-verified (e.g. for another year): widen the years.
-                    // Round 9: an entry recorded before v0.2.19 kept the Prefix of the
-                    // instance typed; recording it again drops it (same mapping).
-                    var merged = prior.TaxYears.Count == 0 || entry.TaxYears.Count == 0
-                        ? Array.Empty<int>()
-                        : prior.TaxYears.Union(entry.TaxYears).OrderBy(y => y).ToArray();
-                    entry = new FieldDictionaryEntry(entry.Id, entry.Concept, entry.Form, entry.Line, entry.Kind,
-                        entry.Table, entry.Field, entry.Series, entry.Code, entry.Prefix, entry.Suffix,
-                        entry.NeedsSubclient, entry.NeedsState, entry.DataType, entry.Notes ?? prior.Notes,
-                        merged, entry.VerifiedOn, entry.Source, entry.Screen, entry.Label, entry.MaxLength ?? prior.MaxLength);
+                    stderr.WriteLine($"Refusing: field-dictionary folder {dir} does not exist. Pass --schema-dir (e.g. the install's server folder, or src\\LacertMCP.Server\\Schema\\FieldDictionary).");
+                    return null;
                 }
-                else if (prior.TargetKey != entry.TargetKey && !o.Replace)
+                var edit = new DictionaryEdit(module, FieldDictionaryLoader.FilePathFor(module, dir)!, describe);
+                if (File.Exists(edit.Path))
                 {
-                    stderr.WriteLine($"Refusing: id '{prior.Id}' already maps to {prior.DescribeTarget()}" +
-                                     (prior.TaxYears.Count > 0 ? $" for TY{string.Join(",", prior.TaxYears)}" : " for every year") +
-                                     $", but this diff points at {entry.DescribeTarget()}. If Lacerte moved it for this year, use a year-specific id " +
-                                     $"(e.g. {prior.Id}.ty{b.TaxYear}); pass --replace only if the old mapping was wrong.");
-                    return 1;
+                    var parsed = FieldDictionaryLoader.ValidateFile(edit.Path, module, out var error);
+                    if (parsed == null)
+                    {
+                        stderr.WriteLine($"Refusing to write: {edit.Path} is invalid ({error}). Fix or restore it first (the server treats it as empty).");
+                        return null;
+                    }
+                    foreach (var e in parsed.Entries) edit.Add(e);
+                    edit.UnpinnedOnLoad = parsed.UnpinnedOnLoad;
                 }
-                existing.Remove(prior);
+                return edit;
             }
 
-            var clash = existing.FirstOrDefault(e => e.TargetKey == entry.TargetKey && FieldDictionaryLoader.YearsOverlap(e, entry));
-            if (clash != null)
+            private void Add(FieldDictionaryEntry e)
             {
-                stderr.WriteLine($"Refusing: {entry.DescribeTarget()} is already mapped as '{clash.Id}' ({clash.Concept}) for overlapping years. " +
-                                 "One Lacerte cell cannot mean two concepts - check which mapping is right and edit the file.");
-                return 1;
+                _entries.Add(e);
+                _byId[e.Id] = e;
+                if (!_byTarget.TryGetValue(e.TargetKey, out var same)) _byTarget[e.TargetKey] = same = new List<FieldDictionaryEntry>(1);
+                same.Add(e);
             }
 
-            existing.Add(entry);
-            var text = FieldDictionaryLoader.Serialize(module, existing);
-            try
+            /// <summary>
+            /// Adds <paramref name="entry"/>, or updates the one with its id. Null when refused
+            /// (the reason on <paramref name="stderr"/>), and then nothing here has changed.
+            /// </summary>
+            public (FieldDictionaryEntry Entry, FieldDictionaryEntry? Prior)? Upsert(FieldDictionaryEntry entry, bool replace, int taxYear, TextWriter stderr)
             {
-                // Same parse path as the server: never write a file it would reject.
-                FieldDictionaryLoader.Parse(text, module);
+                if (_byId.TryGetValue(entry.Id, out var prior))
+                {
+                    if ((prior.TargetKey == entry.TargetKey || entry.IsUnpinnedFormOf(prior)) && !replace)
+                    {
+                        // Same mapping re-verified (e.g. for another year): widen the years.
+                        // Round 9: an entry recorded before v0.2.19 kept the Prefix of the
+                        // instance typed; recording it again drops it (same mapping).
+                        var merged = prior.TaxYears.Count == 0 || entry.TaxYears.Count == 0
+                            ? Array.Empty<int>()
+                            : prior.TaxYears.Union(entry.TaxYears).OrderBy(y => y).ToArray();
+                        entry = new FieldDictionaryEntry(entry.Id, entry.Concept, entry.Form, entry.Line, entry.Kind,
+                            entry.Table, entry.Field, entry.Series, entry.Code, entry.Prefix, entry.Suffix,
+                            entry.NeedsSubclient, entry.NeedsState, entry.DataType, entry.Notes ?? prior.Notes,
+                            merged, entry.VerifiedOn, entry.Source, entry.Screen, entry.Label, entry.MaxLength ?? prior.MaxLength);
+                    }
+                    else if (prior.TargetKey != entry.TargetKey && !replace)
+                    {
+                        stderr.WriteLine($"Refusing: id '{prior.Id}' already maps to {prior.DescribeTarget()}" +
+                                         (prior.TaxYears.Count > 0 ? $" for TY{string.Join(",", prior.TaxYears)}" : " for every year") +
+                                         $", but this diff points at {entry.DescribeTarget()}. If Lacerte moved it for this year, use a year-specific id " +
+                                         $"(e.g. {prior.Id}.ty{taxYear}); pass --replace only if the old mapping was wrong.");
+                        return null;
+                    }
+                }
+
+                var clash = _byTarget.TryGetValue(entry.TargetKey, out var same)
+                    ? same.FirstOrDefault(e => !ReferenceEquals(e, prior) && FieldDictionaryLoader.YearsOverlap(e, entry))
+                    : null;
+                if (clash != null)
+                {
+                    stderr.WriteLine($"Refusing: {entry.DescribeTarget()} is already mapped as '{clash.Id}' ({clash.Concept}) for overlapping years. " +
+                                     "One Lacerte cell cannot mean two concepts - check which mapping is right and edit the file.");
+                    return null;
+                }
+
+                if (prior != null)
+                {
+                    _entries.Remove(prior);
+                    _byTarget[prior.TargetKey].Remove(prior);
+                }
+                Add(entry);
+                return (entry, prior);
             }
-            catch (JsonException ex)
+
+            /// <summary>Writes the file. False (the reason on <paramref name="stderr"/>) when it wasn't written; the file is then as it was.</summary>
+            public bool Save(TextWriter stderr)
             {
-                stderr.WriteLine($"Refusing to write: the new entry is invalid ({ex.Message}).");
-                return 1;
+                var text = FieldDictionaryLoader.Serialize(Module, _entries);
+                try
+                {
+                    // Same parse path as the server: never write a file it would reject.
+                    FieldDictionaryLoader.Parse(text, Module);
+                }
+                catch (JsonException ex)
+                {
+                    stderr.WriteLine($"Refusing to write: the new entry is invalid ({ex.Message}).");
+                    return false;
+                }
+                try
+                {
+                    WriteAtomically(Path, text);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    stderr.WriteLine($"Could not write {Path}: {ex.Message.Trim()} The file was still in use after {WriteAttempts} tries over about 3 seconds " +
+                                     "(the server reloading it, or an antivirus scan, can hold it for a moment). Nothing was changed: run the same command again.");
+                    return false;
+                }
+                FieldDictionaryLoader.ReloadCaches();
+                return true;
             }
-            try
-            {
-                WriteAtomically(path, text);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                stderr.WriteLine($"Could not write {path}: {ex.Message.Trim()} The file was still in use after {WriteAttempts} tries over about 3 seconds " +
-                                 "(the server reloading it, or an antivirus scan, can hold it for a moment). Nothing was changed: run the same command again.");
-                return 1;
-            }
-            FieldDictionaryLoader.ReloadCaches();
+        }
+
+        /// <summary>What <c>record</c> prints after it wrote one entry.</summary>
+        private static void WriteRecorded(BuiltEntry built, FieldDictionaryEntry entry, FieldDictionaryEntry? prior, DictionaryEdit edit, TextWriter stdout)
+        {
+            var cell = built.Cell;
+            var detail = built.Detail;
+            var diff = built.Diff;
+            var pick = built.Pick;
+            var instancePrefix = built.InstancePrefix;
+            var alsoChanged = pick != null ? DescribeOtherChanges(diff, detail!) : null;
 
             var change = cell != null
                 ? $"DATA{cell.Table} [{cell.RowKey}] {cell.Field}: {Show(cell.Old)} -> {Show(cell.New)}"
                 : $"detail {(detail!.Kind == "added" ? "row added" : "row changed")}: {DescribeDetail(detail.After!)}";
-            stdout.WriteLine($"# Dictionary dir: {describe}");
-            stdout.WriteLine($"# Wrote {path}");
+            stdout.WriteLine($"# Dictionary dir: {edit.Describe}");
+            stdout.WriteLine($"# Wrote {edit.Path}");
             stdout.WriteLine($"  change: {change}");
-            stdout.WriteLine($"  {(prior != null ? "updated" : "added")} '{entry.Id}' -> {entry.DescribeTarget()}, dataType {entry.DataType}{inferredNote}, " +
+            stdout.WriteLine($"  {(prior != null ? "updated" : "added")} '{entry.Id}' -> {entry.DescribeTarget()}, dataType {entry.DataType}{built.InferredNote}, " +
                              (entry.TaxYears.Count == 0 ? "every tax year" : "TY" + string.Join(",", entry.TaxYears)));
             if (cell?.DetailCopies != null)
             {
@@ -802,7 +944,7 @@ namespace LacertMCP.Cli.Commands
             {
                 stdout.WriteLine($"  The earlier entry was limited to Prefix {prior.Prefix}; it now applies to every instance.");
             }
-            foreach (var u in unpinnedOnLoad)
+            foreach (var u in edit.UnpinnedOnLoad)
             {
                 // Round 10 — entries recorded before v0.2.19 kept a Prefix; the file
                 // is written without it now.
@@ -820,8 +962,7 @@ namespace LacertMCP.Cli.Commands
                              (entry.MaxLength.HasValue ? $", holds {entry.MaxLength} characters" : ", width unknown (no length check; pass --max-length to add one)"));
             stdout.WriteLine("  A running MCP server caches the dictionary - call the lacerte_reload_schema tool to pick this up without a restart.");
             stdout.WriteLine("  This is an install / build-output copy: copy the entry into src\\LacertMCP.Server\\Schema\\FieldDictionary\\" +
-                             Path.GetFileName(path) + " and commit it to ship it in a release. On an install, `lacerte-mcp update` and installer re-runs keep it; a dev rebuild of the server output replaces it.");
-            return 0;
+                             Path.GetFileName(edit.Path) + " and commit it to ship it in a release. On an install, `lacerte-mcp update` and installer re-runs keep it; a dev rebuild of the server output replaces it.");
         }
 
         /// <summary>
@@ -1569,20 +1710,20 @@ namespace LacertMCP.Cli.Commands
         {
             // Drop exact matches pairwise (a multiset compare), then pair the
             // rest by identity: one-for-one = changed, otherwise added / removed.
-            var remainingAfter = after.ToList();
-            var remainingBefore = new List<SnapshotDetailRow>();
-            foreach (var row in before)
-            {
-                var idx = remainingAfter.FindIndex(x => x.ContentKey == row.ContentKey);
-                if (idx >= 0) remainingAfter.RemoveAt(idx);
-                else remainingBefore.Add(row);
-            }
-            var identities = remainingBefore.Select(r => r.IdentityKey).Union(remainingAfter.Select(r => r.IdentityKey))
+            // Round 22: counted by key instead of searched row by row, which took
+            // about 2 s per `record` on a client with 13,000 rows and 500 new ones.
+            var beforeKeys = before.Select(r => r.ContentKey).ToList();
+            var afterKeys = after.Select(r => r.ContentKey).ToList();
+            var remainingBefore = Unmatched(before, beforeKeys, afterKeys);
+            var remainingAfter = Unmatched(after, afterKeys, beforeKeys);
+            var beforeById = remainingBefore.ToLookup(r => r.IdentityKey, StringComparer.Ordinal);
+            var afterById = remainingAfter.ToLookup(r => r.IdentityKey, StringComparer.Ordinal);
+            var identities = beforeById.Select(g => g.Key).Union(afterById.Select(g => g.Key), StringComparer.Ordinal)
                 .OrderBy(k => k, StringComparer.Ordinal);
             foreach (var id in identities)
             {
-                var bs = remainingBefore.Where(r => r.IdentityKey == id).ToList();
-                var ats = remainingAfter.Where(r => r.IdentityKey == id).ToList();
+                var bs = beforeById[id].ToList();
+                var ats = afterById[id].ToList();
                 if (bs.Count == 1 && ats.Count == 1)
                 {
                     diff.DetailChanged.Add(new DetailChange { Kind = "changed", Before = bs[0], After = ats[0] });
@@ -1591,6 +1732,20 @@ namespace LacertMCP.Cli.Commands
                 diff.DetailRemoved.AddRange(bs.Select(r => new DetailChange { Kind = "removed", Before = r }));
                 diff.DetailAdded.AddRange(ats.Select(r => new DetailChange { Kind = "added", After = r }));
             }
+        }
+
+        /// <summary>The rows with no equal row left on the other side, in order (the first equal ones are matched first).</summary>
+        private static List<SnapshotDetailRow> Unmatched(List<SnapshotDetailRow> rows, List<string> keys, List<string> otherKeys)
+        {
+            var left = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var k in otherKeys) left[k] = left.TryGetValue(k, out var n) ? n + 1 : 1;
+            var unmatched = new List<SnapshotDetailRow>();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (left.TryGetValue(keys[i], out var n) && n > 0) left[keys[i]] = n - 1;
+                else unmatched.Add(rows[i]);
+            }
+            return unmatched;
         }
 
         /// <summary>Identity columns of a DATA row (client number, subclient number, state).</summary>
