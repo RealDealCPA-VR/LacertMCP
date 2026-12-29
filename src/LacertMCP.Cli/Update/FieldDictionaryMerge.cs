@@ -157,7 +157,7 @@ namespace LacertMCP.Cli.Update
 
                 string? installedError = null;
                 var installedLocked = false;
-                var installed = File.Exists(installedPath)
+                var installed = FieldDictionaryStore.Exists(installedPath)
                     ? FieldDictionaryLoader.ValidateFile(installedPath, module, out installedError, out installedLocked)
                     : null;
                 if (installedLocked)

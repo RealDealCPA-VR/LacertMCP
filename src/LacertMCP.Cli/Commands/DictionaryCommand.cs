@@ -115,7 +115,7 @@ namespace LacertMCP.Cli.Commands
             foreach (var m in Modules.All)
             {
                 var path = FieldDictionaryLoader.FilePathFor(m.Char, dir);
-                if (path == null || !File.Exists(path)) continue;
+                if (path == null || !FieldDictionaryStore.Exists(path)) continue;
                 var file = FieldDictionaryLoader.ValidateFile(path, m.Char, out var error);
                 if (file == null)
                 {
@@ -139,7 +139,7 @@ namespace LacertMCP.Cli.Commands
                 foreach (var m in Modules.All)
                 {
                     var path = FieldDictionaryLoader.FilePathFor(m.Char, dir);
-                    if (path == null || !File.Exists(path)) continue;
+                    if (path == null || !FieldDictionaryStore.Exists(path)) continue;
                     var file = FieldDictionaryLoader.ValidateFile(path, m.Char, out var error);
                     total += file?.Entries.Count ?? 0;
                     stdout.WriteLine($"  {m.Char}  {Path.GetFileName(path),-20} " + (file == null
@@ -236,7 +236,7 @@ namespace LacertMCP.Cli.Commands
         private static FieldDictionaryFile? ReadOne(Place place, char module, TextWriter stderr)
         {
             var path = FieldDictionaryLoader.FilePathFor(module, place.Dictionary().Dir)!;
-            if (!File.Exists(path))
+            if (!FieldDictionaryStore.Exists(path))
             {
                 stderr.WriteLine($"No dictionary for module {module}: {path} doesn't exist.");
                 return null;
@@ -629,7 +629,7 @@ namespace LacertMCP.Cli.Commands
             foreach (var m in Modules.All)
             {
                 var path = FieldDictionaryLoader.FilePathFor(m.Char, dir);
-                if (path == null || !File.Exists(path)) continue;
+                if (path == null || !FieldDictionaryStore.Exists(path)) continue;
                 var file = FieldDictionaryLoader.ValidateFile(path, m.Char, out var error);
                 if (file == null)
                 {
@@ -765,7 +765,7 @@ namespace LacertMCP.Cli.Commands
             foreach (var m in Modules.All)
             {
                 var path = FieldDictionaryLoader.FilePathFor(m.Char, live);
-                if (path == null || !File.Exists(path)) continue;
+                if (path == null || !FieldDictionaryStore.Exists(path)) continue;
                 var file = FieldDictionaryLoader.ValidateFile(path, m.Char, out _);
                 if (file != null) foreach (var x in file.Markers) ids.Add(x.Id);
             }

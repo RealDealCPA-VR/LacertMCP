@@ -1377,3 +1377,15 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **The repository and its releases are public.** Shipping the nine files there would publish what this round protects. They already are on the PC, which is the only place that needs them.
 
 **Unverified (no Lacerte here):** the PC's real files, a live server, and `install-http.ps1` run from start to end (its new function was run in Windows PowerShell with the built CLI).
+
+## 2026-12-29 — Round 26: reading a dictionary file while it is being replaced
+
+**Context:** checking the published v0.2.32 showed that a file being swapped for its encrypted version can be missing or locked for up to seconds. The loader took that as an empty module and cached it.
+
+**Chosen:**
+- **Readers wait for the writer's lock, only after a read has failed.** The usual read costs nothing extra.
+- **A failed read isn't cached.** An invalid file still is, until a reload: it stays invalid.
+- **A temporary file is deleted only while the real one exists.** Windows can fail a swap after removing the old file.
+
+**Rejected:**
+- **Encrypting before the server answers its first request:** the start would wait on every backup, and `record` replaces files while the server runs, too.

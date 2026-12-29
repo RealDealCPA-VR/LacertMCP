@@ -221,11 +221,12 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
-### Round-25 live items (v0.2.32; run on the Lacerte PC)
+### Round-25 and 26 live items (v0.2.33; run on the Lacerte PC)
 
-Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 25).
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 26).
 
-- [ ] After the update to v0.2.32 and one server start, `lacerte-mcp dictionary status` shows the nine modules with the counts from before, each "encrypted for this Windows account"; `Select-String` for a known label in the nine files finds nothing.
+- [ ] Right after the update, `lacerte_field_dictionary` with `limit: 0` gives every module's full count and no `loadError`, with no reload or restart in between.
+- [ ] After the update to v0.2.33 and one server start, `lacerte-mcp dictionary status` shows the nine modules with the counts from before, each "encrypted for this Windows account"; `Select-String` for a known label in the nine files finds nothing.
 - [ ] `lacerte_field_dictionary` (module I, `search: "W-2 wages"`) still finds `1040.w2.wages`; a dry-run detail write to a mapped code is still accepted.
 - [ ] A little over an hour after the update, with the server left running, `dictionary status` has no "Plain copy" line. Copies made by hand elsewhere (backup folders, `phaseB-work`) are not found by it: list them.
 - [ ] OPERATOR: `dictionary export --out <file>` asks for the password twice and writes the file; `doctor`'s "Field dictionary" row is green afterwards.
@@ -244,7 +245,7 @@ Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 25).
 
 ### Round-22 live items (v0.2.30; run on the Lacerte PC)
 
-Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 25).
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 26).
 
 - [ ] The update from v0.2.28 keeps every module's entry count (nine files, 58,665 entries in all) and leaves no `*.this-pc-conflicts.json.txt`.
 - [ ] `map-diff record-batch` records a real pair's rows in one call; the module's count goes up by exactly "added", and the same file run again says 0 added.

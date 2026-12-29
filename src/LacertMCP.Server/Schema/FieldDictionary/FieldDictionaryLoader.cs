@@ -277,6 +277,8 @@ namespace LacertMCP.Server.Schema
 
         /// <summary>Non-null when the file exists but failed validation (entries are then empty — fail-closed).</summary>
         public string? Error { get; }
+        /// <summary>The file is there but couldn't be opened just now; the result isn't kept.</summary>
+        internal bool CouldNotRead { get; set; }
 
         /// <summary>Round 25 — how the file is kept on disk.</summary>
         public DictionaryProtection Protection { get; }
@@ -408,7 +410,10 @@ namespace LacertMCP.Server.Schema
         {
             var snap = Volatile.Read(ref _snapshot);
             var root = RootFor(snap);
-            return snap.Modules.GetOrAdd(root + "|" + module, _ => LoadFromDisk(module, root));
+            var loaded = snap.Modules.GetOrAdd(root + "|" + module, _ => LoadFromDisk(module, root));
+            // A file another program held is read again next time, not taken as empty until a reload.
+            if (loaded.CouldNotRead) snap.Modules.TryRemove(root + "|" + module, out _);
+            return loaded;
         }
 
         /// <summary>All entries for the module (empty when missing or invalid).</summary>
@@ -449,14 +454,14 @@ namespace LacertMCP.Server.Schema
         internal static string FieldIndexKey(int table, string upperField)
             => table.ToString(CultureInfo.InvariantCulture) + "|" + upperField;
 
-        private static FieldDictionaryLoadResult LoadFromDisk(char module, string root)
+        internal static FieldDictionaryLoadResult LoadFromDisk(char module, string root)
         {
             var path = FilePathFor(module, root);
             if (path == null)
             {
                 return new FieldDictionaryLoadResult(module, string.Empty, false, Array.Empty<FieldDictionaryEntry>(), null);
             }
-            if (!File.Exists(path))
+            if (!FieldDictionaryStore.Exists(path))
             {
                 // Round 25: a named folder can be on a drive that isn't connected. Say so;
                 // "no mappings yet" would send people to record them again.
@@ -475,11 +480,11 @@ namespace LacertMCP.Server.Schema
             }
             catch (IOException ex)
             {
-                return new FieldDictionaryLoadResult(module, path, true, Array.Empty<FieldDictionaryEntry>(), ex.Message);
+                return new FieldDictionaryLoadResult(module, path, true, Array.Empty<FieldDictionaryEntry>(), ex.Message) { CouldNotRead = true };
             }
             catch (UnauthorizedAccessException ex)
             {
-                return new FieldDictionaryLoadResult(module, path, true, Array.Empty<FieldDictionaryEntry>(), ex.Message);
+                return new FieldDictionaryLoadResult(module, path, true, Array.Empty<FieldDictionaryEntry>(), ex.Message) { CouldNotRead = true };
             }
         }
 

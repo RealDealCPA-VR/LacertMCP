@@ -1,10 +1,10 @@
-# Resume prompt for the agent on the Lacerte PC (round 25: v0.2.32, after B2)
+# Resume prompt for the agent on the Lacerte PC (round 26: v0.2.33, after B2)
 
 Paste everything below the line to the agent on the PC that has Lacerte installed. Earlier rounds' prompts are in git history.
 
 ---
 
-Thank you for finishing B2: 58,665 rows over nine modules. All three issues you reported are fixed. The release to install is v0.2.32. I'm the operator and I'm at the keyboard.
+Thank you for finishing B2: 58,665 rows over nine modules. All three issues you reported are fixed. The release to install is v0.2.33. I'm the operator and I'm at the keyboard.
 
 **What's new since your v0.2.28:**
 - **Typed rows are no longer taken for "Lacerte's copy".** A detail row counts as a copy of a table cell only in Series 1 or 2 with a Code of 1000000000 or more. The same text alone doesn't count anywhere else.
@@ -14,7 +14,7 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
 - From v0.2.29: `--data-type decimal` for numbers that aren't money (rates, fractions, exchange rates; `percent` is percentage points); `--expect-file` for a value with a line break; `snapshot` refuses while the client is open in Lacerte.
 - **From v0.2.32 the dictionary files are encrypted** for my Windows account. The server does it when it first starts, and `record`, `record-batch` and updates keep it that way. You can't open the nine files in an editor or a script any more. Use `lacerte-mcp dictionary status` for the counts, `dictionary show --module I --search "<words>"` or `--id <id>` for an entry, and `dictionary remove` to take a wrong one out.
 - **`lacerte_field_dictionary` returns entries for a search only,** at most 200 matches, 50 per call. Without a search it gives counts. `line-usage` says whether a line is mapped, not by which entry.
-- v0.2.31 replaced one library (`System.Text.Json`, two security fixes). Neither version has run next to a real Lacerte yet, so step 1 ends with one live read.
+- v0.2.31 replaced one library (`System.Text.Json`, two security fixes). None of these versions has run next to a real Lacerte yet, so step 1 ends with one live read.
 
 **Rules.** The Phase A and Phase B briefs' rules still apply: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/docs/plans/lacerte-pc-phase-b-brief.md>. In short: test clients only, no real client data in the report, never the approval PIN or my Intuit password, never write, move or delete Lacerte's files (lock files included), live detail writes stay off, don't commit or push, and stop at every OPERATOR step.
 
@@ -22,7 +22,7 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
 
 1. **Update.** Make sure no recording is running.
    - Copy the nine installed dictionary files to a new, dated backup folder, and record each module's entry count.
-   - `lacerte-mcp update` (expected "Updated v0.2.28 -> v0.2.32"). The update is run by the installed v0.2.28 CLI, whose merge still has the slow parse. With nine large files it can sit for 10 minutes or more after "Backing up current install". That is expected; don't interrupt it.
+   - `lacerte-mcp update` (expected "Updated v0.2.28 -> v0.2.33"; if it starts from another version, say which). Don't stop at v0.2.32: there, a module could read as empty right after the update until `lacerte_reload_schema` or a restart. The update is run by the installed v0.2.28 CLI, whose merge still has the slow parse. With nine large files it can sit for 10 minutes or more after "Backing up current install". That is expected; don't interrupt it.
    - Record the output in full. Then run `lacerte-mcp dictionary status` and record its output: every module's count must be the same as before, each "encrypted for this Windows account", and nothing "set aside for review". Run it again after a minute if some files are still plain; if they stay plain, record `lacerte-mcp dictionary protect`'s output. If a count differs, stop and tell me; don't record anything on top.
    - `lacerte-mcp doctor`: record the "Always-on server" row and any row that isn't green. If the row says the server isn't answering, stop and send me the row.
    - One live read: call `lacerte_client_read` with ZZTEST3's client number. If a tool or `doctor` says a sign-in is needed, that is an OPERATOR step. Record PASS, or the full error.
@@ -73,7 +73,7 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
    - Right after the update, `dictionary status` lists "Plain copy" lines for the update's own backup; the server encrypts those after an hour, without a restart. A little over an hour after the update, run it again: expect no such line. If there are any, record them and run `lacerte-mcp dictionary protect`.
    - Don't run `dictionary export --plain`, `dictionary location` or `dictionary fingerprint` unless I ask.
 
-**Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.32), <date>`, with:
+**Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.33), <date>`, with:
 - each step: PASS, DIFFERENT (what differed) or NOT RUN (why);
 - the update output, the nine entry counts before and after, the "Always-on server" row and the live read;
 - each batch's output and time;

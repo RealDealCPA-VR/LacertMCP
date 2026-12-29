@@ -190,6 +190,108 @@ namespace LacertMCP.Tests.Cli
         }
 
         [Fact]
+        public void FileBeingReplaced_IsNeverReadAsAMissingOrBrokenDictionary()
+        {
+            // While Windows swaps a file for its new version, its name is gone for an instant.
+            File.WriteAllText(FileIn(Shipped), Json(Many(20)));
+            var bytes = new[] { File.ReadAllBytes(FileIn(Shipped)), FieldDictionaryStore.Protect(File.ReadAllBytes(FileIn(Shipped)), DictionaryProtection.User) };
+            var stop = false;
+            Exception? failed = null;
+            var writer = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    for (var i = 0; !stop; i++)
+                    {
+                        using (FieldDictionaryStore.LockFile(FileIn(Shipped))) FieldDictionaryStore.WriteAtomically(FileIn(Shipped), bytes[i % 2]);
+                    }
+                }
+                catch (Exception ex) { failed = ex; }
+            });
+            writer.Start();
+            var wrong = new List<string>();
+            int reads = 0;
+            try
+            {
+                for (var until = DateTime.UtcNow.AddSeconds(3); DateTime.UtcNow < until; reads++)
+                {
+                    var loaded = FieldDictionaryLoader.LoadFromDisk('I', Shipped);
+                    if (loaded.Entries.Count != 20) wrong.Add(loaded.Error ?? "no file");
+                    if (!FieldDictionaryStore.IsProtected(FileIn(Shipped)) && !FieldDictionaryStore.Exists(FileIn(Shipped))) wrong.Add("missing");
+                }
+            }
+            finally
+            {
+                stop = true;
+                writer.Join();
+            }
+            Assert.Null(failed);
+            Assert.True(wrong.Count == 0, wrong.Count + " of " + reads + " loads: " + string.Join(" | ", wrong.Distinct().Take(3)));
+        }
+
+        [Fact]
+        public void ServerStart_AFileAnotherProgramHolds_IsEncryptedLater()
+        {
+            File.WriteAllText(FileIn(Shipped), Json(Detail("1040.a", 1)));
+            FieldDictionaryStore.PauseForTests.Value = _ => { };
+            var held = new FileStream(FileIn(Shipped), FileMode.Open, FileAccess.Read, FileShare.Read);
+            var log = new StringWriter();
+            var waits = 0;
+            try
+            {
+                FieldDictionaryGuard.RunPasses(t => FieldDictionaryGuard.ProtectInstall(Shipped, Install, AppData, t), () => DateTime.UtcNow,
+                    w => { Assert.Equal(FieldDictionaryGuard.RetryBusyAfter, w); if (++waits == 2) held.Dispose(); }, log);
+            }
+            finally
+            {
+                held.Dispose();
+                FieldDictionaryStore.PauseForTests.Value = null;
+            }
+            Assert.Equal(2, waits);
+            Assert.True(FieldDictionaryStore.IsProtected(FileIn(Shipped)));
+            Assert.Single(log.ToString().Split(new[] { "WARNING" }, StringSplitOptions.None).Skip(1));   // said once
+        }
+
+        [Fact]
+        public void SwapThatFailsAfterRemovingTheOldFile_KeepsTheNewOne()
+        {
+            File.WriteAllText(FileIn(Shipped), Json(Detail("1040.a", 1)));
+            FieldDictionaryStore.PauseForTests.Value = _ => { };
+            FileStream? held = null;
+            FieldDictionaryStore.ReplaceFileForTests.Value = (tmp, path) =>
+            {
+                File.Delete(path);
+                held = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read);   // a virus scanner, say
+                throw new IOException("the replacement file could not be renamed");
+            };
+            try
+            {
+                Assert.Throws<IOException>(() => FieldDictionaryStore.ProtectFile(FileIn(Shipped), DictionaryProtection.User));
+            }
+            finally
+            {
+                held?.Dispose();
+                FieldDictionaryStore.PauseForTests.Value = null;
+            }
+            var left = Assert.Single(Directory.GetFiles(Shipped, "individual.json.tmp-*"));
+            Assert.Equal("1040.a", Assert.Single(FieldDictionaryLoader.ValidateFile(left, 'I', out _)!.Entries).Id);
+        }
+
+        [Fact]
+        public void FileHeldByAnotherProgram_IsReadAgainNextTime()
+        {
+            WriteEncrypted(Shipped, Detail("1040.a", 1));
+            using (FieldAccessMapLoader.ReadFrom(Path.Combine(Install, "server", "Schema", "FieldAccessMap")))
+            {
+                using (new FileStream(FileIn(Shipped), FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Assert.NotNull(FieldDictionaryLoader.Load('I').Error);
+                }
+                Assert.Single(FieldDictionaryLoader.Load('I').Entries);
+            }
+        }
+
+        [Fact]
         public void SourceCheckout_StaysPlain()
         {
             var repo = Directory.CreateDirectory(Path.Combine(_root, "src", "LacertMCP.Server", "Schema", "FieldDictionary")).FullName;

@@ -161,13 +161,22 @@ namespace LacertMCP.Server.Schema
             }) { IsBackground = true, Name = "field-dictionary encryption" }.Start();
         }
 
+        /// <summary>How soon a file that another program held is tried again.</summary>
+        internal static readonly TimeSpan RetryBusyAfter = TimeSpan.FromMinutes(10);
+
         internal static void RunPasses(Func<DateTime, Report> pass, Func<DateTime> clock, Action<TimeSpan> wait, TextWriter log)
         {
+            var said = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (true)
             {
                 var report = pass(clock());
                 if (report.Encrypted.Count > 0) log.WriteLine("[lacerte-mcp] Encrypted " + report.Encrypted.Count + " field-dictionary file(s) for this Windows account.");
-                foreach (var f in report.Failed) log.WriteLine("[lacerte-mcp] WARNING: a field-dictionary file is still in plain text. " + f);
+                foreach (var f in report.Failed.Where(said.Add)) log.WriteLine("[lacerte-mcp] WARNING: a field-dictionary file is still in plain text; trying again later. " + f);
+                if (report.Failed.Count > 0)
+                {
+                    wait(RetryBusyAfter);
+                    continue;
+                }
                 if (report.NextPassUtc == null) return;
                 // A folder's time can lie in the future (a changed clock): never wait longer than the grace, nor spin.
                 var left = report.NextPassUtc.Value - clock() + TimeSpan.FromSeconds(5);

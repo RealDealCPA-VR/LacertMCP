@@ -1,5 +1,22 @@
 # Handoff State
 
+## Last Session Summary (2026-12-29, round 26) — v0.2.32 released; a dictionary file read while it is being encrypted (this is v0.2.33)
+
+- **v0.2.32 was released** (tag `v0.2.32` on 4e8e411, rounds 24 and 25). The Release workflow and CI passed; `LacertMCP-v0.2.32.zip` is the latest release (SHA-256 `7a876525…78ff70` checked as GitHub shows it; the same files as a local build; four public entries, all in Individual).
+- **Found while checking the published zip:** while Windows swaps a file for its encrypted version, the name is gone or can't be opened, usually for an instant, once for over 2 s. A server that loaded the dictionary just then took the module as empty **and kept that until `lacerte_reload_schema` or a restart.** It fails closed: lookups say nothing is mapped and writes are refused; no file is harmed. It can happen at the first start after the update to v0.2.32, when the server encrypts and `update` polls `/healthz`. None of the update rehearsals hit it; a test that swaps and loads at the same time did.
+- **Fixed** (`Schema/FieldDictionary/`): a read that fails waits for the writer and tries again (`FieldDictionaryStore.Read` / `Exists`); a failed read isn't kept (`FieldDictionaryLoader.Load`); a file another program holds is encrypted on a later try, every 10 minutes (`FieldDictionaryGuard.RunPasses`); a swap that fails half-way never deletes the only copy.
+- **Tests:** four more in `Cli/Round25Tests.cs`. Both update rehearsals were repeated with a build of the fix; a rollback was rehearsed too (the old version and its entries came back).
+- **Next:**
+  1. Tag `v0.2.33` (the operator gave the go-ahead), **before** the PC updates. Check that the Release workflow and CI passed, then tick it in `Todo.md`.
+  2. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 26) on the PC, which goes from v0.2.28 straight to v0.2.33.
+  3. The operator decides about the nine dictionaries (round 25, item 2) and the B4 entry properties.
+
+### Verify Before Continuing (round 26)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2965 passed, 11 skipped, 0 failed.
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
 ## Last Session Summary (2026-12-29, round 25) — the field dictionary encrypted at rest (this is v0.2.32, with round 24)
 
 - **The operator's request:** (1) encrypt the dictionary files at rest with DPAPI and decrypt them only in memory; (2) a dictionary folder of the operator's choosing; (3) an optional fingerprint; (4) never print the full dictionary in logs or tool output.
@@ -11,7 +28,7 @@
 - **The update was rehearsed** with the old updaters (v0.2.28 and v0.2.31 built from their tags) and a zip made by `scripts/release.ps1`: same entry counts (5,404 and 58,668), no conflicts, all files encrypted within 2 s of the new server's start. It showed that an update's own backup stayed plain until the next server start; the running server now encrypts it an hour after the update (`FieldDictionaryGuard.RunPasses`).
 - **Not verified:** the PC's real files, a live server, `install-http.ps1` from start to end.
 - **Next:**
-  1. Tag `v0.2.32` (the operator gave the go-ahead). Check that the Release workflow and CI passed, then tick it in `Todo.md`.
+  1. Done: v0.2.32 is released.
   2. **The operator decides whether the nine dictionaries go into this public repository.** That would publish them; the recommendation is not to.
   3. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 25) on the PC, which goes from v0.2.28 straight to v0.2.32.
   4. Decide the B4 entry properties.

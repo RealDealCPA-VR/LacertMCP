@@ -814,7 +814,7 @@ namespace LacertMCP.Cli.Commands
                     return null;
                 }
                 var edit = new DictionaryEdit(module, FieldDictionaryLoader.FilePathFor(module, dir)!, describe);
-                if (File.Exists(edit.Path))
+                if (FieldDictionaryStore.Exists(edit.Path))
                 {
                     edit._openedAs = ContentMark(edit.Path);
                     var parsed = FieldDictionaryLoader.ValidateFile(edit.Path, module, out var error, out var locked);

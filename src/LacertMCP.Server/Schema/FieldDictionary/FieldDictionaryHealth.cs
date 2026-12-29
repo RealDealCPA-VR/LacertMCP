@@ -40,7 +40,7 @@ namespace LacertMCP.Server.Schema
             foreach (var m in Modules.All)
             {
                 var path = FieldDictionaryLoader.FilePathFor(m.Char, dir);
-                if (path == null || !File.Exists(path)) continue;
+                if (path == null || !FieldDictionaryStore.Exists(path)) continue;
                 files++;
                 // The loader's own copy when it is the folder in use: a health check mustn't decrypt nine files each time.
                 var inUse = FieldDictionaryLocation.Same(FieldDictionaryLoader.GetRoot(), dir);

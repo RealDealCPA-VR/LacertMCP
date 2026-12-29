@@ -60,7 +60,40 @@ namespace LacertMCP.Server.Schema
         /// <summary>The file's content, decrypted when it is encrypted.</summary>
         /// <exception cref="DictionaryLockedException">It is encrypted and can't be decrypted here.</exception>
         public static byte[] Read(string path, out DictionaryProtection protection)
-            => Unprotect(File.ReadAllBytes(path), out protection);
+            => Unprotect(ReadBytes(path), out protection);
+
+        /// <summary>
+        /// While Windows swaps a file for its new version, its name is gone for an instant and
+        /// opening it can fail. The server encrypts files right after its start, when they are
+        /// first loaded, so a read that fails waits for the writer and tries once more.
+        /// </summary>
+        private static byte[] ReadBytes(string path)
+        {
+            try
+            {
+                return File.ReadAllBytes(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path)))) throw;
+                using (LockFile(path)) return File.ReadAllBytes(path);
+            }
+        }
+
+        /// <summary><see cref="File.Exists"/>, but a file that is just being replaced exists.</summary>
+        public static bool Exists(string path)
+        {
+            if (File.Exists(path)) return true;
+            if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path)))) return false;
+            try
+            {
+                using (LockFile(path)) return File.Exists(path);
+            }
+            catch (IOException)
+            {
+                return true;   // still being written after 30 s: reading it says what is wrong
+            }
+        }
 
         /// <summary>As text, whatever byte order mark the file starts with.</summary>
         public static string ReadText(string path, out DictionaryProtection protection) => ToText(Read(path, out protection));
@@ -74,7 +107,19 @@ namespace LacertMCP.Server.Schema
         /// <summary>True when the file is an encrypted one (by any account). False when it is missing.</summary>
         public static bool IsProtected(string path)
         {
-            if (!File.Exists(path)) return false;
+            if (!Exists(path)) return false;
+            try
+            {
+                return StartsEncrypted(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                using (LockFile(path)) return File.Exists(path) && StartsEncrypted(path);
+            }
+        }
+
+        private static bool StartsEncrypted(string path)
+        {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var head = new byte[256];
             var n = 0;
@@ -183,7 +228,7 @@ namespace LacertMCP.Server.Schema
 
         /// <summary>The nine modules' files that exist in <paramref name="dir"/>.</summary>
         public static IEnumerable<string> ModuleFiles(string dir)
-            => Modules.All.Select(m => FieldDictionaryLoader.FilePathFor(m.Char, dir)).Where(p => p != null && File.Exists(p)).Select(p => p!);
+            => Modules.All.Select(m => FieldDictionaryLoader.FilePathFor(m.Char, dir)).Where(p => p != null && Exists(p)).Select(p => p!);
 
         /// <summary>The files an earlier merge set aside for review (<c>individual.this-pc-conflicts.json.txt</c>).</summary>
         public static IEnumerable<string> SideFiles(string dir)
@@ -304,7 +349,8 @@ namespace LacertMCP.Server.Schema
             }
             finally
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { /* a leftover temp file holds what the file holds */ }
+                // Windows can fail a swap after removing the old file: the new one is then the only copy.
+                try { if (File.Exists(tmp) && File.Exists(path)) File.Delete(tmp); } catch (Exception) { /* a leftover temp file holds what the file holds */ }
             }
         }
     }
