@@ -78,7 +78,7 @@ namespace LacertMCP.Server.Schema
             {
                 h.Set("warn", count + ". " + (plainHere > 0 ? plainHere + " of " + files + " file(s) in use are in plain text." : "The files in use are encrypted.") +
                               (elsewhere.Count > 0 ? " " + elsewhere.Count + " older copies are in plain text (for example " + elsewhere[0] + ")." : string.Empty),
-                    "Run `lacerte-mcp dictionary protect` (the server does it too when it starts; update backups less than an hour old wait, so that a failed update can be undone).");
+                    "Run `lacerte-mcp dictionary protect` to do it now. The server does it by itself when it starts, and for an update's backup an hour after the update (until then a failed update can be undone).");
                 return h;
             }
             var exported = LastExport(appDataDir);

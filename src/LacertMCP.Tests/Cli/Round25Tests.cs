@@ -170,7 +170,20 @@ namespace LacertMCP.Tests.Cli
             Assert.Equal("warn", health.Status);
             Assert.Contains("1 older copies are in plain text", health.Summary);
 
+            // The running server comes back for it when the hour is over; nothing waits after that.
+            var due = Directory.GetCreationTimeUtc(fresh) + FieldDictionaryGuard.BackupGrace;
+            Assert.Equal(due, report.NextPassUtc);
+            var now = DateTime.UtcNow;
+            var waits = new List<TimeSpan>();
+            var log = new StringWriter();
+            FieldDictionaryGuard.RunPasses(t => FieldDictionaryGuard.ProtectInstall(Shipped, Install, AppData, t), () => now,
+                w => { Assert.False(FieldDictionaryStore.IsProtected(FileIn(Dict(fresh)))); waits.Add(w); now += w; }, log);
+            Assert.InRange(Assert.Single(waits), TimeSpan.FromMinutes(59), TimeSpan.FromHours(1));
+            Assert.True(FieldDictionaryStore.IsProtected(FileIn(Dict(fresh))));
+            Assert.Contains("Encrypted 1 field-dictionary file(s)", log.ToString());
+
             // `dictionary protect` doesn't wait.
+            File.WriteAllText(FileIn(Dict(fresh)), Json(Detail("1040.a", 1)));
             Assert.Equal(0, DictionaryCommand.Protect(Place(), null, _out, _err));
             Assert.True(FieldDictionaryStore.IsProtected(FileIn(Dict(fresh))));
             Assert.Equal("ok", FieldDictionaryHealth.Check(Shipped, Install, AppData).Status);

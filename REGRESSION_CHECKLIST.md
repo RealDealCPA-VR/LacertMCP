@@ -223,9 +223,11 @@ Run on a TEST client after the FP-2 live items pass.
 
 ### Round-25 live items (v0.2.32; run on the Lacerte PC)
 
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 25).
+
 - [ ] After the update to v0.2.32 and one server start, `lacerte-mcp dictionary status` shows the nine modules with the counts from before, each "encrypted for this Windows account"; `Select-String` for a known label in the nine files finds nothing.
 - [ ] `lacerte_field_dictionary` (module I, `search: "W-2 wages"`) still finds `1040.w2.wages`; a dry-run detail write to a mapped code is still accepted.
-- [ ] An hour or more after the update, a server restart leaves no "Plain copy" line in `dictionary status`. Copies made by hand elsewhere (backup folders, `phaseB-work`) are not found by it: list them.
+- [ ] A little over an hour after the update, with the server left running, `dictionary status` has no "Plain copy" line. Copies made by hand elsewhere (backup folders, `phaseB-work`) are not found by it: list them.
 - [ ] OPERATOR: `dictionary export --out <file>` asks for the password twice and writes the file; `doctor`'s "Field dictionary" row is green afterwards.
 - [ ] `map-diff record` of one new row keeps the file encrypted and raises the count by one.
 - [ ] Optional: `dictionary location --set <folder>` moves the files, the server comes back up and finds the same entries; the next update adds to that folder.
@@ -242,7 +244,7 @@ Run on a TEST client after the FP-2 live items pass.
 
 ### Round-22 live items (v0.2.30; run on the Lacerte PC)
 
-Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 23).
+Run order: `docs/plans/lacerte-pc-resume-prompt.md` (round 25).
 
 - [ ] The update from v0.2.28 keeps every module's entry count (nine files, 58,665 entries in all) and leaves no `*.this-pc-conflicts.json.txt`.
 - [ ] `map-diff record-batch` records a real pair's rows in one call; the module's count goes up by exactly "added", and the same file run again says 0 added.

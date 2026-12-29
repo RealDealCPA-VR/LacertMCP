@@ -20,9 +20,9 @@ namespace LacertMCP.Server.Schema
     public static class FieldDictionaryGuard
     {
         /// <summary>
-        /// Update backups newer than this are left alone at startup: `lacerte-mcp update` puts one
+        /// Update backups newer than this are left alone for now: `lacerte-mcp update` puts one
         /// back when the new version doesn't answer, and the version it puts back may not read
-        /// encrypted files.
+        /// encrypted files. The running server encrypts them once they are older.
         /// </summary>
         public static readonly TimeSpan BackupGrace = TimeSpan.FromHours(1);
 
@@ -30,6 +30,8 @@ namespace LacertMCP.Server.Schema
         {
             public List<string> Encrypted { get; } = new List<string>();
             public List<string> Failed { get; } = new List<string>();
+            /// <summary>When the update backups that had to wait (<see cref="BackupGrace"/>) can be encrypted; null when none waits.</summary>
+            public DateTime? NextPassUtc { get; internal set; }
         }
 
         /// <summary>Encrypts every plain dictionary and review file in one folder.</summary>
@@ -116,11 +118,31 @@ namespace LacertMCP.Server.Schema
             if (installRoot != null)
             {
                 foreach (var dir in OtherCopies(installRoot, appDataDir, nowUtc - BackupGrace)) Protect(dir, protection, report);
+                report.NextPassUtc = WaitingUntil(Path.Combine(installRoot, "backups"), nowUtc);
             }
             return report;
         }
 
-        /// <summary>Runs <see cref="ProtectInstall"/> beside the server's start; the loader reads plain and encrypted files alike meanwhile.</summary>
+        private static DateTime? WaitingUntil(string backups, DateTime nowUtc)
+        {
+            if (!Directory.Exists(backups)) return null;
+            DateTime? until = null;
+            foreach (var b in new DirectoryInfo(backups).EnumerateDirectories())
+            {
+                if (b.Name.StartsWith("fielddictionary-", StringComparison.OrdinalIgnoreCase) || b.CreationTimeUtc < nowUtc - BackupGrace) continue;
+                var parts = new[] { "server", "cli", "dumper" }.Select(p => Path.Combine(b.FullName, p, "Schema", FieldDictionaryLoader.FolderName));
+                if (PlainFiles(parts.Where(Directory.Exists)).Count == 0) continue;
+                var due = b.CreationTimeUtc + BackupGrace;
+                if (until == null || due > until) until = due;
+            }
+            return until;
+        }
+
+        /// <summary>
+        /// Runs <see cref="ProtectInstall"/> beside the server's start, and again when a new update
+        /// backup may be encrypted: an always-on server can run for weeks before its next start.
+        /// The loader reads plain and encrypted files alike meanwhile.
+        /// </summary>
         public static void ProtectOwnInstallInBackground(TextWriter log)
         {
             new Thread(() =>
@@ -130,15 +152,27 @@ namespace LacertMCP.Server.Schema
                     var dir = FieldDictionaryLoader.GetRoot();
                     var parent = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
                     var installRoot = File.Exists(Path.Combine(parent, "install.json")) ? parent : FieldDictionaryLocation.InstallRootOf(dir);
-                    var report = ProtectInstall(dir, installRoot, AppDataDir(), DateTime.UtcNow);
-                    if (report.Encrypted.Count > 0) log.WriteLine("[lacerte-mcp] Encrypted " + report.Encrypted.Count + " field-dictionary file(s) for this Windows account.");
-                    foreach (var f in report.Failed) log.WriteLine("[lacerte-mcp] WARNING: a field-dictionary file is still in plain text. " + f);
+                    RunPasses(now => ProtectInstall(dir, installRoot, AppDataDir(), now), () => DateTime.UtcNow, Thread.Sleep, log);
                 }
                 catch (Exception ex)
                 {
                     log.WriteLine("[lacerte-mcp] WARNING: the field dictionary could not be encrypted: " + ex.Message);
                 }
             }) { IsBackground = true, Name = "field-dictionary encryption" }.Start();
+        }
+
+        internal static void RunPasses(Func<DateTime, Report> pass, Func<DateTime> clock, Action<TimeSpan> wait, TextWriter log)
+        {
+            while (true)
+            {
+                var report = pass(clock());
+                if (report.Encrypted.Count > 0) log.WriteLine("[lacerte-mcp] Encrypted " + report.Encrypted.Count + " field-dictionary file(s) for this Windows account.");
+                foreach (var f in report.Failed) log.WriteLine("[lacerte-mcp] WARNING: a field-dictionary file is still in plain text. " + f);
+                if (report.NextPassUtc == null) return;
+                // A folder's time can lie in the future (a changed clock): never wait longer than the grace, nor spin.
+                var left = report.NextPassUtc.Value - clock() + TimeSpan.FromSeconds(5);
+                wait(left < TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : left > BackupGrace ? BackupGrace : left);
+            }
         }
     }
 }

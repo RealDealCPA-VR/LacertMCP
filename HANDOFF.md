@@ -1,6 +1,6 @@
 # Handoff State
 
-## Last Session Summary (2026-12-29, round 25) — the field dictionary encrypted at rest (not released; next is v0.2.32 with round 24)
+## Last Session Summary (2026-12-29, round 25) — the field dictionary encrypted at rest (this is v0.2.32, with round 24)
 
 - **The operator's request:** (1) encrypt the dictionary files at rest with DPAPI and decrypt them only in memory; (2) a dictionary folder of the operator's choosing; (3) an optional fingerprint; (4) never print the full dictionary in logs or tool output.
 - **Server** (`Schema/FieldDictionary/`): `FieldDictionaryStore` (reading, writing, encryption, locks), `FieldDictionaryLocation` (`LACERTE_DICTIONARY_DIR`, `dictionaryDir` in install.json), `FieldDictionaryGuard` (encrypts an install's plain files and its backups at server start), `FieldDictionarySearch` (at most 200 matches), `FieldDictionaryHealth` (`/healthz` and `doctor` row "Field dictionary"). `lacerte_field_dictionary` returns entries for a search only; `lacerte_field_access_map` has `labelsFor`.
@@ -8,11 +8,12 @@
 - **Installer:** `-DictionaryDir <folder>|default`; install.json keeps `dictionaryDir`.
 - **Docs:** README "Field dictionary files", dictionary README, manual, SKILL, DECISIONS round 25, REGRESSION_CHECKLIST "Round-25 live items", Todo, PC prompt steps 6 and 7 (the files are no longer sent).
 - **Tests:** `Cli/Round25Tests.cs` (33). The built server and CLI were also run on 58,665 made-up entries: nine files encrypted within 2 s of the first start, 35 MB plain became 1.4 MB, load times as with plain files.
+- **The update was rehearsed** with the old updaters (v0.2.28 and v0.2.31 built from their tags) and a zip made by `scripts/release.ps1`: same entry counts (5,404 and 58,668), no conflicts, all files encrypted within 2 s of the new server's start. It showed that an update's own backup stayed plain until the next server start; the running server now encrypts it an hour after the update (`FieldDictionaryGuard.RunPasses`).
 - **Not verified:** the PC's real files, a live server, `install-http.ps1` from start to end.
 - **Next:**
-  1. Rounds 24 and 25 are committed together; push on the operator's go-ahead.
+  1. Tag `v0.2.32` (the operator gave the go-ahead). Check that the Release workflow and CI passed, then tick it in `Todo.md`.
   2. **The operator decides whether the nine dictionaries go into this public repository.** That would publish them; the recommendation is not to.
-  3. Release v0.2.32; the operator pastes the PC prompt.
+  3. The operator pastes `docs/plans/lacerte-pc-resume-prompt.md` (round 25) on the PC, which goes from v0.2.28 straight to v0.2.32.
   4. Decide the B4 entry properties.
 
 ### Verify Before Continuing (round 25)
