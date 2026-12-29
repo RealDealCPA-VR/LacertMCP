@@ -113,8 +113,8 @@ namespace LacertMCP.Server.Schema
             var priorMap = _scoped.Value;
             var priorDictionary = FieldDictionaryLoader.RootOverrideForTests.Value;
             _scoped.Value = new AccessMapSnapshot(full);
-            var schemaDir = Path.GetDirectoryName(full);
-            FieldDictionaryLoader.RootOverrideForTests.Value = Path.Combine(string.IsNullOrEmpty(schemaDir) ? full : schemaDir!, FieldDictionaryLoader.FolderName);
+            // Round 25: or the folder the operator named for that install.
+            FieldDictionaryLoader.RootOverrideForTests.Value = FieldDictionaryLocation.For(full);
             return new ReadScope(() =>
             {
                 _scoped.Value = priorMap;

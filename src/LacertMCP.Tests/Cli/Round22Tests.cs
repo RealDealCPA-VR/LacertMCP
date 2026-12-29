@@ -37,7 +37,7 @@ namespace LacertMCP.Tests.Cli
 
         public void Dispose()
         {
-            MapDiffCommand.ReplaceFileForTests.Value = null;
+            FieldDictionaryStore.ReplaceFileForTests.Value = null;
             FieldDictionaryLoader.ReloadCaches();
             try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
         }
@@ -152,7 +152,7 @@ namespace LacertMCP.Tests.Cli
             }
 
             var writes = 0;
-            MapDiffCommand.ReplaceFileForTests.Value = (tmp, path) => { writes++; File.Replace(tmp, path, null); };
+            FieldDictionaryStore.ReplaceFileForTests.Value = (tmp, path) => { writes++; File.Replace(tmp, path, null); };
             var b = Batch(FiveRows(), pair);
 
             Assert.True(b.Exit == 0, b.Err);
@@ -200,7 +200,7 @@ namespace LacertMCP.Tests.Cli
         public void Batch_WithEveryRowRefused_LeavesTheFileAlone()
         {
             var writes = 0;
-            MapDiffCommand.ReplaceFileForTests.Value = (tmp, path) => writes++;
+            FieldDictionaryStore.ReplaceFileForTests.Value = (tmp, path) => writes++;
             var rows = FiveRows();
             foreach (var r in rows) r["expect"] = "nothing like it";
             var b = Batch(rows, Pair());

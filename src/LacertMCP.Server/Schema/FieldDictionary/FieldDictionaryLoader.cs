@@ -211,12 +211,13 @@ namespace LacertMCP.Server.Schema
     public sealed class FieldDictionaryFile
     {
         public FieldDictionaryFile(char module, IReadOnlyList<FieldDictionaryEntry> entries, IReadOnlyList<string>? unpinnedOnLoad = null,
-            IReadOnlyList<FieldDictionaryEntry>? asWritten = null)
+            IReadOnlyList<FieldDictionaryEntry>? asWritten = null, IReadOnlyList<FieldDictionaryEntry>? markers = null)
         {
             Module = module;
             Entries = entries;
             UnpinnedOnLoad = unpinnedOnLoad ?? Array.Empty<string>();
             AsWritten = asWritten ?? entries;
+            Markers = markers ?? Array.Empty<FieldDictionaryEntry>();
         }
 
         public char Module { get; }
@@ -231,19 +232,31 @@ namespace LacertMCP.Server.Schema
 
         /// <summary>The entries exactly as the file lists them (Prefixes included).</summary>
         public IReadOnlyList<FieldDictionaryEntry> AsWritten { get; }
+
+        /// <summary>
+        /// Round 25 — the fingerprint: made-up entries that show where a copied dictionary
+        /// came from. They are never in <see cref="Entries"/>, so no lookup, count, tool or
+        /// write check sees them. Only an encrypted file can say which entries they are.
+        /// </summary>
+        public IReadOnlyList<FieldDictionaryEntry> Markers { get; }
+
+        /// <summary>Round 25 — how the file is kept on disk.</summary>
+        public DictionaryProtection Protection { get; internal set; }
     }
 
     /// <summary>Cached result of loading one module's dictionary from disk.</summary>
     public sealed class FieldDictionaryLoadResult
     {
         public FieldDictionaryLoadResult(char module, string path, bool fileExists,
-            IReadOnlyList<FieldDictionaryEntry> entries, string? error)
+            IReadOnlyList<FieldDictionaryEntry> entries, string? error, DictionaryProtection protection = DictionaryProtection.None, int markerCount = 0)
         {
             Module = module;
             Path = path;
             FileExists = fileExists;
             Entries = entries;
             Error = error;
+            Protection = protection;
+            MarkerCount = markerCount;
             var index = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
             foreach (var e in entries)
             {
@@ -264,6 +277,12 @@ namespace LacertMCP.Server.Schema
 
         /// <summary>Non-null when the file exists but failed validation (entries are then empty — fail-closed).</summary>
         public string? Error { get; }
+
+        /// <summary>Round 25 — how the file is kept on disk.</summary>
+        public DictionaryProtection Protection { get; }
+
+        /// <summary>Round 25 — fingerprint entries in the file, none of them in <see cref="Entries"/>.</summary>
+        public int MarkerCount { get; }
 
         internal IReadOnlyDictionary<string, List<FieldDictionaryEntry>> FieldIndex { get; }
     }
@@ -287,7 +306,9 @@ namespace LacertMCP.Server.Schema
     /// <para>
     /// Files live next to the access map (<c>{assemblyDir}/Schema/FieldDictionary</c>,
     /// a sibling of the folder <see cref="FieldAccessMapLoader.GetSchemaRoot"/>
-    /// resolves) and are copied to the build output by the server csproj.
+    /// resolves) and are copied to the build output by the server csproj, or in the
+    /// folder the operator named (<see cref="FieldDictionaryLocation"/>). On an install
+    /// they are encrypted (<see cref="FieldDictionaryStore"/>); plain ones load too.
     /// Caching mirrors <see cref="FieldAccessMapLoader"/>: one immutable
     /// snapshot swapped atomically by <see cref="ReloadCaches"/> (which
     /// <see cref="FieldAccessMapLoader.ReloadCaches"/> also calls, so
@@ -372,9 +393,7 @@ namespace LacertMCP.Server.Schema
 
         private static string ResolveDefaultRoot()
         {
-            var accessMapRoot = FieldAccessMapLoader.GetSchemaRoot();
-            var schemaDir = Path.GetDirectoryName(accessMapRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            return Path.Combine(string.IsNullOrEmpty(schemaDir) ? accessMapRoot : schemaDir!, FolderName);
+            return FieldDictionaryLocation.For(FieldAccessMapLoader.GetSchemaRoot(), Environment.GetEnvironmentVariable);
         }
 
         /// <summary>Path of one module's dictionary file under <paramref name="root"/>, or null for an unknown module.</summary>
@@ -439,12 +458,15 @@ namespace LacertMCP.Server.Schema
             }
             if (!File.Exists(path))
             {
-                return new FieldDictionaryLoadResult(module, path, false, Array.Empty<FieldDictionaryEntry>(), null);
+                // Round 25: a named folder can be on a drive that isn't connected. Say so;
+                // "no mappings yet" would send people to record them again.
+                return new FieldDictionaryLoadResult(module, path, false, Array.Empty<FieldDictionaryEntry>(),
+                    Directory.Exists(root) ? null : "the dictionary folder " + root + " can't be reached.");
             }
             try
             {
-                var parsed = Parse(File.ReadAllText(path), module);
-                return new FieldDictionaryLoadResult(module, path, true, parsed.Entries, null);
+                var parsed = ReadFile(path, module);
+                return new FieldDictionaryLoadResult(module, path, true, parsed.Entries, null, parsed.Protection, parsed.Markers.Count);
             }
             catch (JsonException ex)
             {
@@ -468,22 +490,45 @@ namespace LacertMCP.Server.Schema
         /// parsed file, or null with <paramref name="error"/> set.
         /// </summary>
         public static FieldDictionaryFile? ValidateFile(string path, char? expectedModule, out string? error)
+            => ValidateFile(path, expectedModule, out error, out _);
+
+        /// <param name="path">The file.</param>
+        /// <param name="expectedModule">The module it must be for.</param>
+        /// <param name="error">Why it can't be used.</param>
+        /// <param name="locked">Round 25 — true when it is encrypted and can't be decrypted here: nothing says it is damaged.</param>
+        public static FieldDictionaryFile? ValidateFile(string path, char? expectedModule, out string? error, out bool locked)
         {
             error = null;
+            locked = false;
             try
             {
-                return Parse(File.ReadAllText(path), expectedModule);
+                return ReadFile(path, expectedModule);
             }
-            catch (JsonException ex) { error = ex.Message; return null; }
+            catch (JsonException ex) { error = ex.Message; locked = ex is DictionaryLockedException; return null; }
             catch (IOException ex) { error = ex.Message; return null; }
             catch (UnauthorizedAccessException ex) { error = ex.Message; return null; }
+        }
+
+        /// <summary>Round 25 — reads one file, plain or encrypted, through <see cref="Parse(string, char?)"/>.</summary>
+        internal static FieldDictionaryFile ReadFile(string path, char? expectedModule)
+        {
+            var text = FieldDictionaryStore.ReadText(path, out var protection);
+            var file = Parse(text, expectedModule, protection != DictionaryProtection.None, null);
+            file.Protection = protection;
+            return file;
         }
 
         /// <summary>
         /// Strict parse. Throws <see cref="JsonException"/> for anything the
         /// loader must reject (see the class summary).
         /// </summary>
-        public static FieldDictionaryFile Parse(string json, char? expectedModule)
+        public static FieldDictionaryFile Parse(string json, char? expectedModule) => Parse(json, expectedModule, false, null);
+
+        /// <param name="json">The dictionary's text.</param>
+        /// <param name="expectedModule">The module it must be for.</param>
+        /// <param name="fromEncryptedFile">Round 25 — the text was encrypted: only there may <c>markers</c> name the fingerprint entries.</param>
+        /// <param name="knownMarkers">Round 25 — for a plain copy made on this PC: the fingerprint ids this PC knows.</param>
+        public static FieldDictionaryFile Parse(string json, char? expectedModule, bool fromEncryptedFile, ISet<string>? knownMarkers)
         {
             if (json == null) throw new JsonException("dictionary text is null.");
             JsonDocument doc;
@@ -502,8 +547,9 @@ namespace LacertMCP.Server.Schema
                 var rootProps = ReadProperties(root, "root");
                 foreach (var name in rootProps.Keys)
                 {
-                    if (name != "module" && name != "entries") throw new JsonException($"root: unknown property '{name}'.");
+                    if (name != "module" && name != "entries" && name != MarkersProp && name != MarkersIncludedProp) throw new JsonException($"root: unknown property '{name}'.");
                 }
+                var markerIds = ReadMarkerIds(rootProps, fromEncryptedFile, knownMarkers, out var markersIncluded);
 
                 if (!rootProps.TryGetValue("module", out var moduleEl) || moduleEl.ValueKind != JsonValueKind.String)
                     throw new JsonException("root: 'module' (a single module character) is required.");
@@ -518,6 +564,7 @@ namespace LacertMCP.Server.Schema
                     throw new JsonException("root: 'entries' (an array) is required.");
 
                 var entries = new List<FieldDictionaryEntry>();
+                var markers = new List<FieldDictionaryEntry>();
                 var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 // Round 19: by target, so the check is linear (a nested scan took
                 // 44 s on 13,000 entries, and `record` parses the file twice).
@@ -527,6 +574,12 @@ namespace LacertMCP.Server.Schema
                 {
                     var entry = ParseEntry(el, index);
                     if (!ids.Add(entry.Id)) throw new JsonException($"entries[{index}]: duplicate id '{entry.Id}'.");
+                    if (markerIds != null && markerIds.Contains(entry.Id))
+                    {
+                        markers.Add(entry);
+                        index++;
+                        continue;
+                    }
                     if (!byTarget.TryGetValue(entry.TargetKey, out var sameTarget))
                     {
                         byTarget[entry.TargetKey] = sameTarget = new List<FieldDictionaryEntry>(1);
@@ -543,9 +596,45 @@ namespace LacertMCP.Server.Schema
                     entries.Add(entry);
                     index++;
                 }
+                // An entry nobody can tell from a real one would be written to a return.
+                if (markersIncluded >= 0 && markers.Count != markersIncluded)
+                {
+                    throw new JsonException(fromEncryptedFile
+                        ? $"root: '{MarkersProp}' names {markersIncluded} fingerprint entries but the file holds {markers.Count} of them."
+                        : $"it is an exported copy with {markersIncluded} made-up fingerprint entries mixed in, and only the PC it was exported on can tell which they are, so it can't be used. " +
+                          "To move a dictionary to another PC, use the password-protected copy `lacerte-mcp dictionary export` makes: it carries the list.");
+                }
                 var unpinned = new List<string>();
-                return new FieldDictionaryFile(module, UnpinRecordedInstances(entries, unpinned), unpinned, entries);
+                return new FieldDictionaryFile(module, UnpinRecordedInstances(entries, unpinned), unpinned, entries, markers);
             }
+        }
+
+        /// <summary>In an encrypted file: the ids of its fingerprint entries.</summary>
+        private const string MarkersProp = "markers";
+
+        /// <summary>In a plain copy: how many fingerprint entries are in it, not which.</summary>
+        private const string MarkersIncludedProp = "markersIncluded";
+
+        private static ISet<string>? ReadMarkerIds(Dictionary<string, JsonElement> root, bool fromEncryptedFile, ISet<string>? known, out int expected)
+        {
+            expected = 0;
+            if (root.TryGetValue(MarkersIncludedProp, out var included))
+            {
+                if (included.ValueKind != JsonValueKind.Number || !included.TryGetInt32(out expected) || expected < 0)
+                    throw new JsonException($"root: '{MarkersIncludedProp}' must be a number.");
+                return known;
+            }
+            if (!root.TryGetValue(MarkersProp, out var list))
+            {
+                if (known != null) expected = -1;   // a copy made on this PC and edited: whichever are still in it
+                return known;
+            }
+            if (!fromEncryptedFile) throw new JsonException($"root: unknown property '{MarkersProp}'.");
+            if (list.ValueKind != JsonValueKind.Array || list.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String))
+                throw new JsonException($"root: '{MarkersProp}' must be an array of entry ids.");
+            var ids = new HashSet<string>(list.EnumerateArray().Select(x => x.GetString()!), StringComparer.OrdinalIgnoreCase);
+            expected = ids.Count;
+            return ids;
         }
 
         /// <summary>
@@ -762,8 +851,16 @@ namespace LacertMCP.Server.Schema
         /// <see cref="Parse"/>.
         /// </summary>
         public static string Serialize(char module, IEnumerable<FieldDictionaryEntry> entries)
+            => Serialize(module, entries, Array.Empty<FieldDictionaryEntry>(), false);
+
+        /// <summary>
+        /// Round 25 — with fingerprint entries among the others. Only text that will be
+        /// encrypted may say which they are (<paramref name="nameMarkers"/>); a plain copy says
+        /// how many, so that a server refuses it instead of taking them for mappings.
+        /// </summary>
+        public static string Serialize(char module, IEnumerable<FieldDictionaryEntry> entries, IReadOnlyList<FieldDictionaryEntry> markers, bool nameMarkers)
         {
-            var sorted = entries
+            var sorted = entries.Concat(markers)
                 .OrderBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(e => e.Id, StringComparer.Ordinal)
                 .ToList();
@@ -779,6 +876,13 @@ namespace LacertMCP.Server.Schema
                 {
                     w.WriteStartObject();
                     w.WriteString("module", module.ToString());
+                    if (markers.Count > 0 && !nameMarkers) w.WriteNumber(MarkersIncludedProp, markers.Count);
+                    if (markers.Count > 0 && nameMarkers)
+                    {
+                        w.WriteStartArray(MarkersProp);
+                        foreach (var m in markers.OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase)) w.WriteStringValue(m.Id);
+                        w.WriteEndArray();
+                    }
                     w.WriteStartArray("entries");
                     foreach (var e in sorted)
                     {
@@ -806,6 +910,19 @@ namespace LacertMCP.Server.Schema
                 }
                 return Encoding.UTF8.GetString(ms.ToArray()) + "\n";
             }
+        }
+
+        /// <summary>
+        /// Round 25 — the bytes to keep on disk for one module, checked with the server's own
+        /// parser first: a file it would reject is never written.
+        /// </summary>
+        public static byte[] ToFile(char module, IEnumerable<FieldDictionaryEntry> entries, IReadOnlyList<FieldDictionaryEntry> markers, DictionaryProtection protection)
+        {
+            var encrypted = protection != DictionaryProtection.None;
+            if (markers.Count > 0 && !encrypted) throw new InvalidOperationException("A dictionary with fingerprint entries must be encrypted.");
+            var text = Serialize(module, entries, markers, encrypted);
+            Parse(text, module, encrypted, null);
+            return FieldDictionaryStore.Protect(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(text), protection);
         }
     }
 }

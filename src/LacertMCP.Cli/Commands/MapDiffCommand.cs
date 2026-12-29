@@ -785,6 +785,9 @@ namespace LacertMCP.Cli.Commands
             private readonly List<FieldDictionaryEntry> _entries = new List<FieldDictionaryEntry>();
             private readonly Dictionary<string, FieldDictionaryEntry> _byId = new Dictionary<string, FieldDictionaryEntry>(StringComparer.OrdinalIgnoreCase);
             private readonly Dictionary<string, List<FieldDictionaryEntry>> _byTarget = new Dictionary<string, List<FieldDictionaryEntry>>(StringComparer.Ordinal);
+            // Round 25: the fingerprint entries are carried along, apart from the mappings.
+            private List<FieldDictionaryEntry> _markers = new List<FieldDictionaryEntry>();
+            private string? _openedAs;
 
             private DictionaryEdit(char module, string path, string describe)
             {
@@ -799,6 +802,8 @@ namespace LacertMCP.Cli.Commands
             public string Describe { get; }
             public int Count => _entries.Count;
             public IReadOnlyList<string> UnpinnedOnLoad { get; private set; } = Array.Empty<string>();
+            /// <summary>Round 25 — how the file was written.</summary>
+            public DictionaryProtection Protection { get; private set; }
 
             public static DictionaryEdit? Open(char module, string? schemaDir, string exeDir, TextWriter stderr)
             {
@@ -811,17 +816,46 @@ namespace LacertMCP.Cli.Commands
                 var edit = new DictionaryEdit(module, FieldDictionaryLoader.FilePathFor(module, dir)!, describe);
                 if (File.Exists(edit.Path))
                 {
-                    var parsed = FieldDictionaryLoader.ValidateFile(edit.Path, module, out var error);
+                    edit._openedAs = ContentMark(edit.Path);
+                    var parsed = FieldDictionaryLoader.ValidateFile(edit.Path, module, out var error, out var locked);
                     if (parsed == null)
                     {
-                        stderr.WriteLine($"Refusing to write: {edit.Path} is invalid ({error}). Fix or restore it first (the server treats it as empty).");
+                        stderr.WriteLine(locked
+                            ? $"Refusing to write: {edit.Path} can't be opened: {error} Nothing was changed."
+                            : $"Refusing to write: {edit.Path} is invalid ({error}). Fix or restore it first (the server treats it as empty).");
                         return null;
                     }
                     foreach (var e in parsed.Entries) edit.Add(e);
                     edit.UnpinnedOnLoad = parsed.UnpinnedOnLoad;
+                    edit._markers = parsed.Markers.ToList();
                 }
                 return edit;
             }
+
+            /// <summary>What the file holds, whichever way it is kept (encrypting it again gives other bytes). Null when it can't be read.</summary>
+            private static string? ContentMark(string path)
+            {
+                try
+                {
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    return Convert.ToBase64String(sha.ComputeHash(FieldDictionaryStore.Read(path, out _)));
+                }
+                catch (Exception ex) when (ex is JsonException || ex is IOException || ex is UnauthorizedAccessException) { return null; }
+            }
+
+            /// <summary>Takes one mapping out. Null when there is none with this id.</summary>
+            public FieldDictionaryEntry? Remove(string id)
+            {
+                if (!_byId.TryGetValue(id, out var e)) return null;
+                _entries.Remove(e);
+                _byId.Remove(e.Id);
+                _byTarget[e.TargetKey].Remove(e);
+                return e;
+            }
+
+            public IReadOnlyList<FieldDictionaryEntry> Entries => _entries;
+            public IReadOnlyList<FieldDictionaryEntry> Markers => _markers;
+            public void SetMarkers(IEnumerable<FieldDictionaryEntry> markers) => _markers = markers.ToList();
 
             private void Add(FieldDictionaryEntry e)
             {
@@ -868,7 +902,7 @@ namespace LacertMCP.Cli.Commands
                 if (clash != null)
                 {
                     stderr.WriteLine($"Refusing: {entry.DescribeTarget()} is already mapped as '{clash.Id}' ({clash.Concept}) for overlapping years. " +
-                                     "One Lacerte cell cannot mean two concepts - check which mapping is right and edit the file.");
+                                     "One Lacerte cell cannot mean two concepts - check which mapping is right; `lacerte-mcp dictionary remove --id <id>` takes a wrong one out.");
                     return null;
                 }
 
@@ -878,36 +912,63 @@ namespace LacertMCP.Cli.Commands
                     _byTarget[prior.TargetKey].Remove(prior);
                 }
                 Add(entry);
+                // A real mapping always wins over a made-up fingerprint entry.
+                _markers.RemoveAll(m => string.Equals(m.Id, entry.Id, StringComparison.OrdinalIgnoreCase) || m.TargetKey == entry.TargetKey);
                 return (entry, prior);
             }
 
             /// <summary>Writes the file. False (the reason on <paramref name="stderr"/>) when it wasn't written; the file is then as it was.</summary>
             public bool Save(TextWriter stderr)
             {
-                var text = FieldDictionaryLoader.Serialize(Module, _entries);
                 try
                 {
-                    // Same parse path as the server: never write a file it would reject.
-                    FieldDictionaryLoader.Parse(text, Module);
+                    using (FieldDictionaryStore.LockFile(Path))
+                    {
+                        var now = File.Exists(Path) ? ContentMark(Path) : null;
+                        if (now != _openedAs)
+                        {
+                            stderr.WriteLine($"Not written: another program changed {Path} meanwhile. Run the same command again.");
+                            return false;
+                        }
+                        var protection = FieldDictionaryStore.ProtectionFor(System.IO.Path.GetDirectoryName(Path)!);
+                        // Same parse path as the server: never write a file it would reject.
+                        var bytes = FieldDictionaryLoader.ToFile(Module, _entries, _markers, protection);
+                        FieldDictionaryStore.WriteAtomically(Path, bytes);
+                        Protection = protection;
+                    }
                 }
                 catch (JsonException ex)
                 {
                     stderr.WriteLine($"Refusing to write: the new entry is invalid ({ex.Message}).");
                     return false;
                 }
-                try
+                catch (System.Security.Cryptography.CryptographicException ex)
                 {
-                    WriteAtomically(Path, text);
+                    stderr.WriteLine($"Could not encrypt {Path}: {ex.Message.Trim()} Nothing was changed.");
+                    return false;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    stderr.WriteLine($"Could not write {Path}: {ex.Message.Trim()} The file was still in use after {WriteAttempts} tries over about 3 seconds " +
+                    stderr.WriteLine($"Could not write {Path}: {ex.Message.Trim()} The file was still in use after {FieldDictionaryStore.WriteAttempts} tries over about 3 seconds " +
                                      "(the server reloading it, or an antivirus scan, can hold it for a moment). Nothing was changed: run the same command again.");
                     return false;
                 }
                 FieldDictionaryLoader.ReloadCaches();
                 return true;
             }
+        }
+
+        /// <summary>Round 25 — whether the file is encrypted, and what keeps the entry.</summary>
+        internal static void WriteWhereKept(DictionaryEdit edit, TextWriter stdout)
+        {
+            if (edit.Protection == DictionaryProtection.None)
+            {
+                stdout.WriteLine("  This is a build-output or source copy, kept in plain text. A dev rebuild of the server output replaces it from src\\LacertMCP.Server\\Schema\\FieldDictionary; " +
+                                 "that folder is in a public repository, so put only mappings there that anyone may have.");
+                return;
+            }
+            stdout.WriteLine("  The file is encrypted for " + (edit.Protection == DictionaryProtection.Machine ? "this PC" : "this Windows account on this PC") +
+                             "; `lacerte-mcp update` and installer re-runs keep the entry. Keep a copy that survives this PC with `lacerte-mcp dictionary export`.");
         }
 
         /// <summary>What <c>record</c> prints after it wrote one entry.</summary>
@@ -961,8 +1022,7 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine($"  Lacerte: screen \"{entry.Screen}\", label \"{entry.Label}\"" +
                              (entry.MaxLength.HasValue ? $", holds {entry.MaxLength} characters" : ", width unknown (no length check; pass --max-length to add one)"));
             stdout.WriteLine("  A running MCP server caches the dictionary - call the lacerte_reload_schema tool to pick this up without a restart.");
-            stdout.WriteLine("  This is an install / build-output copy: copy the entry into src\\LacertMCP.Server\\Schema\\FieldDictionary\\" +
-                             Path.GetFileName(edit.Path) + " and commit it to ship it in a release. On an install, `lacerte-mcp update` and installer re-runs keep it; a dev rebuild of the server output replaces it.");
+            WriteWhereKept(edit, stdout);
         }
 
         /// <summary>
@@ -980,11 +1040,16 @@ namespace LacertMCP.Cli.Commands
                 var nestedSchema = Path.Combine(full, FieldDictionaryLoader.FolderName);
                 if (Directory.Exists(nestedInstall)) full = nestedInstall;
                 else if (Directory.Exists(nestedSchema)) full = nestedSchema;
-                return (full, $"{full} (from --schema-dir)");
+                // Round 25: naming an install means the dictionary its server reads.
+                var installRoot = FieldDictionaryLocation.InstallRootOf(full);
+                var named = installRoot == null ? null : FieldDictionaryLocation.Named(installRoot);
+                return named != null ? (named, $"{named} (the folder set for the install in {installRoot})") : (full, $"{full} (from --schema-dir)");
             }
             var map = SchemaDirResolver.Resolve(null, exeDir);
             var schemaDir = Path.GetDirectoryName(map.Root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? exeDir;
-            var dir = Path.Combine(schemaDir, FieldDictionaryLoader.FolderName);
+            var beside = Path.Combine(schemaDir, FieldDictionaryLoader.FolderName);
+            var dir = FieldDictionaryLocation.For(map.Root);
+            if (!FieldDictionaryLocation.Same(dir, beside)) return (dir, $"{dir} (the dictionary folder set for this install)");
             string why;
             switch (map.Source)
             {
@@ -1212,55 +1277,6 @@ namespace LacertMCP.Cli.Commands
         {
             var i = s.IndexOfAny(new[] { '\r', '\n' });
             return i >= 0 ? s.Substring(0, i) : s;
-        }
-
-        /// <summary>Round 10 — tries before a locked dictionary file is reported (about 3 s in all).</summary>
-        internal const int WriteAttempts = 5;
-
-        /// <summary>Test seam (per test flow): replaces the dictionary file with the new copy.</summary>
-        internal static readonly System.Threading.AsyncLocal<Action<string, string>?> ReplaceFileForTests = new System.Threading.AsyncLocal<Action<string, string>?>();
-
-        /// <summary>Test seam (per test flow): the pause between tries, in milliseconds.</summary>
-        internal static readonly System.Threading.AsyncLocal<Action<int>?> PauseForTests = new System.Threading.AsyncLocal<Action<int>?>();
-
-        /// <summary>
-        /// Writes the dictionary through a temp file. Round 10: on the PC the first
-        /// `record --replace` failed with "Unable to remove the file to be replaced"
-        /// (the running server reloading the file, or an antivirus scan, held it for
-        /// a moment) and the second identical run worked, so a lock is retried
-        /// <see cref="WriteAttempts"/> times with a growing pause before it is thrown.
-        /// </summary>
-        internal static void WriteAtomically(string path, string text)
-        {
-            var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            try
-            {
-                for (var attempt = 1; ; attempt++)
-                {
-                    try
-                    {
-                        if (File.Exists(path))
-                        {
-                            var replace = ReplaceFileForTests.Value;
-                            if (replace != null) replace(tmp, path);
-                            else File.Replace(tmp, path, null);
-                        }
-                        else File.Move(tmp, path);
-                        return;
-                    }
-                    catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < WriteAttempts)
-                    {
-                        var pause = PauseForTests.Value;
-                        if (pause != null) pause(200 * attempt);
-                        else System.Threading.Thread.Sleep(200 * attempt);
-                    }
-                }
-            }
-            finally
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { /* a leftover temp file is harmless */ }
-            }
         }
     }
 

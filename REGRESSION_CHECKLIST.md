@@ -221,6 +221,21 @@ Run on a TEST client after the FP-2 live items pass.
 - [ ] `lacerte_field_access_map` with an argument left out names the missing argument.
 - [ ] A field write to table 2, 3 or 4 (dry run first): record the status. What table name the SDK's `UpdateTaxReturn` expects for TY2025 is not known; the bridge still sends `DATA{n}{module}{YY}.DBF`.
 
+### Round-25 live items (v0.2.32; run on the Lacerte PC)
+
+- [ ] After the update to v0.2.32 and one server start, `lacerte-mcp dictionary status` shows the nine modules with the counts from before, each "encrypted for this Windows account"; `Select-String` for a known label in the nine files finds nothing.
+- [ ] `lacerte_field_dictionary` (module I, `search: "W-2 wages"`) still finds `1040.w2.wages`; a dry-run detail write to a mapped code is still accepted.
+- [ ] An hour or more after the update, a server restart leaves no "Plain copy" line in `dictionary status`. Copies made by hand elsewhere (backup folders, `phaseB-work`) are not found by it: list them.
+- [ ] OPERATOR: `dictionary export --out <file>` asks for the password twice and writes the file; `doctor`'s "Field dictionary" row is green afterwards.
+- [ ] `map-diff record` of one new row keeps the file encrypted and raises the count by one.
+- [ ] Optional: `dictionary location --set <folder>` moves the files, the server comes back up and finds the same entries; the next update adds to that folder.
+- [ ] `install-http.ps1` re-run with a folder set: install.json keeps `dictionaryDir`.
+
+### Round-24 live items (v0.2.32; run on the Lacerte PC)
+
+- [ ] The update that brings the shipped dictionaries leaves every module's entry count (`lacerte_field_dictionary`, `limit: 0`) the same or higher. The merge is the one of the CLI installed before it: v0.2.31 or older takes the shipped copy of an id recorded again since the files were copied.
+- [ ] The first update run by v0.2.32 or later prints "Field dictionary: N entries on this PC before, M now." with M not below N.
+
 ### Round-23 live items (v0.2.31; run on the Lacerte PC)
 
 - [ ] After the update, the server comes back up (`lacerte-mcp doctor`, "Always-on server" row) and one live client read works: the first live run with `System.Text.Json` 10.0.16.

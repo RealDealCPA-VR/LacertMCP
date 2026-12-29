@@ -487,6 +487,7 @@ namespace LacertMCP.Cli.Commands
             //     write returns Unknown access; an operator with a corrupt build dir
             //     deserves a direct signal.
             results.Add(ProbeFieldAccessMapShards());
+            results.Add(ProbeFieldDictionary(new DictionaryCommand.Place()));
 
             // 7. AppID persisted — P15-031: now distinguishes "absent" from
             //    "persisted but malformed" via AppIdStore.GetDiagnostic().
@@ -1222,6 +1223,21 @@ namespace LacertMCP.Cli.Commands
                 rows.Add(new ProbeResult(LacerteOpenRowName, ProbeStatus.Warn, "could not be checked: " + ex.Message));
             }
             return rows;
+        }
+
+        /// <summary>Round 25 — the field dictionary: does it load, is it encrypted, is there a copy that survives this PC.</summary>
+        internal static ProbeResult ProbeFieldDictionary(DictionaryCommand.Place place)
+        {
+            const string name = "Field dictionary";
+            try
+            {
+                var h = LacertMCP.Server.Schema.FieldDictionaryHealth.Check(place.Dictionary().Dir, place.InstallRoot(), place.AppDataDir);
+                return new ProbeResult(name, h.Status == "ok" ? ProbeStatus.Pass : h.Status == "warn" ? ProbeStatus.Warn : ProbeStatus.Fail, h.Summary, h.Fix);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return new ProbeResult(name, ProbeStatus.Warn, "could not be checked: " + ex.Message);
+            }
         }
 
         /// <summary>

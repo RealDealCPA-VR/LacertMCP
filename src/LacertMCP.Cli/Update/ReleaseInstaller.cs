@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using LacertMCP.Server.Schema;
 
 namespace LacertMCP.Cli.Update
 {
@@ -328,8 +329,52 @@ namespace LacertMCP.Cli.Update
                         : $"(RESTORE FAILED: {restoreError}; the next `lacerte-mcp update` retries it from {backupDir})"), ex);
             }
 
+            // Round 25: when the operator keeps the dictionary elsewhere, the release's entries
+            // go into it there. Only once the swap has worked: a rollback doesn't touch that folder.
+            var named = FieldDictionaryLocation.Named(installRoot);
+            if (named != null) dictionary = MergeReleaseIntoNamed(installRoot, named, log) ?? dictionary;
+
             PruneBackups(backupsRoot, BackupsToKeep, backupDir);
             return new ApplyResult(backupDir, fieldMap, written, retired, dictionary);
+        }
+
+        /// <summary>
+        /// Round 25 — adds the release's dictionary entries to the folder the operator named. The
+        /// roles are turned round, since that folder is the one written: a shipped entry is used
+        /// where the folder has none, or an older one, as in any update. Null (with the reason in
+        /// the log) when it couldn't be done; the folder is then as it was.
+        /// </summary>
+        public static FieldDictionaryMergeResult? MergeReleaseIntoNamed(string installRoot, string named, TextWriter log)
+        {
+            var staging = Path.Combine(Path.GetTempPath(), "lacerte-mcp-release-dictionary-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                if (!Directory.Exists(named)) throw new DirectoryNotFoundException("it can't be reached");
+                // The release's public entries, then this PC's merged into them, as an update does.
+                var shipped = FieldDictionaryLocation.Shipped(installRoot);
+                Directory.CreateDirectory(staging);
+                if (Directory.Exists(shipped)) CopyTree(shipped, staging, skipRetired: true);
+                var result = FieldDictionaryMerge.Merge(named, staging);
+                foreach (var f in Directory.EnumerateFiles(staging).Where(f => FieldDictionaryStore.ModuleFiles(staging).Contains(f) || FieldDictionaryStore.SideFiles(staging).Contains(f)).ToList())
+                {
+                    var path = Path.Combine(named, Path.GetFileName(f));
+                    var bytes = File.ReadAllBytes(f);
+                    if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(bytes)) continue;
+                    using (FieldDictionaryStore.LockFile(path)) FieldDictionaryStore.WriteAtomically(path, bytes);
+                }
+                return result;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is UpdateException || ex is System.Text.Json.JsonException
+                                       || ex is CryptographicException)
+            {
+                log.WriteLine($"  WARNING: the release's field-dictionary entries were not added to {named}: {ex.Message.Trim().TrimEnd('.')}. " +
+                              "Your dictionary there is unchanged; the next update tries again.");
+                return null;
+            }
+            finally
+            {
+                try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch (Exception) { /* best effort */ }
+            }
         }
 
         /// <summary>
@@ -529,6 +574,8 @@ namespace LacertMCP.Cli.Update
         /// <summary>
         /// Keeps the newest <paramref name="keep"/> backups (by <see cref="BackupTimestamp"/>),
         /// counting — and never deleting — <paramref name="current"/>, the one just made.
+        /// Only folders <see cref="Apply"/> made (<c>v&lt;version&gt;-…</c>) count: the installer keeps
+        /// recorded mappings it could not merge beside them (<c>fielddictionary-…</c>, <c>fieldmap-…</c>).
         /// </summary>
         public static void PruneBackups(string backupsRoot, int keep, string? current = null)
         {
@@ -536,6 +583,7 @@ namespace LacertMCP.Cli.Update
             {
                 var currentFull = current == null ? null : Path.GetFullPath(current).TrimEnd(Path.DirectorySeparatorChar);
                 var others = new DirectoryInfo(backupsRoot).GetDirectories()
+                    .Where(d => d.Name.StartsWith("v", StringComparison.OrdinalIgnoreCase))
                     .Where(d => currentFull == null
                                 || !string.Equals(d.FullName.TrimEnd(Path.DirectorySeparatorChar), currentFull, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(BackupTimestamp)

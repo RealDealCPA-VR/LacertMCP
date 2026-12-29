@@ -259,8 +259,8 @@ namespace LacertMCP.Tests.Cli
 
         public void Dispose()
         {
-            MapDiffCommand.ReplaceFileForTests.Value = null;
-            MapDiffCommand.PauseForTests.Value = null;
+            FieldDictionaryStore.ReplaceFileForTests.Value = null;
+            FieldDictionaryStore.PauseForTests.Value = null;
             try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
         }
 
@@ -271,14 +271,14 @@ namespace LacertMCP.Tests.Cli
             File.WriteAllText(path, "old");
             var pauses = new List<int>();
             var tries = 0;
-            MapDiffCommand.PauseForTests.Value = pauses.Add;
-            MapDiffCommand.ReplaceFileForTests.Value = (tmp, p) =>
+            FieldDictionaryStore.PauseForTests.Value = pauses.Add;
+            FieldDictionaryStore.ReplaceFileForTests.Value = (tmp, p) =>
             {
                 if (++tries < 3) throw new IOException("Unable to remove the file to be replaced.");
                 File.Replace(tmp, p, null);
             };
 
-            MapDiffCommand.WriteAtomically(path, "new");
+            FieldDictionaryStore.WriteAtomically(path, System.Text.Encoding.UTF8.GetBytes("new"));
 
             Assert.Equal("new", File.ReadAllText(path));
             Assert.Equal(new[] { 200, 400 }, pauses);
@@ -291,12 +291,12 @@ namespace LacertMCP.Tests.Cli
             var path = Path.Combine(_dir, "individual.json");
             File.WriteAllText(path, "old");
             var pauses = new List<int>();
-            MapDiffCommand.PauseForTests.Value = pauses.Add;
-            MapDiffCommand.ReplaceFileForTests.Value = (_, __) => throw new IOException("Unable to remove the file to be replaced.");
+            FieldDictionaryStore.PauseForTests.Value = pauses.Add;
+            FieldDictionaryStore.ReplaceFileForTests.Value = (_, __) => throw new IOException("Unable to remove the file to be replaced.");
 
-            Assert.Throws<IOException>(() => MapDiffCommand.WriteAtomically(path, "new"));
+            Assert.Throws<IOException>(() => FieldDictionaryStore.WriteAtomically(path, System.Text.Encoding.UTF8.GetBytes("new")));
 
-            Assert.Equal(MapDiffCommand.WriteAttempts - 1, pauses.Count);
+            Assert.Equal(FieldDictionaryStore.WriteAttempts - 1, pauses.Count);
             Assert.Equal("old", File.ReadAllText(path));
             Assert.Single(Directory.GetFiles(_dir));
         }

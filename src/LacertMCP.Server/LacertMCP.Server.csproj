@@ -34,6 +34,8 @@
     <!-- System.Data.Odbc ships in the net48 BCL — no PackageReference needed. -->
     <Reference Include="System.Data" />
     <Reference Include="System.Configuration" />
+    <!-- Windows DPAPI (ProtectedData): the field dictionaries are encrypted at rest. -->
+    <Reference Include="System.Security" />
     <!-- Microsoft.CSharp is required for `dynamic` keyword usage in Bridge/* (late-bound COM calls). -->
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>

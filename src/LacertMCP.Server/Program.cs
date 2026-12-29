@@ -58,6 +58,10 @@ namespace LacertMCP.Server
             // JSON-RPC envelopes).
             EnvValidator.Validate(Console.Error);
 
+            // Round 25 — a release ships the field dictionary in plain text and an update
+            // from an older version leaves it so: encrypt this install's, for this account.
+            Schema.FieldDictionaryGuard.ProtectOwnInstallInBackground(Console.Error);
+
             var builder = Host.CreateApplicationBuilder(args);
 
             // Logs must go to stderr — stdout is the MCP transport.

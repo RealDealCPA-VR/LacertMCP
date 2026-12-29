@@ -48,6 +48,7 @@ namespace LacertMCP.Cli
             root.AddCommand(ToolsCommand.Build());
             root.AddCommand(FieldAccessCommand.Build());
             root.AddCommand(MapDiffCommand.Build());
+            root.AddCommand(DictionaryCommand.Build());
             root.AddCommand(DetailRestoreCommand.Build());
             root.AddCommand(ProposalCommand.Build());
             root.AddCommand(ApprovalPinCommand.Build());

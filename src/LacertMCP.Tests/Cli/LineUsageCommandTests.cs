@@ -67,8 +67,8 @@ namespace LacertMCP.Tests.Cli
             Assert.Equal(new[] { "11:3", "11:5", "11:6", "14:2" }, r.Detail.Select(l => l.Line));
             Assert.Equal((2, 2, 0), (byLine["11:3"].Clients, byLine["11:3"].Typed, byLine["11:3"].Calculated));
             Assert.Equal((2, 1, 1), (byLine["11:5"].Clients, byLine["11:5"].Typed, byLine["11:5"].Calculated));
-            Assert.Equal(new[] { "1040.w2.wages" }, byLine["11:3"].Mapped);
-            Assert.Empty(byLine["11:5"].Mapped);
+            Assert.Equal(1, byLine["11:3"].Mapped);
+            Assert.Equal(0, byLine["11:5"].Mapped);
 
             // Typed pairs: 11:3 x2, 11:5 x1, 14:2 x1 = 4; mapped: 11:3 x2.
             Assert.Equal(4, r.TypedPairs);
@@ -81,7 +81,7 @@ namespace LacertMCP.Tests.Cli
             var r = Count();
             var cols = r.Columns.ToDictionary(c => c.Line);
             Assert.Equal(3, cols["C1_2"].Clients);
-            Assert.Equal(new[] { "1040.taxpayer_first_name" }, cols["C1_2"].Mapped);
+            Assert.Equal(1, cols["C1_2"].Mapped);
             Assert.Equal(1, cols["C1_9"].Clients);
             Assert.False(cols.ContainsKey("C1_0"));
             Assert.False(cols.ContainsKey("C1_22"));
@@ -133,7 +133,9 @@ namespace LacertMCP.Tests.Cli
                 var text = stdout.ToString();
                 Assert.Contains("Counts only", text);
                 Assert.Contains("11:3", text);
-                Assert.Contains("1040.w2.wages", text);
+                // Round 25: whether a line is mapped, not by which entry (the report lists every line in use).
+                Assert.DoesNotContain("1040.w2.wages", text);
+                Assert.Matches(@"(?m)^.*\b11:3\b.*\byes\b", text);
                 Assert.Contains("typed detail lines: 2 of 4 (50.0%) are at a mapped Series:Code", text);
                 Assert.Contains("1 ZZTEST client(s) left out", text);
                 var json = File.ReadAllText(outFile);
@@ -142,7 +144,8 @@ namespace LacertMCP.Tests.Cli
                     Assert.DoesNotContain(secret, text);
                     Assert.DoesNotContain(secret, json);
                 }
-                Assert.Contains("\"format\": \"lacerte-mcp/line-usage/1\"", json);
+                Assert.Contains("\"format\": \"lacerte-mcp/line-usage/2\"", json);
+                Assert.DoesNotContain("1040.w2.wages", json);
                 Assert.DoesNotContain(source.Sql, s => s.Contains("ZZTEST3-Detail"));
             }
             finally

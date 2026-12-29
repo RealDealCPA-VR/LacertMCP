@@ -184,8 +184,8 @@ namespace LacertMCP.Tests.Cli
         public void Round10_Record_WhenTheDictionaryStaysLocked_SaysSoPlainly_AndChangesNothing()
         {
             var before = File.ReadAllText(IndividualPath);
-            MapDiffCommand.PauseForTests.Value = _ => { };
-            MapDiffCommand.ReplaceFileForTests.Value = (_, __) => throw new IOException("Unable to remove the file to be replaced.");
+            FieldDictionaryStore.PauseForTests.Value = _ => { };
+            FieldDictionaryStore.ReplaceFileForTests.Value = (_, __) => throw new IOException("Unable to remove the file to be replaced.");
             try
             {
                 var r = Run((w, e) => MapDiffCommand.RunRecord(Opts(), w, e));
@@ -200,8 +200,8 @@ namespace LacertMCP.Tests.Cli
             }
             finally
             {
-                MapDiffCommand.ReplaceFileForTests.Value = null;
-                MapDiffCommand.PauseForTests.Value = null;
+                FieldDictionaryStore.ReplaceFileForTests.Value = null;
+                FieldDictionaryStore.PauseForTests.Value = null;
             }
         }
     }

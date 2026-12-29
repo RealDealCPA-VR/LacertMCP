@@ -11,8 +11,8 @@
 
   What it does (all reversible with -Uninstall):
     1. Copies server\, cli\ and dumper\ to %LOCALAPPDATA%\LacertMCP, merging in the
-       writable-field map entries already built on this PC (same rule as
-       `lacerte-mcp update`).
+       writable-field map entries and the field dictionary already built on this PC
+       (same rules as `lacerte-mcp update`).
     2. Adds the URL reservation http://+:8767/ for this user (so the server can
        listen on the Tailscale address without running as admin).
     3. Adds a firewall rule: TCP 8767 inbound from the tailnet (100.64.0.0/10) only.
@@ -53,6 +53,12 @@
     -RequireApproval                  agents can't write to returns directly; data reaches a return only
                                       through a proposal a person approved (control page Proposals tab or
                                       `lacerte-mcp proposal approve`). -RequireApproval:$false turns it off
+    -DictionaryDir D:\LacerteDictionary
+                                      keep the field dictionary in this folder instead of in the install (your
+                                      user profile). What is recorded is moved there, and updates add the release's
+                                      entries to it. Either way the files are encrypted for your Windows account.
+                                      -DictionaryDir default moves it back. Later changes:
+                                      `lacerte-mcp dictionary location --set <folder>` (no Administrator needed).
     -AllowDowngrade                   install this folder's release even when a NEWER version is installed
                                       (refused without it: an old unzipped release would undo the updates)
     -Uninstall                        remove everything this script added
@@ -70,6 +76,7 @@ param(
     [switch]$LiveDetailWrites,
     [switch]$AllowSdkCreate,
     [switch]$RequireApproval,
+    [string]$DictionaryDir = '',
     [switch]$AllowDowngrade,
     [switch]$Uninstall
 )
@@ -151,6 +158,62 @@ function Remove-WithRetry([string]$path) {
     }
 }
 
+# Round 24 -- the field dictionary recorded on this PC (`lacerte-mcp map-diff record`) can hold
+# weeks of work. It waits in the install's backups\ folder, not in %TEMP%, until it is merged
+# into the release's: when an install stops half-way, the next run merges what is still there.
+function Save-FieldDictionary([string]$dictDir, [string]$backupsDir) {
+    if (-not (Test-Path -LiteralPath $dictDir)) { return }
+    if (-not (Get-ChildItem -LiteralPath $dictDir -Filter *.json | Where-Object { $_.Length -gt 0 })) { return }
+    New-Item -ItemType Directory -Force -Path $backupsDir | Out-Null
+    $saveTo = Join-Path $backupsDir ('fielddictionary-unmerged-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    Copy-Item -LiteralPath $dictDir -Destination $saveTo -Recurse -Force
+}
+
+function Merge-SavedFieldDictionaries([string]$cliExe, [string]$dictDir, [string]$backupsDir) {
+    # Newest first: after an interrupted run the newest is the release's own copy, and an
+    # entry recorded on this PC on the same day as a shipped one is the one to keep.
+    $saves = @(Get-ChildItem -Path $backupsDir -Directory -Filter 'fielddictionary-unmerged-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    foreach ($save in $saves) {
+        $r = Invoke-Native $cliExe @('field-access', 'merge-dictionary', '--from', $save.FullName, '--into', $dictDir)
+        if ($r.Output) { $r.Output -split "`r?`n" | ForEach-Object { Write-Host "    $_" } }
+        if ($r.Code -eq 0) {
+            Remove-Item -LiteralPath $save.FullName -Recurse -Force
+        } else {
+            Write-Host "The field-dictionary merge failed; the release's dictionary is in use and your recorded entries are saved in $($save.FullName). Running this installer again retries it." -ForegroundColor Yellow
+        }
+    }
+}
+
+# Round 25 -- the dictionary can be kept outside the install: this release's entries are added to it
+# there, and -DictionaryDir moves it. A failure leaves it where it was, and the install goes on.
+function Set-DictionaryFolder([string]$cliExe, [string]$newFolder, [bool]$hasFolder) {
+    $steps = @()
+    if ($hasFolder) { $steps += ,@('dictionary', 'merge-release') }
+    if ($newFolder -eq 'default') { $steps += ,@('dictionary', 'location', '--default', '--no-restart') }
+    elseif ($newFolder) { $steps += ,@('dictionary', 'location', '--set', $newFolder, '--no-restart') }
+    foreach ($step in $steps) {
+        $r = Invoke-Native $cliExe $step
+        if ($r.Output) { $r.Output -split "`r?`n" | ForEach-Object { Write-Host "    $_" } }
+        if ($r.Code -ne 0) { Write-Host "The field dictionary's folder was not changed; see the message above, and run 'lacerte-mcp dictionary status'." -ForegroundColor Yellow }
+    }
+}
+
+# Before -Uninstall deletes the install: every copy of the recorded dictionary goes to $saveTo.
+function Backup-FieldDictionary([string]$dictDir, [string]$backupsDir, [string]$saveTo) {
+    $copies = @()
+    if ((Test-Path -LiteralPath $dictDir) -and (Get-ChildItem -LiteralPath $dictDir -Filter *.json)) { $copies += @{ From = $dictDir; To = $saveTo } }
+    foreach ($save in @(Get-ChildItem -Path $backupsDir -Directory -Filter 'fielddictionary-unmerged-*' -ErrorAction SilentlyContinue)) {
+        $copies += @{ From = $save.FullName; To = ($saveTo + '-' + $save.Name) }
+    }
+    foreach ($c in $copies) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $c.To) | Out-Null
+        Copy-Item -LiteralPath $c.From -Destination $c.To -Recurse -Force
+        Write-Host "==> Saved the field dictionary recorded on this PC to $($c.To)"
+        Write-Host '    Encrypted files among them can only be read by this Windows account on this PC.'
+        Write-Host "    After installing again, bring it back with: & `"$installDir\cli\lacerte-mcp.exe`" field-access merge-dictionary --from `"$($c.To)`" --into `"$dictDir`""
+    }
+}
+
 if (-not (Test-Admin)) {
     Write-Host 'Please run this in PowerShell opened with "Run as administrator".' -ForegroundColor Red
     exit 1
@@ -229,6 +292,11 @@ if ($Uninstall) {
         Copy-Item -Path (Join-Path $mapDir '*.json') -Destination $mapBackup -Force
         Write-Host "==> Saved the writable-field map to $mapBackup"
     }
+    Backup-FieldDictionary (Join-Path $installDir 'server\Schema\FieldDictionary') (Join-Path $installDir 'backups') `
+        (Join-Path $env:APPDATA ('lacerte-mcp\fielddictionary-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    if ($saved -and $saved.dictionaryDir) {
+        Write-Host "==> Your field dictionary stays in $($saved.dictionaryDir). After installing again, add -DictionaryDir `"$($saved.dictionaryDir)`" to use it."
+    }
     Remove-WithRetry $installDir
     Write-Host 'Removed. Your device-access list and activity history are kept in %APPDATA%\lacerte-mcp.' -ForegroundColor Green
     exit 0
@@ -288,11 +356,8 @@ if ((Test-Path $mapDir) -and (Get-ChildItem $mapDir -Filter *.json)) {
 }
 # Same for field-dictionary entries recorded on this PC with `lacerte-mcp map-diff record`.
 $dictDir = Join-Path $installDir 'server\Schema\FieldDictionary'
-$dictKeep = $null
-if ((Test-Path $dictDir) -and (Get-ChildItem $dictDir -Filter *.json | Where-Object { $_.Length -gt 0 })) {
-    $dictKeep = Join-Path $env:TEMP ("LacertMCP-dictionary-" + [guid]::NewGuid().ToString('N'))
-    Copy-Item -Path $dictDir -Destination $dictKeep -Recurse -Force
-}
+$backupsDir = Join-Path $installDir 'backups'
+Save-FieldDictionary $dictDir $backupsDir
 foreach ($part in 'server', 'cli', 'dumper') {
     if (-not (Test-Path (Join-Path $here $part))) { continue }
     $dest = Join-Path $installDir $part
@@ -320,18 +385,7 @@ if ($mapKeep) {
         Write-Host "The field-map merge failed; the release's map is in use and your previous one is saved in $saveTo" -ForegroundColor Yellow
     }
 }
-if ($dictKeep) {
-    $r = Invoke-Native $cliExe @('field-access', 'merge-dictionary', '--from', $dictKeep, '--into', $dictDir)
-    if ($r.Output) { $r.Output -split "`r?`n" | ForEach-Object { Write-Host "    $_" } }
-    if ($r.Code -eq 0) {
-        Remove-Item $dictKeep -Recurse -Force
-    } else {
-        $saveTo = Join-Path $installDir ("backups\fielddictionary-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-        New-Item -ItemType Directory -Force -Path (Split-Path $saveTo) | Out-Null
-        Move-Item -LiteralPath $dictKeep -Destination $saveTo
-        Write-Host "The field-dictionary merge failed; the release's dictionary is in use and your recorded entries are saved in $saveTo" -ForegroundColor Yellow
-    }
-}
+Merge-SavedFieldDictionaries $cliExe $dictDir $backupsDir
 
 if (-not $useSimulation) {
     # Where Lacerte itself keeps its data, read from Lacerte's own settings on this PC
@@ -454,8 +508,11 @@ Loop
 # (an accented user name, say) survives; ASCII would turn those letters into "?".
 Set-Content -Path $launcher -Value $vbs -Encoding Unicode
 
-[ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; allowSdkCreate = [bool]$useSdkCreate; requireApproval = [bool]$useRequireApproval; defaultTaxYear = $taxYear; defaultTaxYearPinned = [bool]$taxYearPinned } |
-    ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+$settings = [ordered]@{ dataRoot = $DataRoot; port = $Port; simulation = [bool]$useSimulation; liveDetailWrites = [bool]$useDetailWrites; allowSdkCreate = [bool]$useSdkCreate; requireApproval = [bool]$useRequireApproval; defaultTaxYear = $taxYear; defaultTaxYearPinned = [bool]$taxYearPinned }
+# Round 25 -- the folder the operator keeps the field dictionary in. The server and lacerte-mcp read it here.
+if ($saved -and $saved.dictionaryDir) { $settings.dictionaryDir = [string]$saved.dictionaryDir }
+$settings | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+Set-DictionaryFolder $cliExe $DictionaryDir ([bool]($saved -and $saved.dictionaryDir))
 
 Write-Host '==> Starting'
 # Through Explorer, not Start-Process wscript.exe: from this elevated console that

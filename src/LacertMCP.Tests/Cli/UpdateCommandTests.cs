@@ -221,6 +221,44 @@ namespace LacertMCP.Tests.Cli
             Assert.Contains("Kept 1 field-dictionary entry", output);
         }
 
+        // Round 24: a release that ships fewer entries than the PC holds, in every module.
+        [Fact]
+        public async Task ReleaseUpdate_ShipsFewerDictionaryEntriesThanThisPcHas_NoneIsLost()
+        {
+            FieldDictionaryEntry Entry(string file, int code, string date, string dataType = "amount")
+                => new FieldDictionaryEntry(file + ".f" + code, "concept", "form", null, FieldDictionaryLoader.KindDetail,
+                    null, null, 400, code, null, 1000, false, false, dataType, null, new[] { 2025 },
+                    "TY2025 on TEST-PC, " + date, FieldDictionaryLoader.SourceMapDiff, "1 - Screen", "label " + code);
+            void WriteAll(string dir, int count, string date, string firstType)
+            {
+                Directory.CreateDirectory(dir);
+                foreach (var m in Modules.All)
+                {
+                    var file = Modules.FileBasenameFor(m.Char)!;
+                    File.WriteAllText(Path.Combine(dir, file + ".json"), FieldDictionaryLoader.Serialize(m.Char,
+                        Enumerable.Range(1, count).Select(i => Entry(file, i, date, i == 1 ? firstType : "amount"))));
+                }
+            }
+            var install = MakeInstall("0.1.0");
+            var dictDir = Path.Combine(install, "server", "Schema", "FieldDictionary");
+            WriteAll(dictDir, 30, "2026-12-28", "decimal");
+            var zip = MakeReleaseZip("0.2.0", tweak: stage => WriteAll(Path.Combine(stage, "server", "Schema", "FieldDictionary"), 20, "2026-12-20", "amount"));
+
+            var (code, output, err) = await Run(new UpdateCommand.Options(), FakeSource.For("0.2.0", zip), Path.Combine(install, "cli"), "0.1.0");
+
+            Assert.True(code == 0, output + err);
+            var n = Modules.All.Count;
+            Assert.Contains($"Field dictionary: {n * 30} entries on this PC before, {n * 30} now.", output);
+            Assert.Contains($"Kept this PC's copy of {n} entries", output);
+            foreach (var m in Modules.All)
+            {
+                var after = FieldDictionaryLoader.ValidateFile(Path.Combine(dictDir, Modules.FileBasenameFor(m.Char) + ".json"), m.Char, out var error);
+                Assert.True(after != null, error);
+                Assert.Equal(30, after!.Entries.Count);
+                Assert.Equal("decimal", after.Entries.Single(e => e.Code == 1).DataType);
+            }
+        }
+
         [Fact]
         public async Task AlreadyCurrent_Exit0_NoDownload()
         {

@@ -30,14 +30,15 @@ namespace LacertMCP.Server.Tools
         // Schema.Modules now (single source of truth).
 
         [McpServerTool]
-        [Description("Return the resolved field access map for (module, table, taxYear). `fields` maps every cataloged field to its access (the universal C{t}_0 -> ReadOnly rule included). `writable` lists the fields lacerte_field_write accepts: ReadWrite AND with a recorded Lacerte screen and label; `lacerteFields` lists each labelled field as {field, access, screen, label, maxLength, dataType}. `readWriteWithoutLabel` lists ReadWrite fields with no known screen and label — writes refuse them (9026 FieldNotIdentified). Call this before a field write; the same gates run server-side.")]
+        [Description("Return the resolved field access map for (module, table, taxYear). `fields` maps every cataloged field to its access (the universal C{t}_0 -> ReadOnly rule included). `writable` lists the fields lacerte_field_write accepts: ReadWrite AND with a recorded Lacerte screen and label; `lacerteFields` describes labelled fields as {field, access, screen, label, maxLength, dataType}: the built-in ones, and of those mapped in the field dictionary the ones you name in `labelsFor` (`labelsNotShown` counts the rest; to find a field by what it holds, search lacerte_field_dictionary). `readWriteWithoutLabel` lists ReadWrite fields with no known screen and label — writes refuse them (9026 FieldNotIdentified). Call this before a field write; the same gates run server-side.")]
         public Task<string> LacerteFieldAccessMap(
             // All three are required. They are declared optional only so that a call
             // that leaves one out reaches this method and is told WHICH one (first
             // real-data run: the caller got a generic invocation error instead).
             [Description("Required. Single-character module code: one of I, C, P, S, F, R, T, N, B.")] string? module = null,
             [Description("Required. DBF table number 1..7.")] int? table = null,
-            [Description("Required. Tax year (>= 2018). Overlay deltas for the year are applied on top of the base map.")] int? taxYear = null)
+            [Description("Required. Tax year (>= 2018). Overlay deltas for the year are applied on top of the base map.")] int? taxYear = null,
+            [Description("Optional: up to 25 field names, separated by commas (e.g. \"C1_2,C1_37\"), whose Lacerte screen, label and width you need before writing them.")] string? labelsFor = null)
         {
             var missing = new List<string>();
             if (module == null) missing.Add("module");
@@ -54,10 +55,25 @@ namespace LacertMCP.Server.Tools
                             + ". Example: lacerte_field_access_map(module: \"I\", table: 1, taxYear: 2025).",
                     })));
             }
-            return FieldAccessMap(module!, table!.Value, taxYear!.Value);
+            var wanted = new HashSet<string>((labelsFor ?? string.Empty).Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+            if (wanted.Count > MaxLabelsFor)
+            {
+                return WrapToolHandler.Run(new Func<Task<object>>(() => throw new LacerteSDKError(
+                    SyntheticStatusCodes.InvalidArgument,
+                    new Dictionary<string, object?>
+                    {
+                        ["argument"] = "labelsFor",
+                        ["count"] = wanted.Count,
+                        ["reason"] = "labelsFor takes up to " + MaxLabelsFor + " field names: name the ones being written.",
+                    })));
+            }
+            return FieldAccessMap(module!, table!.Value, taxYear!.Value, wanted);
         }
 
-        private static Task<string> FieldAccessMap(string module, int table, int taxYear)
+        /// <summary>Round 25 — the field dictionary is looked up by what is being written, never listed.</summary>
+        internal const int MaxLabelsFor = 25;
+
+        private static Task<string> FieldAccessMap(string module, int table, int taxYear, ISet<string> labelsFor)
         {
             return WrapToolHandler.Run(() =>
             {
@@ -128,13 +144,18 @@ namespace LacertMCP.Server.Tools
                 var lacerteFields = new List<Dictionary<string, object?>>();
                 var writable = new List<string>();
                 var unidentified = new List<string>();
+                var labelsNotShown = 0;
                 foreach (var f in FieldAccessMapLoader.GetCatalogedFields(moduleChar, table, taxYear))
                 {
                     var access = FieldAccessMapLoader.GetFieldAccess(moduleChar, table, f, taxYear);
                     if (access == FieldAccess.Unknown && f != universal) continue;
                     entries[f] = access.ToString();
                     var label = FieldLabels.Find(moduleChar, table, f, taxYear);
-                    if (label != null)
+                    if (label != null && label.Source == FieldLabels.SourceDictionary && !labelsFor.Contains(f))
+                    {
+                        labelsNotShown++;
+                    }
+                    else if (label != null)
                     {
                         var wire = label.ToWire();
                         wire["field"] = f;
@@ -161,6 +182,8 @@ namespace LacertMCP.Server.Tools
                     // Round 6 — the fields lacerte_field_write accepts here.
                     writable,
                     lacerteFields,
+                    // Round 25 — fields the dictionary maps whose label wasn't asked for.
+                    labelsNotShown,
                     // ReadWrite in the map but with no recorded Lacerte screen
                     // and label: writes refuse them (9026 FieldNotIdentified).
                     readWriteWithoutLabel = unidentified,

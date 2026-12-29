@@ -39,14 +39,26 @@ namespace LacertMCP.Server.Tools
             "No verified mapping matches this search. Do not guess a field or detail code; ask the operator, " +
             "or have them record the mapping with `lacerte-mcp map-diff`.";
 
+        internal const string SearchNote =
+            "Only the counts: entries are returned for a search, not as a list of the dictionary. Search for the document or " +
+            "screen being entered and what is on it (e.g. \"W-2 wages\"); `byForm` names the forms that are mapped.";
+
+        internal static readonly string TooBroadNote =
+            "Only the counts: this search matches more than " + FieldDictionarySearch.MaxMatches + " entries. Add a word from the screen, " +
+            "section or line being entered (see `byForm` / `byScreen`).";
+
+        /// <summary>Entries per call: omit for 50, up to 100.</summary>
+        internal const int DefaultLimit = 50;
+        internal const int MaxLimit = 100;
+
         [McpServerTool]
-        [Description("Look up the verified field dictionary for a Lacerte module: which DATA1-4 column (kind=field: table + field, e.g. C1_37) or detail-file Series/Code (kind=detail) holds a tax concept such as '1120 gross receipts' or a K-1 box. Read-only, no session needed. Every entry was observed on a real Lacerte install (`verifiedOn`); `taxYears` (empty = all years) limits where it applies, `needsSubclient` / `needsState` say whether a write needs a subclient number / state. A field listed here with no literal access-map entry is classified by the SDK range rules (see lacerte_field_access_map). When the module has no entries the response carries a `note`: do NOT guess field or detail codes — mappings are added on the Lacerte PC with `lacerte-mcp map-diff`. The 1040 dictionary holds thousands of entries: search per document or screen (e.g. \"W-2\", \"1099-INT\", \"Schedule E rents\"); results come one page at a time (limit, default 100; offset; hasMore / nextOffset), and a page with more to come lists the forms matched (byForm) so the search can be narrowed.")]
+        [Description("Look up the verified field dictionary for a Lacerte module: which DATA1-4 column (kind=field: table + field, e.g. C1_37) or detail-file Series/Code (kind=detail) holds a tax concept such as '1120 gross receipts' or a K-1 box. Read-only, no session needed. Give a `search` for what is being entered (e.g. \"W-2 wages\", \"1099-INT\", \"Schedule E rents\"): only entries that match are returned, and the dictionary can't be listed. Without a search, or when one matches more than 200 entries, the response holds counts only (`byForm`, and `byScreen` when few forms matched) with a `note`, to narrow the search. Every entry was observed on a real Lacerte install (`verifiedOn`); `taxYears` (empty = all years) limits where it applies, `needsSubclient` / `needsState` say whether a write needs a subclient number / state. A field listed here with no literal access-map entry is classified by the SDK range rules (see lacerte_field_access_map). When the module has no entries the response carries a `note`: do NOT guess field or detail codes — mappings are added on the Lacerte PC with `lacerte-mcp map-diff`.")]
         public Task<string> LacerteFieldDictionary(
             [Description("Module: a single character I, C, P, S, F, R, T, N or B, or a return-type alias such as 1120, 1120S, 1065, 1041, Corporate, Partnership.")] string module,
-            [Description("Optional case-insensitive search. Every word must appear in the entry's id, concept, form, line, Lacerte screen, label or notes (e.g. \"gross receipts\", \"K-1\", \"W-2 state wages\"). Omit to list every entry, one page at a time.")] string? search = null,
+            [Description("What to look up, case-insensitive. Every word must appear in the entry's id, concept, form, line, Lacerte screen, label or notes (e.g. \"gross receipts\", \"K-1 box 4\", \"W-2 state wages\"). Omit it for counts only: how many entries the module has, and for which forms.")] string? search = null,
             [Description("Optional tax year (>= 2018): keep only entries verified for that year (entries without taxYears apply to every year).")] int? taxYear = null,
-            [Description("Entries per page: omit for 100, up to 1000; 0 returns only the counts (and byForm).")] int? limit = null,
-            [Description("Entries to skip (paging): pass the previous page's nextOffset.")] int? offset = null)
+            [Description("Entries per call: omit for 50, up to 100; 0 returns only the counts (and byForm).")] int? limit = null,
+            [Description("Entries to skip when a search has more matches than fit in one call: pass the previous response's nextOffset.")] int? offset = null)
         {
             return WrapToolHandler.Run(() =>
             {
@@ -58,32 +70,22 @@ namespace LacertMCP.Server.Tools
                         new Dictionary<string, object?> { ["taxYear"] = taxYear.Value, ["floor"] = 2018 });
                 }
 
-                if (limit.HasValue && limit.Value < 0) throw PagingError("limit", limit.Value, "limit must be omitted (100), 0 (counts only) or a positive number up to 1000.");
+                if (limit.HasValue && limit.Value < 0) throw PagingError("limit", limit.Value, "limit must be omitted (50), 0 (counts only) or a positive number up to 100.");
                 if (offset.HasValue && offset.Value < 0) throw PagingError("offset", offset.Value, "offset must be 0 or more.");
 
                 var loaded = FieldDictionaryLoader.Load(info.Char);
                 var all = loaded.Entries;
-                var term = string.IsNullOrWhiteSpace(search) ? null : search!.Trim();
-                var words = term == null
-                    ? Array.Empty<string>()
-                    : term.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-
-                var matched = all
-                    .Where(e => e.AppliesToYear(taxYear))
-                    .Where(e => words.All(w => Matches(e, w)))
-                    .OrderBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                // Round 19: the Phase B 1040 dictionary holds about 13,000 entries
-                // (several MB as JSON), so the list comes one page at a time.
-                var page = Pagination.Pagination.Page(matched, limit ?? Pagination.Pagination.DefaultLimit, offset);
+                // Round 25: the entries a request names, never the dictionary page by page.
+                var found = FieldDictionarySearch.Run(all, search, taxYear);
+                var page = Pagination.Pagination.Page(found.Found, Math.Min(limit ?? DefaultLimit, MaxLimit), offset);
 
                 var result = new Dictionary<string, object?>
                 {
                     ["module"] = info.Char.ToString(),
                     ["moduleName"] = info.Name,
                     ["taxYear"] = taxYear,
-                    ["search"] = term,
-                    ["count"] = matched.Count,
+                    ["search"] = found.Term,
+                    ["count"] = found.Count,
                     ["totalEntries"] = all.Count,
                     ["entries"] = page.Rows.Select(e => (object)e.ToDictionary()).ToList(),
                     ["limit"] = page.Limit,
@@ -92,13 +94,11 @@ namespace LacertMCP.Server.Tools
                     ["hasMore"] = page.HasMore,
                     ["nextOffset"] = page.NextOffset,
                 };
-                if (page.HasMore || (page.ReturnedCount == 0 && matched.Count > 0))
+                if (found.Count > page.ReturnedCount && page.Offset == 0)
                 {
-                    // Which forms the search matched, so the next call can narrow it.
-                    result["byForm"] = matched
-                        .GroupBy(e => e.Form, StringComparer.OrdinalIgnoreCase)
-                        .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+                    // Which forms (and screens) the search matched, so the next call can narrow it.
+                    result["byForm"] = found.ByForm();
+                    if (found.TooBroad && found.ByScreen() is { } screens) result["byScreen"] = screens;
                 }
                 if (loaded.Error != null)
                 {
@@ -111,18 +111,20 @@ namespace LacertMCP.Server.Tools
                 {
                     result["note"] = EmptyNote;
                 }
-                else if (matched.Count == 0)
+                else if (found.Count == 0)
                 {
                     result["note"] = NoMatchNote;
                 }
+                else if (found.Term == null)
+                {
+                    result["note"] = SearchNote;
+                }
+                else if (found.TooBroad)
+                {
+                    result["note"] = TooBroadNote;
+                }
                 return Task.FromResult<object>(result);
             });
-        }
-
-        private static bool Matches(FieldDictionaryEntry e, string term)
-        {
-            bool Has(string? s) => s != null && s.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
-            return Has(e.Id) || Has(e.Concept) || Has(e.Form) || Has(e.Line) || Has(e.Screen) || Has(e.Label) || Has(e.Notes);
         }
 
         private static LacerteSDKError PagingError(string argument, int value, string reason)

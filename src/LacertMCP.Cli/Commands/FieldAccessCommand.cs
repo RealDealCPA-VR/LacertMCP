@@ -161,7 +161,10 @@ namespace LacertMCP.Cli.Commands
 
             list.AddOption(moduleOpt);
             list.AddOption(tableOpt);
+            var fieldOpt = new Option<string[]>("--field", () => Array.Empty<string>(),
+                "Also show the Lacerte screen and label the field dictionary has for this field (repeat for more; up to 25).");
             list.AddOption(yearOpt);
+            list.AddOption(fieldOpt);
             list.AddOption(schemaDirOpt);
 
             list.SetHandler((context) =>
@@ -178,7 +181,7 @@ namespace LacertMCP.Cli.Commands
                 var schemaDir = context.ParseResult.GetValueForOption(schemaDirOpt);
                 // P15-067: pass stdout + stderr explicitly so the routing is grep-able
                 // at the closure boundary, not buried in the method.
-                context.ExitCode = RunList(moduleStr[0], table, year, schemaDir, Console.Out, Console.Error);
+                context.ExitCode = RunList(moduleStr[0], table, year, schemaDir, Console.Out, Console.Error, context.ParseResult.GetValueForOption(fieldOpt));
             });
 
             return list;
@@ -204,8 +207,13 @@ namespace LacertMCP.Cli.Commands
         public static int RunList(char module, int table, int year, TextWriter writer, TextWriter stderr)
             => RunList(module, table, year, schemaDir: null, writer, stderr);
 
-        public static int RunList(char module, int table, int year, string? schemaDir, TextWriter writer, TextWriter stderr)
+        public static int RunList(char module, int table, int year, string? schemaDir, TextWriter writer, TextWriter stderr, IReadOnlyCollection<string>? describe = null)
         {
+            if (describe != null && describe.Count > 25)
+            {
+                stderr.WriteLine("--field can be given up to 25 times.");
+                return 1;
+            }
             if (Modules.FileBasenameFor(module) == null)
             {
                 stderr.WriteLine($"Unknown module '{module}'. Expected one of I/C/P/S/F/R/T/N/B.");
@@ -246,7 +254,7 @@ namespace LacertMCP.Cli.Commands
                 var fields = FieldAccessMapLoader.GetCatalogedFields(module, table, year);
                 if (fields.Count > 0)
                 {
-                    return WriteEffectiveList(module, table, year, fields, baseRows, writer);
+                    return WriteEffectiveList(module, table, year, fields, baseRows, writer, new HashSet<string>(describe ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase));
                 }
             }
 
@@ -267,20 +275,23 @@ namespace LacertMCP.Cli.Commands
         /// and /healthz use). Call inside <see cref="FieldAccessMapLoader.ReadFrom"/>.
         /// </summary>
         private static int WriteEffectiveList(char module, int table, int year, IReadOnlyList<string> fields,
-            IReadOnlyDictionary<string, FieldEntry> baseRows, TextWriter writer)
+            IReadOnlyDictionary<string, FieldEntry> baseRows, TextWriter writer, ISet<string> describe)
         {
             writer.WriteLine($"# Module {module} / DATA{table} — {fields.Count} entries (year={year})");
             var writable = new List<string>();
             var unlabelled = 0;
+            var notDescribed = 0;
             foreach (var field in fields)
             {
                 var resolved = FieldAccessMapLoader.ResolveFieldAccess(module, table, field, year);
                 baseRows.TryGetValue(field, out var entry);
                 var label = FieldLabels.Find(module, table, field, year);
+                // Round 25: what the dictionary says about a field is shown for the fields named.
+                var show = describe.Contains(field);
                 var source = entry != null
                     ? entry.Source
                     : resolved.Source == FieldAccessMapLoader.SourceSdkRangeRule
-                        ? "field-dictionary " + resolved.DictionaryId + " (SDK range rule)"
+                        ? "field-dictionary " + (show ? resolved.DictionaryId + " " : string.Empty) + "(SDK range rule)"
                         : resolved.Source;
                 var line = $"  {field,-12} base={(entry != null ? entry.Access.ToString() : "(none)"),-12} effective={resolved.Access,-12} src={source}";
                 if (resolved.Access == FieldAccess.ReadWrite)
@@ -288,7 +299,12 @@ namespace LacertMCP.Cli.Commands
                     if (label != null)
                     {
                         writable.Add(field);
-                        line += $"  writable: screen \"{label.Screen}\", label \"{label.Label}\"" +
+                        if (label.Source == FieldLabels.SourceDictionary && !show)
+                        {
+                            notDescribed++;
+                            line += "  writable";
+                        }
+                        else line += $"  writable: screen \"{label.Screen}\", label \"{label.Label}\"" +
                                 (label.MaxLength.HasValue ? ", " + label.MaxLength.Value + " characters" : ", width unknown");
                     }
                     else
@@ -299,6 +315,8 @@ namespace LacertMCP.Cli.Commands
                 }
                 writer.WriteLine(line);
             }
+            if (notDescribed > 0)
+                writer.WriteLine($"# {notDescribed} field(s) have their Lacerte screen and label in the field dictionary: --field <name> shows them, `lacerte-mcp dictionary show --module {module} --search <words>` finds one by what it holds.");
             writer.WriteLine(writable.Count > 0
                 ? $"# {writable.Count} field(s) can be written here: {string.Join(", ", writable)}. The server uses the same rule (ReadWrite with a recorded Lacerte screen and label); a running server sees new entries after lacerte_reload_schema."
                 : unlabelled > 0

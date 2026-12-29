@@ -56,6 +56,11 @@ namespace LacertMCP.Tests.Tools
             var r = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I"));
             Assert.Equal(4, r.GetProperty("count").GetInt32());
             Assert.Equal(4, r.GetProperty("totalEntries").GetInt32());
+            // Round 25: counts only until something is searched for.
+            Assert.Empty(r.GetProperty("entries").EnumerateArray());
+            Assert.Contains("Search for the document", r.GetProperty("note").GetString());
+            Assert.Equal(3, r.GetProperty("byForm").GetProperty("W-2").GetInt32());
+            r = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", search: "1040."));
             var entries = r.GetProperty("entries").EnumerateArray().ToArray();
             Assert.Equal(new[] { "1040.taxpayer_first_name", "1040.w2.medicare_wages", "1040.w2.ss_wages", "1040.w2.wages" },
                 entries.Select(x => x.GetProperty("id").GetString()).ToArray());
@@ -112,7 +117,7 @@ namespace LacertMCP.Tests.Tools
                 TempFieldDictionary.Field("1120.state_apportionment", 3, "C3_9001"),
                 TempFieldDictionary.Detail("1120.k1.box4", 40, 4, prefix: 1, suffix: 1000));
 
-            var all = Result(await new FieldDictionaryTools().LacerteFieldDictionary("C"));
+            var all = Result(await new FieldDictionaryTools().LacerteFieldDictionary("C", "1120"));
             Assert.Equal(3, all.GetProperty("count").GetInt32());
             Assert.False(all.TryGetProperty("note", out _));
             var ids = all.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("id").GetString()).ToArray();

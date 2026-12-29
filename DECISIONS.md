@@ -1333,3 +1333,47 @@ Claude Desktop's config file only starts local (stdio) programs, and its remote 
 - **A package bump changes the binding redirects, and `update` runs the old CLI with the old ones.** An assembly the old CLI first needs after the swap would fail to load. Today it has loaded all four before the swap (parsing the release's JSON, merging the dictionary). Rehearse an old-to-new update when a package the CLI uses changes version.
 
 **Unverified (no Lacerte here):** live mode with the new DLLs.
+
+## 2026-12-24 — Round 24: the field-dictionary merge keeps what was recorded last
+
+**Context:** the PC's nine dictionaries (58,665 entries) are about to ship. The operator asked that an install never overwrite or shrink a local dictionary with more rows than the shipped one. `update` and the installer already merged by id and kept every id the release doesn't have. But the "release wins on the same id" rule dates from when releases shipped four reviewed entries. Once a release ships everything, it put an older copy over any entry recorded again since (trial at full size: six `decimal` corrections went back to `amount`, with only a count in the output). Also: one mistake in a local file dropped the whole module (2,190 rows in the trial; the installer then deleted its only copy), `-Uninstall` saved the field map but not the dictionary, and an install that stopped after replacing `server\` left the rows in %TEMP% with no word.
+
+**Chosen:**
+- **Same id, different values: the copy recorded last is used,** by the date `record` writes in `verifiedOn`; on the same day, this PC's. With a date missing on either side, the release's. The unused copy goes to a side file and is named, except where this PC's is kept (the release has the other).
+- **"Different" means this PC's copy holds a value the release's doesn't.** A release copy that only adds notes, properties or years is taken without a conflict, so entry properties added here for B4 still arrive on an entry the PC hasn't changed.
+- **A local file that doesn't load is kept beside the release's,** with the reason and how to merge it back. Side files are carried through later updates; before, the next update removed them.
+- **The installer's copy waits in `backups\fielddictionary-unmerged-<time>`** until it is merged; every run merges what is there, newest first. Pruning counts only the updater's own `v…` backups. `-Uninstall` saves the dictionary to %APPDATA%\lacerte-mcp.
+
+**Rejected:**
+- **This PC's copy always wins:** corrections shipped later would never reach it.
+- **Keep the local file when it has more rows:** a count says nothing about which entries are right, and new shipped entries would not arrive.
+
+**Worth remembering:**
+- **`update` runs the installed CLI's merge,** so this rule applies from the first update run by v0.2.32. The update to v0.2.32 itself still takes the shipped copy on the same id: ship files copied after the PC's last recording, or release round 24 first.
+- **A correction made in the source tree needs a later date in `verifiedOn`** to replace what a PC recorded itself.
+- The writable-field map still waits in %TEMP% during an install.
+
+**Unverified (no Lacerte here):** the PC's real files, and `install-http.ps1` run from start to end (its functions were run in Windows PowerShell with the built CLI).
+
+## 2026-12-29 — Round 25: the field dictionary is encrypted at rest, and never listed
+
+**Context:** the operator asked to protect the dictionaries (58,665 entries of mapping work): encrypt the installed files with DPAPI and decrypt in memory; let the operator choose the folder; an optional fingerprint; never print the full content in logs or tool output.
+
+**Chosen:**
+- **DPAPI, current user by default,** machine scope with `dictionary protect --scope machine`. The server, the CLI and the installer run as the same user, so nothing else has to change. The file keeps its name and is a small JSON envelope: an older version rejects it and grants nothing.
+- **The server encrypts what it finds at start,** because the update to v0.2.32 is run by the old CLI, which writes plain files. That includes copies in the install's backups. The newest update backup waits an hour: a failed update puts it back, and the older version can't read encrypted files.
+- **A password-protected export** (PBKDF2-SHA256 with 600,000 rounds, AES-256-CBC, HMAC-SHA256; typed in a console only). DPAPI files die with the PC or the Windows profile, which would turn the protection into the biggest risk to the work. `doctor` and `/healthz` warn until a copy was made.
+- **The folder is a setting in install.json,** or `LACERTE_DICTIONARY_DIR`. Both programs read it, so the launcher doesn't change. When the folder can't be reached nothing is mapped: falling back to the install's copy would write by mappings the operator may have corrected.
+- **Fingerprint entries are listed only inside the encrypted content.** A plain export counts them without naming them, and any loader that can't tell them apart refuses the file: a made-up code must never be written to a return.
+- **The tool answers searches only,** at most 200 matches and 100 per call. `lacerte_field_access_map` gives dictionary labels for the fields named; `field-access list` and `line-usage` no longer print ids and labels for everything.
+
+**Rejected:**
+- **A key or password in the settings:** whoever copies the files copies the key.
+- **Encrypting the files in the repository or the zip:** every install would need the key, so it would be public too.
+- **A password at each server start:** the server starts by itself at sign-in.
+
+**Limits (say them when asked):**
+- A program running as that Windows user can decrypt the files, and many narrow searches can still collect entries.
+- **The repository and its releases are public.** Shipping the nine files there would publish what this round protects. They already are on the PC, which is the only place that needs them.
+
+**Unverified (no Lacerte here):** the PC's real files, a live server, and `install-http.ps1` run from start to end (its new function was run in Windows PowerShell with the built CLI).

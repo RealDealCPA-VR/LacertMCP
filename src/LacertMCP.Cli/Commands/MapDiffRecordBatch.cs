@@ -195,6 +195,7 @@ namespace LacertMCP.Cli.Commands
                              (inferred > 0 ? $" ({inferred} inferred from the stored value; give dataType to set it)" : string.Empty));
             foreach (var u in edit.UnpinnedOnLoad) stdout.WriteLine($"  Written for every instance of the form: {u}.");
             stdout.WriteLine("  A running MCP server caches the dictionary - call the lacerte_reload_schema tool to pick this up without a restart.");
+            WriteWhereKept(edit, stdout);
             return refused.Count > 0 ? ExitSomeRefused : 0;
         }
 

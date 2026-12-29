@@ -625,9 +625,9 @@ With an idempotency prefix, resubmitting the same batch replays already-created 
 
 Returns the resolved field access map for `(module, table, taxYear)`. Includes the universal `C{t}_0 → ReadOnly` rule and every cataloged field for the module/table from the loaded JSON shard. The same gate runs server-side via `AssertWritable` before any write.
 
-- Required: `module: string` (length 1), `table: int` (1-7), `taxYear: int` (≥ 2018).
-- Response: `{ module, moduleName, table, taxYear, count, fields: { fieldName: accessEnum }, writable: [field], lacerteFields: [{ field, access, screen, label, maxLength, dataType, labelSource, dictionaryId }], readWriteWithoutLabel: [field], hint }`. Access enum values: `ReadWrite, ReadOnly, Hidden, NotExposed, NotSupported, Unknown`.
-- `writable` (round 6) lists the fields `lacerte_field_write` accepts: `ReadWrite` **and** with a recorded Lacerte screen and label. `readWriteWithoutLabel` lists `ReadWrite` fields with no known screen; writes refuse them with `9026 FieldNotIdentified`. `lacerteFields` is a list (not a map keyed by field, so the response redactor never masks it).
+- Required: `module: string` (length 1), `table: int` (1-7), `taxYear: int` (≥ 2018). Optional: `labelsFor: string`, up to 25 field names separated by commas.
+- Response: `{ module, moduleName, table, taxYear, count, fields: { fieldName: accessEnum }, writable: [field], lacerteFields: [{ field, access, screen, label, maxLength, dataType, labelSource, dictionaryId }], labelsNotShown, readWriteWithoutLabel: [field], hint }`. Access enum values: `ReadWrite, ReadOnly, Hidden, NotExposed, NotSupported, Unknown`.
+- `writable` (round 6) lists the fields `lacerte_field_write` accepts: `ReadWrite` **and** with a recorded Lacerte screen and label. `readWriteWithoutLabel` lists `ReadWrite` fields with no known screen; writes refuse them with `9026 FieldNotIdentified`. `lacerteFields` is a list (not a map keyed by field, so the response redactor never masks it). Since v0.2.32 it describes a field from the field dictionary only when `labelsFor` names it, and `labelsNotShown` counts the others.
 
 The base shards list a few fields as `ReadWrite` from the SDK manual (3 DATA1 fields for Individual and Partnership: `C1_G4`, `C1_G12`, `C1_G13`), but the manual names no Lacerte screen for them, so they are not writable. A field becomes writable when `lacerte-mcp map-diff record ... --screen --label` records where it shows in Lacerte (see Workflow H step 1). `lacerte-mcp field-access set` changes a field's access only, and keeps a recorded screen and label.
 
@@ -977,7 +977,7 @@ lacerte_field_write
 
 Operator surface for the per-field access map (`Schema/FieldAccessMap/base/<module>.json`).
 
-**`field-access list --module <X> --table <N> [--year YYYY]`** — prints every field the server knows for a module/table at the requested year: base map, the year's overlay, and fields recorded with `map-diff` (the field dictionary next to the access map). Each line shows the access the server resolves and, for ReadWrite fields, whether a write may reach it (`writable` with its Lacerte screen, label and width, or "not writable … (9026)"); the last line counts the writable fields. Same rule as `lacerte_field_access_map` and `/healthz`.
+**`field-access list --module <X> --table <N> [--year YYYY]`** — prints every field the server knows for a module/table at the requested year: base map, the year's overlay, and fields recorded with `map-diff` (the field dictionary next to the access map). Each line shows the access the server resolves and, for ReadWrite fields, whether a write may reach it (`writable`, with `--field C1_2` also the Lacerte screen, label and width the dictionary has for that field, or "not writable … (9026)"); the last line counts the writable fields. Same rule as `lacerte_field_access_map` and `/healthz`.
 
 | Flag | Type | Required | Default |
 | --- | --- | --- | --- |
@@ -1262,7 +1262,7 @@ The cached AppID + 24h auth ticket are preserved across the reload.
 
 What it takes, and what is in place:
 
-1. **Map the fields once, on the Lacerte PC.** Claude may only write fields and detail codes listed in the verified field dictionary (`lacerte_field_dictionary`). The release ships the Individual taxpayer first name (`C1_2`, TY2025) and, since v0.2.24, the W-2's wages, Social Security wages and Medicare wages (Series 11 Codes 3, 5 and 7, TY2025); everything else is recorded on the PC. Build them with a test client:
+1. **Map the fields once, on the Lacerte PC.** Claude may only write fields and detail codes listed in the verified field dictionary (`lacerte_field_dictionary`). The release ships the Individual taxpayer first name (`C1_2`, TY2025) and, since v0.2.24, the W-2's wages, Social Security wages and Medicare wages (Series 11 Codes 3, 5 and 7, TY2025); everything else is recorded on the PC. The recorded files are encrypted for your Windows account since v0.2.32: after recording, run `lacerte-mcp dictionary export --out <file>` and keep that password-protected copy somewhere else (README, "Field dictionary files"). Build them with a test client:
    - `lacerte-mcp map-diff snapshot --data-path <folder> --year <yyyy> --module <C|S|P|F> --client <number> --out before.json`
    - In Lacerte, enter ONE known value on ONE input screen (e.g. gross receipts 12345) and close the client.
    - `lacerte-mcp map-diff snapshot ... --out after.json`, then `lacerte-mcp map-diff compare --before before.json --after after.json` to see what changed.

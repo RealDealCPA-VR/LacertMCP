@@ -57,8 +57,13 @@ namespace LacertMCP.Tests.Cli
             Assert.True(exit == 0, e.ToString());
             var text = o.ToString();
             Assert.Contains("# Field dictionary: " + _dictDir, text);
-            Assert.Contains("C1_2         base=(none)       effective=ReadWrite    src=field-dictionary 1040.taxpayer_first_name (SDK range rule)", text);
-            Assert.Contains("writable: screen \"1 - Client Information\", label \"Taxpayer first name\", 15 characters", text);
+            Assert.Contains("C1_2         base=(none)       effective=ReadWrite    src=field-dictionary (SDK range rule)  writable", text);
+            // Round 25: what the dictionary says about a field is shown for the field named, not for all of them.
+            Assert.DoesNotContain("Taxpayer first name", text);
+            var named = new StringWriter();
+            Assert.Equal(0, FieldAccessCommand.RunList('I', 1, 2025, _mapRoot, named, e, new[] { "c1_2" }));
+            Assert.Contains("C1_2         base=(none)       effective=ReadWrite    src=field-dictionary 1040.taxpayer_first_name (SDK range rule)", named.ToString());
+            Assert.Contains("writable: screen \"1 - Client Information\", label \"Taxpayer first name\", 15 characters", named.ToString());
             Assert.Contains("C1_G4", text);
             Assert.Contains("not writable: no recorded Lacerte screen and label (9026)", text);
             Assert.Contains("# 1 field(s) can be written here: C1_2.", text);

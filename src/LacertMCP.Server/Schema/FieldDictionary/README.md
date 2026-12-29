@@ -1,6 +1,6 @@
 # Field Dictionary
 
-FP-3 of `docs/plans/filing-preparation.md`. Maps tax concepts ("1120 gross receipts", "1065 guaranteed payments", K-1 boxes) to where Lacerte stores them: a DATA1–DATA4 column or a detail-file Series/Code. Claude reads it through the `lacerte_field_dictionary(module, search?, taxYear?)` tool.
+FP-3 of `docs/plans/filing-preparation.md`. Maps tax concepts ("1120 gross receipts", "1065 guaranteed payments", K-1 boxes) to where Lacerte stores them: a DATA1–DATA4 column or a detail-file Series/Code. Claude searches it through the `lacerte_field_dictionary(module, search?, taxYear?)` tool, which returns the entries a search matches and never the whole file.
 
 **A file ships only entries recorded on the Lacerte PC.** `individual.json` ships four, all TY2025:
 - since v0.2.18, `1040.taxpayer_first_name` (DATA1 `C1_2`, screen "1 - Client Information", label "Taxpayer first name", 20 characters), recorded with `map-diff record` on 2026-12-10;
@@ -59,6 +59,21 @@ Code and tests can validate a file with `FieldDictionaryLoader.ValidateFile`, wh
 **Numbers that are not money (round 19).** `percent` is a percentage in the points Lacerte stores (`23` for 23%). `decimal` is any other number with decimals: an exchange rate, or a rate Lacerte stores as a fraction (`0.01234` for 1.234%, as on Schedule A's rate rows); say which in `notes`. `amount` is money. A release that adds a data type must not ship an entry using it: `update` runs the CLI already installed, whose loader would reject the release's file. The next release can.
 
 **Size (round 19).** A Phase B file holds about 13,000 entries. Parsing, `record` and the update merge are linear in the number of entries (13,000 entries parse in well under a second; before round 19 the duplicate check alone took 44 s, and `record` parses the file twice).
+
+## Encryption, location and fingerprint (round 25)
+
+The files in this folder and in a release zip are plain JSON. **This repository and its releases are public, so a dictionary that should stay private must not be committed here.**
+
+On an install, `FieldDictionaryStore` keeps each file encrypted with Windows DPAPI (current user by default) under the same name:
+
+```jsonc
+{ "format": "lacerte-mcp/encrypted-dictionary/1", "about": "...", "scope": "user", "data": "<base64>" }
+```
+
+- **Reading and writing** goes through `FieldDictionaryLoader` / `FieldDictionaryStore` only; no other code decrypts or encrypts these files. A write keeps the protection the file has. A file encrypted for another account or PC loads as empty (fail-closed) and is never overwritten by `record` or an update.
+- **`FieldDictionaryGuard`** encrypts plain files on an install when the server starts, and with `lacerte-mcp dictionary protect`. It leaves a source checkout and build output alone.
+- **`FieldDictionaryLocation`** decides the folder: `LACERTE_DICTIONARY_DIR`, else `dictionaryDir` in the install's `install.json`, else `FieldDictionary` next to `FieldAccessMap`. A named folder that can't be reached grants nothing; the install's own copy is not used in its place.
+- **Fingerprint entries** are ordinary-looking entries whose ids are listed in `markers`, inside the encrypted content. The loader takes them out before anything else sees the file. A plain export says only how many there are (`markersIncluded`), and is refused wherever they can't be told apart, so that no server ever takes one for a mapping.
 
 ## What a dictionary entry changes
 
@@ -156,7 +171,8 @@ Other rules:
 - **Tax years.** By default an entry covers only the snapshots' tax year. Recording the same mapping for another year widens `taxYears`. If the id is already mapped to a different target, `record` refuses: Lacerte may have moved the field that year, so use a year-specific id. `--all-years` records the mapping for every year, and `--replace` overwrites a wrong mapping.
 - **Detail rows.** The observed `suffix` is recorded as seen; per the SDK, Suffix starts at 1000 for standard fields. The `prefix` is not recorded (since v0.2.19): it is the form's instance number (the v0.2.18 run's second W-2 was refused because the entry kept Prefix 1), so the entry applies to every instance. `record` prints the instance it saw. `lacerte-mcp update` drops the `prefix` from detail entries `record` wrote before v0.2.19 ("Now for every instance of the form: …"); a hand-written (`manual`) entry keeps its `prefix`. `update` runs the CLI already installed, so on the first update to v0.2.19 the old merge kept the `prefix`; since v0.2.20 the server reads it as unset on load, and `record` writes the file without it ("Written for every instance of the form: …").
 - **Where it writes.** Like `field-access set`, it writes to the tree the MCP server reads: `..\server\Schema\FieldDictionary` in the release layout, or the server's build output in a dev checkout. `--schema-dir` overrides this. Call `lacerte_reload_schema` in a running server to pick up the change; it reloads the dictionary too.
-- **Making it permanent.** On an install, `lacerte-mcp update` and installer re-runs carry recorded entries into the new release (the release wins on the same id; conflicting entries are kept aside in `<module>.this-pc-conflicts.json.txt`, which the server doesn't load). In a dev checkout a server rebuild replaces the build-output copy. To ship an entry to every install, copy it into this folder in the source tree and commit it.
+- **Keep a copy.** Installed files can be read only by this Windows account on this PC (since v0.2.32): after recording, run `lacerte-mcp dictionary export --out <file>`.
+- **Making it permanent.** On an install, `lacerte-mcp update` and installer re-runs carry recorded entries into the new release, by id, whatever the release ships. On the same id with different values the copy recorded last is used, by the date in `verifiedOn`, and this PC's on the same day (since v0.2.32; before, always the release's). So keep that date when copying entries into the source tree, and give an entry corrected there a later one, or PCs that recorded it keep their own. Entries not used are kept aside in `<module>.this-pc-conflicts.json.txt`, and a file with a mistake in it in `<module>.this-pc-unreadable.json.txt`; the server loads neither. In a dev checkout a server rebuild replaces the build-output copy. To ship an entry to every install, copy it into this folder in the source tree and commit it.
 
 **Table form.** `--table-form auto` on `snapshot` uses the TY21+ per-client tables from TY2021 on, and the global pre-TY21 tables before that. The server asks the SDK's `CanUseNewApis` instead, so pass `ty21` or `pre-ty21` if the two disagree.
 

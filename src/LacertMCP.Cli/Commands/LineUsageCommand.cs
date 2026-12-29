@@ -44,7 +44,8 @@ namespace LacertMCP.Cli.Commands
             public int Clients { get; set; }
             public int Typed { get; set; }
             public int Calculated { get; set; }
-            public List<string> Mapped { get; set; } = new List<string>();
+            /// <summary>How many dictionary entries map this line. Round 25: a count, not their ids; the report covers every line in use, which would copy much of the dictionary into it.</summary>
+            public int Mapped { get; set; }
         }
 
         public sealed class Result
@@ -170,7 +171,7 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine("  Series:Code   clients  typed  calculated  mapped");
             foreach (var l in result.Detail.Take(top))
             {
-                stdout.WriteLine($"  {l.Line,-12} {l.Clients,8} {l.Typed,6} {l.Calculated,11}  {(l.Mapped.Count == 0 ? "-" : string.Join(", ", l.Mapped))}");
+                stdout.WriteLine($"  {l.Line,-12} {l.Clients,8} {l.Typed,6} {l.Calculated,11}  {(l.Mapped == 0 ? "-" : l.Mapped == 1 ? "yes" : "yes (" + l.Mapped + " entries)")}");
             }
             if (result.Detail.Count > top) stdout.WriteLine($"  ... {result.Detail.Count - top} more (see --out).");
             stdout.WriteLine();
@@ -178,7 +179,7 @@ namespace LacertMCP.Cli.Commands
             stdout.WriteLine("  Column        clients  mapped");
             foreach (var l in result.Columns.Take(top))
             {
-                stdout.WriteLine($"  {l.Line,-12} {l.Clients,8}  {(l.Mapped.Count == 0 ? "-" : string.Join(", ", l.Mapped))}");
+                stdout.WriteLine($"  {l.Line,-12} {l.Clients,8}  {(l.Mapped == 0 ? "-" : l.Mapped == 1 ? "yes" : "yes (" + l.Mapped + " entries)")}");
             }
             if (result.Columns.Count > top) stdout.WriteLine($"  ... {result.Columns.Count - top} more (see --out).");
             stdout.WriteLine();
@@ -193,7 +194,7 @@ namespace LacertMCP.Cli.Commands
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 var json = JsonSerializer.Serialize(new
                 {
-                    format = "lacerte-mcp/line-usage/1",
+                    format = "lacerte-mcp/line-usage/2",
                     module = module.ToString(),
                     taxYear = year,
                     takenAtUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
@@ -216,19 +217,19 @@ namespace LacertMCP.Cli.Commands
             Action<int, int>? progress = null)
         {
             var result = new Result { ClientsListed = data1.Count };
-            var detailMapped = new Dictionary<(int, int), List<string>>();
-            var columnMapped = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var detailMapped = new Dictionary<(int, int), int>();
+            var columnMapped = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in entries ?? Array.Empty<FieldDictionaryEntry>())
             {
                 if (e.Series.HasValue && e.Code.HasValue)
                 {
-                    if (!detailMapped.TryGetValue((e.Series.Value, e.Code.Value), out var ids)) detailMapped[(e.Series.Value, e.Code.Value)] = ids = new List<string>();
-                    ids.Add(e.Id);
+                    detailMapped.TryGetValue((e.Series.Value, e.Code.Value), out var n);
+                    detailMapped[(e.Series.Value, e.Code.Value)] = n + 1;
                 }
                 else if (e.Table == 1 && !string.IsNullOrEmpty(e.Field))
                 {
-                    if (!columnMapped.TryGetValue(e.Field!, out var ids)) columnMapped[e.Field!] = ids = new List<string>();
-                    ids.Add(e.Id);
+                    columnMapped.TryGetValue(e.Field!, out var n);
+                    columnMapped[e.Field!] = n + 1;
                 }
             }
 
@@ -259,7 +260,7 @@ namespace LacertMCP.Cli.Commands
                     if (!columns.TryGetValue(kv.Key, out var c))
                     {
                         columns[kv.Key] = c = new LineCount { Line = kv.Key, Column = kv.Key };
-                        if (columnMapped.TryGetValue(kv.Key, out var ids)) c.Mapped.AddRange(ids);
+                        if (columnMapped.TryGetValue(kv.Key, out var n)) c.Mapped = n;
                     }
                     c.Clients++;
                 }
@@ -301,7 +302,7 @@ namespace LacertMCP.Cli.Commands
                                 Series = kv.Key.Item1,
                                 Code = kv.Key.Item2,
                             };
-                            if (detailMapped.TryGetValue(kv.Key, out var ids)) c.Mapped.AddRange(ids);
+                            if (detailMapped.TryGetValue(kv.Key, out var n)) c.Mapped = n;
                         }
                         c.Clients++;
                         if (kv.Value.Typed) c.Typed++;
@@ -315,9 +316,9 @@ namespace LacertMCP.Cli.Commands
             result.Detail = detail.Values.OrderByDescending(c => c.Clients).ThenBy(c => c.Series).ThenBy(c => c.Code).ToList();
             result.Columns = columns.Values.OrderByDescending(c => c.Clients).ThenBy(c => c.Line, StringComparer.OrdinalIgnoreCase).ToList();
             result.TypedPairs = result.Detail.Sum(c => c.Typed);
-            result.TypedPairsMapped = result.Detail.Where(c => c.Mapped.Count > 0).Sum(c => c.Typed);
+            result.TypedPairsMapped = result.Detail.Where(c => c.Mapped > 0).Sum(c => c.Typed);
             result.ColumnPairs = result.Columns.Sum(c => c.Clients);
-            result.ColumnPairsMapped = result.Columns.Where(c => c.Mapped.Count > 0).Sum(c => c.Clients);
+            result.ColumnPairsMapped = result.Columns.Where(c => c.Mapped > 0).Sum(c => c.Clients);
             return result;
         }
 

@@ -59,11 +59,17 @@ Thank you for finishing B2: 58,665 rows over nine modules. All three issues you 
    - **(b) Which column holds the value.** From the entries and snapshots you already have: for dates, checkboxes, integer codes, dropdown codes and text, whether the value sat in Amount or Description. A small table is enough, with any exceptions, and any module that differs.
    - **(c) Grids.** Which recording tables are grid or Supporting Detail rows (Suffix = row number). List the table names and Series. Say whether row 2 of a grid ever used a different Code from row 1.
 
-6. **Hand over the dictionaries.**
+6. **Check the dictionaries. Don't send them anywhere:** they stay on this PC. The next version, v0.2.32, encrypts them.
    - For each of the nine modules, run `lacerte_field_dictionary` with `limit: 0` and record `count`.
    - Search the nine files for anything that isn't a test value: names, SSNs, EINs, addresses or account numbers in `concept`, `label` or `notes`. Report how many you found and in which ids, not the values.
-   - Tell me the folder of the nine files and each file's size. I'll copy them from this PC to ship them in a release.
+   - List every folder on this PC, or on a drive or share it uses, that holds a copy of dictionary files (the backup from step 1, `phaseB-work`, zips). Paths and dates only. v0.2.32 encrypts the copies inside the install by itself; the others are plain text and I'll decide what happens to them. Don't delete any.
    - Keep the snapshots of the test clients on this PC until the answers to step 5 are used. Don't send them.
+
+7. **Only if `lacerte-mcp update --check` offers v0.2.32 or later,** after steps 1 to 6:
+   - `lacerte-mcp update`, then `lacerte-mcp dictionary status`: record its output. Expect the counts from step 6, each module "encrypted for this Windows account".
+   - `lacerte_field_dictionary` (module I, `search: "W-2 wages"`): record whether `1040.w2.wages` is found. From this version it returns entries only for a search.
+   - OPERATOR: I run `lacerte-mcp dictionary export --out <file>` myself, type the password, and keep the file off this PC. Never ask me for the password.
+   - The other "Round-25 live items" in REGRESSION_CHECKLIST.md: <https://raw.githubusercontent.com/RealDealCPA-VR/LacertMCP/master/REGRESSION_CHECKLIST.md>.
 
 **Report.** A new section at the top of `lacerte-pc-phase-a-report.md`, headed `## Phase B run 2 (v0.2.31), <date>`, with:
 - each step: PASS, DIFFERENT (what differed) or NOT RUN (why);

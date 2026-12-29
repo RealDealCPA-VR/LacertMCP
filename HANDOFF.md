@@ -1,6 +1,51 @@
 # Handoff State
 
-## Last Session Summary (2026-12-23, round 23) — v0.2.30 released; System.Text.Json 10.0.16 (this is v0.2.31)
+## Last Session Summary (2026-12-29, round 25) — the field dictionary encrypted at rest (not released; next is v0.2.32 with round 24)
+
+- **The operator's request:** (1) encrypt the dictionary files at rest with DPAPI and decrypt them only in memory; (2) a dictionary folder of the operator's choosing; (3) an optional fingerprint; (4) never print the full dictionary in logs or tool output.
+- **Server** (`Schema/FieldDictionary/`): `FieldDictionaryStore` (reading, writing, encryption, locks), `FieldDictionaryLocation` (`LACERTE_DICTIONARY_DIR`, `dictionaryDir` in install.json), `FieldDictionaryGuard` (encrypts an install's plain files and its backups at server start), `FieldDictionarySearch` (at most 200 matches), `FieldDictionaryHealth` (`/healthz` and `doctor` row "Field dictionary"). `lacerte_field_dictionary` returns entries for a search only; `lacerte_field_access_map` has `labelsFor`.
+- **CLI:** `Commands/DictionaryCommand.cs` (`lacerte-mcp dictionary …`), `Storage/DictionaryFingerprint.cs`, `Storage/DictionaryBackup.cs` (password-protected copy). `record`, the update merge and the installer keep the encryption and follow the folder. `field-access list --field`; `line-usage` prints yes / no instead of ids (format `line-usage/2`).
+- **Installer:** `-DictionaryDir <folder>|default`; install.json keeps `dictionaryDir`.
+- **Docs:** README "Field dictionary files", dictionary README, manual, SKILL, DECISIONS round 25, REGRESSION_CHECKLIST "Round-25 live items", Todo, PC prompt steps 6 and 7 (the files are no longer sent).
+- **Tests:** `Cli/Round25Tests.cs` (33). The built server and CLI were also run on 58,665 made-up entries: nine files encrypted within 2 s of the first start, 35 MB plain became 1.4 MB, load times as with plain files.
+- **Not verified:** the PC's real files, a live server, `install-http.ps1` from start to end.
+- **Next:**
+  1. Rounds 24 and 25 are committed together; push on the operator's go-ahead.
+  2. **The operator decides whether the nine dictionaries go into this public repository.** That would publish them; the recommendation is not to.
+  3. Release v0.2.32; the operator pastes the PC prompt.
+  4. Decide the B4 entry properties.
+
+### Verify Before Continuing (round 25)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2961 passed, 11 skipped, 0 failed.
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
+## Last Session Summary (2026-12-24, round 24) — v0.2.31 released; the PC's dictionary survives updates and installs (not released; next is v0.2.32)
+
+- **v0.2.31 was released** (tag `v0.2.31` on 4ff51d8, round 23). The Release workflow and CI passed; `LacertMCP-v0.2.31.zip` is the latest release.
+- **The operator's request:** Phase B's nine dictionaries are finished (58,665 rows, TY2025) and will be sent to commit in `Schema/FieldDictionary`. Before the next release: confirm an install never overwrites or shrinks a local dictionary with more rows than the shipped one. **The files are not here yet.**
+- **Confirmed:** v0.2.31's `update` and installer merge by id; tried at 58,665 made-up rows, no id was lost, whatever the release shipped.
+- **Fixed** (DECISIONS round 24):
+  - `Cli/Update/FieldDictionaryMerge.cs`: on the same id with different values the copy recorded last is used (`verifiedOn` date; same day: this PC's); before, always the release's. A local file that doesn't load is kept as `<module>.this-pc-unreadable.json.txt`. Side files are carried along. The output gives the entries before and after, and lists at most 10 conflicts.
+  - `scripts/install-http.ps1`: `Save-FieldDictionary` / `Merge-SavedFieldDictionaries` (the copy waits in `backups\fielddictionary-unmerged-*`, not %TEMP%; an interrupted run is merged by the next) and `Backup-FieldDictionary` for `-Uninstall`.
+  - `Cli/Update/ReleaseInstaller.cs`: pruning counts only `v…` backups.
+- **Docs:** README (`update`: field dictionary), dictionary README, DECISIONS, REGRESSION_CHECKLIST "Round-24 live items", Todo, PC prompt step 6 (copy after the last recording).
+- **Tests:** `Cli/Round24Tests.cs` (runs the installer's functions in Windows PowerShell with the built CLI) and `UpdateCommandTests.ReleaseUpdate_ShipsFewerDictionaryEntriesThanThisPcHas_NoneIsLost`.
+- **Not verified:** the PC's real files; `install-http.ps1` from start to end (it needs an administrator and would install here).
+- **Next:**
+  1. Commit round 24 on the operator's go-ahead.
+  2. When the nine files arrive: the checks in Todo ("Ship the PC's nine dictionaries"). The count should be 58,703 if the 38 refused rows are in; 58,665 means they are not. **The repository is public.**
+  3. Release v0.2.32. The update to it is merged by the PC's installed CLI (old rule), so either the files were copied after the PC's last recording, or round 24 is released first.
+  4. Decide the B4 entry properties.
+
+### Verify Before Continuing (round 24)
+
+- [ ] Build `"$USERPROFILE/.dotnet/dotnet.exe" build LacertMCP.sln -c Debug -p:Platform=x64 --no-incremental` → 0 warnings, 0 errors.
+- [ ] Tests `"$USERPROFILE/.dotnet/dotnet.exe" test src/LacertMCP.Tests/LacertMCP.Tests.csproj --no-build -c Debug -p:Platform=x64` → 2928 passed, 11 skipped, 0 failed.
+- [ ] `git status` shows the two report/brief files untracked and nothing else unexpected.
+
+## Last Session Summary (2026-12-23, round 23) — v0.2.30 released; System.Text.Json 10.0.16 (released in v0.2.31)
 
 - **v0.2.30 was released** (tag `v0.2.30` on 5c53ba8, rounds 20-22). The Release workflow and CI passed; `LacertMCP-v0.2.30.zip` is the latest release.
 - **`System.Text.Json` 10.0.7 → 10.0.16** (`LacertMCP.Server.csproj`, `LacertMCP.FieldAccessDumper.csproj`). 10.0.7 has two high-severity denial-of-service advisories (GHSA-jhxf-6qff-p2jg / CVE-2026-128145, GHSA-mr7c-36pq-2g89 / CVE-2026-136570), published 2026-12-10 and 12-11; v0.2.29 and v0.2.30 ship it. It brings `System.Text.Encodings.Web`, `System.IO.Pipelines` and `Microsoft.Bcl.AsyncInterfaces` to 10.0.16. No code changed.

@@ -1195,6 +1195,7 @@ namespace LacertMCP.Server.Web
 
             list.Add(WritableFieldCheck(Path.Combine(Schema.FieldAccessMapLoader.GetSchemaRoot(), "base"), DictionaryLabelledFields(),
                 DictionaryDetailCodes(), _session.Mode == SessionMode.Live ? _session.LiveDetailWritesEnabled : (bool?)null));
+            list.Add(DictionaryCheck());
 
             var watch = _dataRootWatch;
             if (watch != null)
@@ -1337,6 +1338,23 @@ namespace LacertMCP.Server.Web
         /// </summary>
         /// <summary>The source the shipped, hand-curated shard rows carry (from the SDK PDF).</summary>
         internal const string CuratedFieldSource = "sdk-pdf";
+
+        /// <summary>Round 25 — whether the field dictionary loads, is encrypted and has a copy elsewhere.</summary>
+        private static HealthCheck DictionaryCheck()
+        {
+            try
+            {
+                var dir = Schema.FieldDictionaryLoader.GetRoot();
+                var parent = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+                var installRoot = File.Exists(Path.Combine(parent, "install.json")) ? parent : Schema.FieldDictionaryLocation.InstallRootOf(dir);
+                var h = Schema.FieldDictionaryHealth.Check(dir, installRoot, Schema.FieldDictionaryGuard.AppDataDir());
+                return new HealthCheck("Field dictionary", h.Status, h.Summary, h.Fix);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return new HealthCheck("Field dictionary", "warn", "Couldn't be checked: " + ex.Message, null);
+            }
+        }
 
         /// <summary>
         /// Counts real field rules (shard entries: "M|table|field" → { access, source, … }),

@@ -370,22 +370,32 @@ namespace LacertMCP.Tests.Cli
             using (var dict = new TempFieldDictionary())
             {
                 dict.Write('I', ManyEntries());
-                var first = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I"));
+                // Round 25: a search is answered a page at a time; the dictionary isn't listed.
+                var first = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", search: "w-2", limit: 500));
 
-                Assert.Equal(250, first.GetProperty("count").GetInt32());
+                Assert.Equal(150, first.GetProperty("count").GetInt32());
                 Assert.Equal(250, first.GetProperty("totalEntries").GetInt32());
                 Assert.Equal(100, first.GetProperty("returnedCount").GetInt32());
                 Assert.Equal(100, first.GetProperty("entries").GetArrayLength());
                 Assert.True(first.GetProperty("hasMore").GetBoolean());
                 Assert.Equal(100, first.GetProperty("nextOffset").GetInt32());
-                var byForm = first.GetProperty("byForm");
-                Assert.Equal(150, byForm.GetProperty("W-2").GetInt32());
-                Assert.Equal(100, byForm.GetProperty("1099-INT").GetInt32());
+                Assert.Equal(150, first.GetProperty("byForm").GetProperty("W-2").GetInt32());
 
-                var last = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", offset: 200));
+                var last = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", search: "w-2", offset: 100));
                 Assert.Equal(50, last.GetProperty("returnedCount").GetInt32());
                 Assert.False(last.GetProperty("hasMore").GetBoolean());
                 Assert.False(last.TryGetProperty("byForm", out _));
+
+                foreach (var (search, offset) in new (string?, int?)[] { (null, null), (null, 100), ("e", null), ("e", 200) })
+                {
+                    var listing = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", search: search, offset: offset));
+                    Assert.Equal(250, listing.GetProperty("count").GetInt32());
+                    Assert.Equal(0, listing.GetProperty("entries").GetArrayLength());
+                    Assert.False(listing.GetProperty("hasMore").GetBoolean());
+                    Assert.Equal(100, listing.GetProperty("byForm").GetProperty("1099-INT").GetInt32());
+                    Assert.Contains("Only the counts", listing.GetProperty("note").GetString());
+                    Assert.Equal(search != null, listing.TryGetProperty("byScreen", out _));
+                }
 
                 var counts = Result(await new FieldDictionaryTools().LacerteFieldDictionary("I", limit: 0));
                 Assert.Equal(250, counts.GetProperty("count").GetInt32());
